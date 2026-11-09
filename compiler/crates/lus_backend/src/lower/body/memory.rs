@@ -501,6 +501,203 @@ impl<'r> Lowering<'_, 'r> {
         self.finish_value(w, tail, leaves, origin)
     }
 
+    /// The value `at_offset(T, n, at, from, count)` with `at` an address
+    /// inside static memory and `from` a number, as [`Self::static_element`]
+    /// lowers `at_cell` written: the address of element `from`, a constant
+    /// offset the optimizer folds onto the symbol (`lang.md` 2.15).
+    pub(super) fn static_offset(
+        &mut self,
+        w: &mut Walk<'_>,
+        global: lus_term::ids::GlobalId,
+        args: &[Value],
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let [ty, _, at, from, _] = args else {
+            return Err(internal(origin, "an offset address with other arguments"));
+        };
+        let from = whnf(self.cx, from).at(origin)?;
+        let index = match from.kind() {
+            ValueKind::Nat(number) => u64::try_from(number).ok(),
+            _ => None,
+        }
+        .ok_or_else(|| internal(origin, "an offset address at no machine number"))?;
+        let (pi, _) = self.global_pi(global, origin)?;
+        let pi = pi.ok_or_else(|| internal(origin, "an offset address of no function"))?;
+        let list = lus_kernel::eval::binders(self.cx, &pi, origin).at(origin)?;
+        let binder = list
+            .get(2)
+            .ok_or_else(|| internal(origin, "an offset address of no address"))?;
+        let earlier = args.get(..2).unwrap_or(&[]);
+        let at_ty = lus_kernel::eval::binder_type(self.cx, &pi, binder, earlier).at(origin)?;
+        let lay = self.cell_lay(w.leaves, ty, origin)?;
+        let base = self.lower_value(w, at, &at_ty, origin, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let base = one_of(base, origin)?;
+        let index = one_of(w.one(Op::ConstI64(index), origin)?, origin)?;
+        // Nothing proves the element inside the array: an address past it is
+        // one no access is at.
+        let leaves = w.one(
+            Op::ElemAddr {
+                base,
+                of: lay,
+                index,
+                in_bounds: false,
+            },
+            origin,
+        )?;
+        self.finish_value(w, tail, leaves, origin)
+    }
+
+    /// The value `FieldAt(at, field)`: the address of a field inside static
+    /// data, a constant offset on the address of its record (`lang.md`
+    /// 2.15), as [`Self::form`] lowers the address of a field written.
+    pub(super) fn static_field(
+        &mut self,
+        w: &mut Walk<'_>,
+        at: &Value,
+        field: u32,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let (record, _) = self.address_pointee(at, origin, rec)?;
+        let pointer = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::MemoryPointer)
+            .ok_or_else(|| internal(origin, "no `Pointer` in the library"))?;
+        let at_ty = Value::new(ValueKind::Global(
+            pointer,
+            vec![Elim::App(vec![record].into())].into(),
+            None,
+        ));
+        let found = self.field_at_pointer(w.leaves, &at_ty, field, origin)?;
+        let base = self.lower_value(w, at, &at_ty, origin, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let leaves = match found {
+            Some((of, field)) => w.one(
+                Op::FieldAddr {
+                    base: one_of(base, origin)?,
+                    of,
+                    field,
+                },
+                origin,
+            )?,
+            None => base,
+        };
+        self.finish_value(w, tail, leaves, origin)
+    }
+
+    /// The type and the closed value of what an address inside static data
+    /// points to: the value a `ValueAt` holds, the value of a constant, or
+    /// a field of one of them.
+    fn address_pointee(
+        &mut self,
+        at: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(Value, Value), LowerError> {
+        if rec >= MAX_DEPTH {
+            return Err(LowerError::TooDeep { origin });
+        }
+        let at = whnf(self.cx, at).at(origin)?;
+        match at.kind() {
+            ValueKind::ValueAt(ty, held) => Ok((ty.clone(), held.clone())),
+            ValueKind::ConstantAt(global) => {
+                let decl = *self
+                    .cx
+                    .signature()
+                    .global(*global)
+                    .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+                let ty = self.eval_closed(decl.ty, origin)?;
+                let held = Value::new(ValueKind::Global(*global, Vec::new().into(), None));
+                Ok((ty, held))
+            }
+            ValueKind::FieldAt(record, field) => {
+                let (ty, held) = self.address_pointee(record, origin, rec.saturating_add(1))?;
+                self.held_field(&ty, &held, *field, origin)
+            }
+            _ => Err(internal(
+                origin,
+                "an address inside static data of no known place",
+            )),
+        }
+    }
+
+    /// The type and the value of field `field` of the closed value `held`
+    /// of type `ty`: a field of a tuple or of the one constructor of a
+    /// record, through the value of a some-type (`lang.md` 2.3, 2.10).
+    fn held_field(
+        &mut self,
+        ty: &Value,
+        held: &Value,
+        field: u32,
+        origin: Origin,
+    ) -> Result<(Value, Value), LowerError> {
+        let (mut ty, mut held) = (ty.clone(), held.clone());
+        for _ in 0..MAX_DEPTH {
+            let forced = whnf(self.cx, &ty).at(origin)?;
+            let value = whnf(self.cx, &held).at(origin)?;
+            let number = usize::try_from(field).unwrap_or(usize::MAX);
+            match (forced.kind(), value.kind()) {
+                (ValueKind::TupleTy(telescope, _), ValueKind::Tuple(values)) => {
+                    let values = values.as_slice().to_vec();
+                    let list = lus_kernel::eval::binders(self.cx, telescope, origin).at(origin)?;
+                    let some = is_some_type(self.cx, telescope).at(origin)?;
+                    // The value of a some-type holds the fields read.
+                    let at = if some {
+                        list.len().saturating_sub(1)
+                    } else {
+                        number
+                    };
+                    let (Some(binder), Some(found)) = (list.get(at), values.get(at)) else {
+                        return Err(internal(origin, "a field past its tuple"));
+                    };
+                    let earlier = values.get(..at).unwrap_or(&[]);
+                    let field_ty =
+                        lus_kernel::eval::binder_type(self.cx, telescope, binder, earlier)
+                            .at(origin)?;
+                    if !some {
+                        return Ok((field_ty, found.clone()));
+                    }
+                    (ty, held) = (field_ty, found.clone());
+                }
+                (ValueKind::TypeCon(_, type_args, ..), ValueKind::Ctor(ctor, args, ..)) => {
+                    let arity = self.ctor_arity(*ctor, origin)?;
+                    let telescope =
+                        lus_kernel::typing::ctor_telescope(self.cx, *ctor).ok_or_else(|| {
+                            internal(origin, "a constructor the signature does not hold")
+                        })?;
+                    let list = lus_kernel::eval::binders(self.cx, &telescope, origin).at(origin)?;
+                    let count = list.len().saturating_sub(arity);
+                    let args = args.as_slice();
+                    let fields = args.get(args.len().saturating_sub(count)..).unwrap_or(&[]);
+                    let mut earlier: Vec<Value> =
+                        type_args.as_slice().iter().take(arity).cloned().collect();
+                    earlier.extend(fields.iter().take(number).cloned());
+                    let (Some(binder), Some(found)) =
+                        (list.get(arity.saturating_add(number)), fields.get(number))
+                    else {
+                        return Err(internal(origin, "a field past its constructor"));
+                    };
+                    let field_ty =
+                        lus_kernel::eval::binder_type(self.cx, &telescope, binder, &earlier)
+                            .at(origin)?;
+                    return Ok((field_ty, found.clone()));
+                }
+                _ => return Err(internal(origin, "a field of a value of no record")),
+            }
+        }
+        Err(LowerError::TooDeep { origin })
+    }
+
     /// What the slot of a local with an address holds: the layout of its
     /// type. A cell of a type of no size takes no byte, and has an address
     /// all the same.
@@ -563,6 +760,19 @@ impl<'r> Lowering<'_, 'r> {
         origin: Origin,
     ) -> Result<Option<(LayoutId, u32)>, LowerError> {
         let ty = self.type_here(at, origin)?;
+        self.field_at_pointer(leaves, &ty, field, origin)
+    }
+
+    /// Where the cell of a field sits in the record an address of type `ty`
+    /// points to, as [`Self::field_in`] reads it.
+    fn field_at_pointer(
+        &mut self,
+        leaves: &mut Leaves,
+        ty: &Value,
+        field: u32,
+        origin: Origin,
+    ) -> Result<Option<(LayoutId, u32)>, LowerError> {
+        let ty = whnf(self.cx, ty).at(origin)?;
         let mut record = ref_pointee(self.cx, &ty)
             .ok_or_else(|| internal(origin, "the address of a field of what is no address"))?;
         let mut cx = self.scope.cx().clone();

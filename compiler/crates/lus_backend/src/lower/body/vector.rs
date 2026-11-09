@@ -6,7 +6,7 @@ use lus_term::ids::{Origin, TermId};
 use lus_term::term::Term;
 
 use super::super::LowerError;
-use super::super::judge::Judged;
+use super::super::judge::{Judged, Value};
 use super::super::leaves::Leaves;
 use super::Reads;
 use super::{Lowering, internal};
@@ -28,7 +28,24 @@ impl<'r> Lowering<'_, 'r> {
             return Ok(None);
         }
         let value = self.value_here(term, origin)?;
-        let Some(constant) = lus_kernel::vectors::constant(self.cx, &value).at(origin)? else {
+        let whole = match self.cx.store().term(term) {
+            Some(Term::App(..)) => Some(self.type_here(term, origin)?),
+            _ => None,
+        };
+        self.vector_of_value(leaves, &value, whole.as_ref(), origin)
+    }
+
+    /// The vector constant `value` is, the lanes from the first, or `None`
+    /// when it is no vector literal of closed items. `whole` is the type of
+    /// a call that gives it, whose leaves are the vector alone.
+    pub(super) fn vector_of_value(
+        &mut self,
+        leaves: &mut Leaves,
+        value: &Value,
+        whole: Option<&Value>,
+        origin: Origin,
+    ) -> Result<Option<(VectorTy, Vec<u64>)>, LowerError> {
+        let Some(constant) = lus_kernel::vectors::constant(self.cx, value).at(origin)? else {
             return Ok(None);
         };
         let ty = Ty::of_bits(constant.ty.width.bits())
@@ -49,10 +66,9 @@ impl<'r> Lowering<'_, 'r> {
                 }
             }
         }
-        if matches!(self.cx.store().term(term), Some(Term::App(..))) {
-            let whole = self.type_here(term, origin)?;
+        if let Some(whole) = whole {
             let cx = self.scope.cx().clone();
-            if self.leaves_of(leaves, &cx, &whole, origin)? != [Ty::Vector(ty)] {
+            if self.leaves_of(leaves, &cx, whole, origin)? != [Ty::Vector(ty)] {
                 return Err(internal(
                     origin,
                     "a call of a vector literal whose fields that run are not its vector",

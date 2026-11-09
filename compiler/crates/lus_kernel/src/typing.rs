@@ -1075,6 +1075,45 @@ pub fn checked_type<S: Terms>(
             let scrutinee = eval(kernel, &env, data.scrutinee)?;
             eval(kernel, &env.push(scrutinee), data.motive)
         }
+        // A field of a record or a tuple typed already: the type of the
+        // base, read the same way, gives the field's.
+        Term::Proj(base, field, _) => {
+            let base_ty = checked_type(kernel, cx, base)?;
+            let base_ty = whnf(kernel, &base_ty)?;
+            let base_ty = crate::equality::opened(kernel, cx, &base_ty)?;
+            proj_field_type(kernel, cx, base, &base_ty, field, at)
+        }
+        // A tuple writes its type.
+        Term::Tuple(ty, _) => eval(kernel, &env, ty),
+        // A function typed already: its binders as written, and the type of
+        // its body under them, read the same way.
+        Term::Lam(telescope, body) => {
+            let telescope = Telescope::of_term(env.clone(), telescope);
+            let list = binders(kernel, &telescope, at)?;
+            let first = cx.depth();
+            let mut inner = cx.clone();
+            let mut vars = Vec::with_capacity(list.len());
+            for binder in &list {
+                let ty = binder_type(kernel, &telescope, binder, &vars)?;
+                vars.push(Value::var(inner.depth()));
+                inner = inner.push(Local {
+                    ty,
+                    definition: None,
+                });
+            }
+            let result = checked_type(kernel, &inner, body)?;
+            let count = u32::try_from(list.len()).map_err(|_| kernel.refuse(at, Why::Limit))?;
+            let body = Closure::Value {
+                first,
+                count,
+                value: result,
+            };
+            Ok(Value::new(ValueKind::Pi(
+                telescope,
+                body,
+                PiClass::Computed,
+            )))
+        }
         _ => type_of(kernel, cx, term),
     }
 }
@@ -3445,11 +3484,35 @@ fn equation_proof_type<S: Terms>(
     }
 }
 
-/// A `let`: its type is a type that fits what is written at its head, its
-/// value checks against it, and the body is typed with the binder defined to
-/// the value. The type of the body cannot mention the binder, since the
-/// binder always stands for its value. The value stands in an erased
-/// position when the binding is of class `ghost` (`lang.md` 1.2).
+/// The value a binding defines its name to, for the value `term` checked
+/// against `expected` already in `cx`, the context the value stands in. A
+/// call that is no term gives a new value that only its type speaks of
+/// (rule 6 of `lang.md` 1.3). Any other value is named as the types after
+/// it name it: a literal of an array there is the list of the contents of
+/// its cells, at any depth of a value written out (2.10).
+///
+/// # Cost
+///
+/// One [`action::bound_new_value`], then one [`value_at`] when the value
+/// is no such call.
+///
+/// # Called by
+///
+/// [`crate::typing::let_body`], and the backend, which defines each name
+/// it lowers as the kernel's typing did.
+pub fn bound_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<Value, Refusal> {
+    let at = place(kernel, term);
+    match action::bound_new_value(kernel, cx.env(), term, at)? {
+        Some(value) => Ok(value),
+        None => value_at(kernel, cx, term, expected),
+    }
+}
+
 /// The value of `term`, checked against `expected` already in `cx`, as the
 /// types after it name it: a literal of an array there is the list of the
 /// contents of its cells, at any depth of a value written out (`lang.md`
@@ -3464,6 +3527,11 @@ fn value_at<S: Terms>(
     cells::named(kernel, cx, &value, expected)
 }
 
+/// A `let`: its type is a type that fits what is written at its head, its
+/// value checks against it, and the body is typed with the binder defined to
+/// the value. The type of the body cannot mention the binder, since the
+/// binder always stands for its value. The value stands in an erased
+/// position when the binding is of class `ghost` (`lang.md` 1.2).
 fn let_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -3530,11 +3598,7 @@ fn let_body<S: Terms>(
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
         forms::frame_mark_ends(kernel, data.body)?;
     }
-    let at_value = place(kernel, data.value);
-    let value = match action::bound_new_value(kernel, value_cx.env(), data.value, at_value)? {
-        Some(value) => value,
-        None => value_at(kernel, &value_cx, data.value, &ty)?,
-    };
+    let value = bound_value(kernel, &value_cx, data.value, &ty)?;
     // What a call that is no term gave has the type of its binding, which
     // says which of its fields are in the program (`lang.md` 2.10).
     if let ValueKind::Var(lvl, spine) = value.kind()
