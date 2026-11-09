@@ -591,3 +591,33 @@ fn a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there() {
         out.text
     );
 }
+
+/// A field is written and the record is asked whole at a content the
+/// request does not spell (`lang.md` 2.10): the proof `below` of the record
+/// changed type, `4 < n`, and is decided by the arithmetic of 3.1 as any
+/// hole is, from `5 < n`, not looked for among the hypotheses as written.
+#[test]
+fn a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic() {
+    passes(
+        "a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic",
+        &lus_testkit::program!("a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic"),
+    );
+}
+
+/// The same with `3 < n` alone in scope: 3.1 refutes `4 < n`, and that is
+/// the error, by the name of the field.
+#[test]
+fn a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field() {
+    let out = fails(
+        "a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field",
+        "LUS3001",
+        &lus_testkit::program!(
+            "a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field"
+        ),
+    );
+    assert!(
+        out.text.contains("the field `below` of `at`"),
+        "{}",
+        out.text
+    );
+}

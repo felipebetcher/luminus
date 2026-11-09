@@ -1043,6 +1043,9 @@ table! {
     /// are aligned for its type where the cell is.
     BytesBytesKeepAlignment: "bytes" "bytes_keep_alignment" Global;
     ///
+    /// `from_bytes` of `bytes.lus`, the value that valid bytes are: its value
+    /// is filled by the field `filled` of the proof (`lang.md` 3.5).
+    BytesFromBytes: "bytes" "from_bytes" Global;    ///
     /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
     /// one constructor (`lang.md` 3.5).
     BytesValid: "bytes" "Valid" Type;
