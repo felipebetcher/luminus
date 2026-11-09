@@ -1145,8 +1145,14 @@ fn type_of_term<S: Terms>(
             // A binder the type calls through is a function value whose
             // calls are terms (rule 6 of `lang.md` 1.3).
             let called = crate::action::called_through(kernel, telescope, body);
-            let (inner, mut levels) =
-                open_telescope_called(kernel, cx, (telescope, &called), kind, Binds::Function, at)?;
+            let (inner, mut levels) = open_telescope_called(
+                kernel,
+                cx,
+                (telescope, &called),
+                kind,
+                Binds::FunctionType,
+                at,
+            )?;
             let inner = held_by_kind(kernel, cx, &inner, read)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if !gives_const(kernel, telescope) {
@@ -1800,7 +1806,7 @@ fn open_binder<S: Terms>(
     // No value of a function type with a binder chosen at compile time
     // is in the program: a binder of a function that runs holds one only
     // as a key, or at `ghost` (`lang.md` 2.15).
-    if of == Binds::Function
+    if of != Binds::Fields
         && kind == Kind::Runs
         && !binder.key
         && matches!(counted, Class::One | Class::Many)
@@ -1833,10 +1839,10 @@ fn open_binder<S: Terms>(
     if held_tracked {
         inner = inner.last_held_tracked();
     }
-    // A binder of a function that runs, held in the program, is no ghost in
-    // the function's type either: a call given it there is a term only if it
+    // A binder of a function type that runs, held in the program, is no
+    // ghost in the type either: a call given it there is a term only if it
     // is one in the body (rule 6 of `lang.md` 1.3).
-    if of == Binds::Function
+    if of == Binds::FunctionType
         && kind == Kind::Runs
         && !binder.key
         && binder.written != Written::Ghost
@@ -1850,8 +1856,13 @@ fn open_binder<S: Terms>(
 /// What the binders [`open_telescope`] goes under belong to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Binds {
-    /// The binders of a function or of a function type.
+    /// The binders of a function written in place, a lambda or a local
+    /// function: in an erased position it never runs, so each is held at
+    /// `ghost` there.
     Function,
+    /// The binders of a function type: a value of it may run, so a binder
+    /// of one that runs is held as declared, wherever the type stands.
+    FunctionType,
     /// The fields of a `type` or of a tuple type, or the parameters and
     /// indices of a type former.
     Fields,

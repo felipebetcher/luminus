@@ -3011,14 +3011,18 @@ mod tests {
         }
     }
 
+    /// The use too many is the second one the path meets, wherever its
+    /// term was written: a term the checker made may stand before it.
     #[test]
-    fn two_uses_are_blamed_at_the_later_one() {
+    fn two_uses_are_blamed_at_the_second_one_on_the_path() {
         let first = Uses::once(Count::One, Origin(3));
         let second = Uses::once(Count::One, Origin(7));
         let both = first.add(second);
         assert_eq!(both.most, Count::Many);
         assert_eq!(both.most_at, Origin(7));
-        assert_eq!(second.add(first).most_at, Origin(7));
+        assert_eq!(both.first_at, Origin(3));
+        assert_eq!(second.add(first).most_at, Origin(3));
+        assert_eq!(second.add(first).first_at, Origin(7));
     }
 
     #[test]
