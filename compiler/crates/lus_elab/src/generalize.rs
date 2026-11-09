@@ -61,9 +61,21 @@ pub struct Block {
 struct Member {
     typed: Vec<TermId>,
     body: Vec<TermId>,
-    /// The terms whose levels tell two mentions apart, read outside a proof;
-    /// `None` where every level does but the mark.
-    told: Option<Vec<TermId>>,
+    /// What its levels are compared by where two mentions meet.
+    told: Told,
+}
+
+/// What the variance of the levels of a member is read from (`lang.md` 1.4).
+enum Told {
+    /// Nothing: an `external` is one value at every level its mentions
+    /// stand at.
+    Nothing,
+    /// Every level but the mark is invariant.
+    Every,
+    /// The body of the global, by the walk of `lus_kernel::variance`.
+    Body(GlobalId),
+    /// The constructors of the former, by the same walk.
+    Former(TypeConId),
 }
 
 /// The end of a block (`lang.md` 1.4): its levels are generalized once, over
@@ -186,7 +198,9 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
             };
             if let Some(owner) = owner
                 && !mine.contains(&owner)
-                && signature.level_context(owner).is_some_and(|c| !c.levels.is_empty())
+                && signature
+                    .level_context(owner)
+                    .is_some_and(|c| !c.levels.is_empty())
             {
                 empty.push((owner.index(), id.index()));
             }
@@ -225,9 +239,12 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
         let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
         let lowest = ctx.levels().lowest();
         for &global in &block.globals {
-            let Some(decl) = signature.global(global) else { continue };
+            let Some(decl) = signature.global(global) else {
+                continue;
+            };
             let roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
-            let (named, held) = lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?;
+            let (named, held) =
+                lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?;
             let lost: Vec<u32> = named
                 .iter()
                 .chain(&held)
@@ -241,7 +258,12 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
                 .map(|level| level.index())
                 .collect();
             if !lost.is_empty() {
-                eprintln!("LUSLOST {} window={} {:?}", global.index(), block.window.levels, lost);
+                eprintln!(
+                    "LUSLOST {} window={} {:?}",
+                    global.index(),
+                    block.window.levels,
+                    lost
+                );
             }
         }
     }
@@ -292,7 +314,8 @@ fn per_member<'r>(
     // globals in order, then the formers by id, as `members` gives them.
     let mut written: Vec<BTreeSet<LevelId>> = Vec::with_capacity(members.len());
     for member in &members {
-        let named = lus_core::instance::levels_of(store, signature, &member.typed, Skip::Nothing)?.0;
+        let named =
+            lus_core::instance::levels_of(store, signature, &member.typed, Skip::Nothing)?.0;
         written.push(named.intersection(&block_levels).copied().collect());
     }
     let without_mark: BTreeSet<LevelId> = block_levels
@@ -361,7 +384,10 @@ fn per_member<'r>(
         contexts.push(context);
     }
     let globals = block.globals.len();
-    let of_global = places.get(..globals).map(<[usize]>::to_vec).unwrap_or_default();
+    let of_global = places
+        .get(..globals)
+        .map(<[usize]>::to_vec)
+        .unwrap_or_default();
     // `members` gives the formers by id; the block lists them in its order.
     let sorted: Vec<TypeConId> = block
         .formers
@@ -412,7 +438,10 @@ fn project(
             made
         })
     };
-    let own: Vec<LevelId> = levels.iter().map(|&level| node(&mut graph, level)).collect();
+    let own: Vec<LevelId> = levels
+        .iter()
+        .map(|&level| node(&mut graph, level))
+        .collect();
     for &(from, upper, steps) in within {
         let (a, b) = (node(&mut graph, from), node(&mut graph, upper));
         // The levels are this graph's own, so no edge is refused.
@@ -455,11 +484,16 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
         let known = signature.builtins().known_of(global).is_some();
         let member = if decl.kind == GlobalKind::Extern || named_type {
             // An `external` is one value at every level its mentions stand
-            // at; a `type` is told apart by its fields, read below.
+            // at. A `type` is told apart by its fields, read below, and its
+            // global by its body, its former applied to its parameters,
+            // which are read nowhere.
             Member {
                 typed: roots,
                 body: Vec::new(),
-                told: Some(Vec::new()),
+                told: match named_type {
+                    true => Told::Body(global),
+                    false => Told::Nothing,
+                },
             }
         } else if lemma {
             // A lemma never unfolds (`lang.md` 1.5), so a level only its
@@ -469,7 +503,7 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
             Member {
                 typed: vec![decl.ty],
                 body: Vec::new(),
-                told: None,
+                told: Told::Every,
             }
         } else if known {
             // A name the library knows that is no lemma is read by its
@@ -478,7 +512,7 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
             Member {
                 typed: vec![decl.ty],
                 body: decl.body().into_iter().collect(),
-                told: None,
+                told: Told::Every,
             }
         } else {
             // Two mentions of a definition are one term where the levels its
@@ -487,7 +521,7 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
             Member {
                 typed: vec![decl.ty],
                 body: decl.body().into_iter().collect(),
-                told: Some(decl.body().into_iter().collect()),
+                told: Told::Body(global),
             }
         };
         members.push(member);
@@ -502,7 +536,7 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
         members.push(Member {
             typed,
             body: Vec::new(),
-            told: Some(fields),
+            told: Told::Former(former),
         });
     }
     let held = lus_core::instance::levels_of(store, signature, &all, Skip::Nothing)?.1;
@@ -527,27 +561,33 @@ fn read_block<'r>(
         .flat_map(|m| m.body.iter().copied())
         .collect();
     let mut context = read_global(ctx, block.window, first, (&typed, &body), held, program)?;
-    // The levels that tell two mentions apart, over every member.
+    // How each level is compared where two mentions meet, by one walk the
+    // kernel runs again to check it (`lus_kernel::variance`). A mention of a
+    // member of the block counts for nothing there.
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
-    let mut told: BTreeSet<LevelId> = BTreeSet::new();
-    let mut every = false;
+    let in_block = |member: lus_kernel::variance::Member| match member {
+        lus_kernel::variance::Member::Global(id) => block.globals.contains(&id),
+        lus_kernel::variance::Member::Former(id) => block.formers.iter().any(|(own, _)| *own == id),
+    };
+    let mut parts = Vec::with_capacity(members.len());
     for member in &members {
-        match &member.told {
-            None => every = true,
-            Some(roots) => told.extend(
-                lus_core::instance::relevant_levels_of(store, signature, roots, Skip::Proofs)?.0,
-            ),
+        match member.told {
+            Told::Nothing => {}
+            Told::Every => parts.push(None),
+            Told::Body(id) => {
+                let of_former = block.formers.iter().any(|&(_, of)| of == Some(id));
+                if let Some(found) =
+                    lus_kernel::variance::of_global(store, signature, id, of_former, &in_block)?
+                {
+                    parts.push(Some(found));
+                }
+            }
+            Told::Former(id) => parts.push(Some(lus_kernel::variance::of_former(
+                store, signature, id, &in_block,
+            )?)),
         }
     }
-    context.variance = context
-        .levels
-        .iter()
-        .map(|level| match Some(*level) == context.mark {
-            true => Variance::Irrelevant,
-            false if every || told.contains(level) => Variance::Invariant,
-            false => Variance::Irrelevant,
-        })
-        .collect();
+    context.variance = lus_kernel::variance::declared(&context, &parts);
     Ok(context)
 }
 

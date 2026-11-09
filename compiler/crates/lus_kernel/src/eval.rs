@@ -1440,7 +1440,7 @@ pub(crate) fn proof_taken<S: Terms>(
     at: Origin,
 ) -> Result<Option<(CtorId, Few<Value>)>, Refusal> {
     let of = whnf(kernel, of)?;
-    let ValueKind::TypeCon(id, args, ..) = of.kind() else {
+    let ValueKind::TypeCon(id, args, instance) = of.kind() else {
         return Ok(None);
     };
     let Some(decl) = kernel.signature.type_con(*id) else {
@@ -1461,7 +1461,7 @@ pub(crate) fn proof_taken<S: Terms>(
         let number = u32::try_from(number).map_err(|_| kernel.refuse(at, Why::Limit))?;
         fields.push(project(kernel, scrutinee, number, at)?);
     }
-    let fixed = crate::matching::result_indices(kernel, ctor, params, &fields)?;
+    let fixed = crate::matching::result_indices(kernel, ctor, instance, params, &fields)?;
     if fixed.len() != indices.len() {
         return Err(kernel.refuse(at, Why::Malformed));
     }
@@ -1548,7 +1548,7 @@ fn cast_step<S: Terms>(
                 },
             ))))
         }
-        (ValueKind::TypeCon(id, args, ..), ValueKind::TypeCon(other_id, other_args, ..))
+        (ValueKind::TypeCon(id, args, ..), ValueKind::TypeCon(other_id, other_args, other_instance))
             if id == other_id =>
         {
             let value = whnf(kernel, value)?;
@@ -1592,7 +1592,13 @@ fn cast_step<S: Terms>(
                     Few::new(),
                 )));
             }
-            let fixed = crate::matching::result_indices(kernel, *ctor, theirs, &cast_fields)?;
+            let fixed = crate::matching::result_indices(
+                kernel,
+                *ctor,
+                other_instance,
+                theirs,
+                &cast_fields,
+            )?;
             let wanted = other_args.get(params..).unwrap_or(&[]);
             if fixed.len() != wanted.len() {
                 return Ok(None);

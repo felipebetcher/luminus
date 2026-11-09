@@ -2374,6 +2374,19 @@ impl Signature {
         self.formers.get(&id).map(|&(global, _)| global)
     }
 
+    /// The formers whose statement is the global `global`, whose context
+    /// they share.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the formers that have a context.
+    pub fn formers_of(&self, global: GlobalId) -> impl Iterator<Item = TypeConId> + '_ {
+        self.formers
+            .iter()
+            .filter(move |(_, (of, _))| *of == global)
+            .map(|(id, _)| *id)
+    }
+
     // ---- prefixes ----------------------------------------------------------
 
     /// True when `earlier` is a prefix of this signature: each of its

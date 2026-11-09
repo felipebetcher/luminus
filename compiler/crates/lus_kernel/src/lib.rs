@@ -51,6 +51,7 @@ pub mod statics;
 pub mod strict;
 pub mod typing;
 pub mod value;
+pub mod variance;
 pub mod vectors;
 pub mod verdict;
 
@@ -121,6 +122,9 @@ pub enum Why {
     /// has no scheme of its own levels, or another number of them
     /// (`lang.md` 1.4).
     Instance,
+    /// A level context declares a variance below what the terms of its
+    /// block give the level (`lang.md` 1.4).
+    Variance,
     /// A type former is mentioned where it is not strictly positive, or a
     /// parameter is used against its entry in the table of positive
     /// parameters (`lang.md` 2.4). It names the constructor and its field.
@@ -295,6 +299,10 @@ impl fmt::Display for Why {
                  found for"
             }
             Why::Universe => "the universe levels form a cycle",
+            Why::Variance => {
+                "the level context of a block declares a level compared more loosely than its \
+                 terms name it"
+            }
             Why::Instance => {
                 "the levels a term names, or a constraint its check needs between them, are not \
                  those the level context of its block declares"
@@ -1659,6 +1667,7 @@ mod tests {
                 read: 0,
             }),
             Why::Universe,
+            Why::Variance,
             Why::Positivity {
                 ctor: CtorId::new(0),
                 field: 0,
@@ -1714,6 +1723,7 @@ mod tests {
                 | Why::Evidence
                 | Why::Reading(_)
                 | Why::Universe
+                | Why::Variance
                 | Why::Positivity { .. }
                 | Why::Recursion
                 | Why::Ending(_)
@@ -1752,7 +1762,7 @@ mod tests {
                 | Why::Instance => 1,
             };
         }
-        assert_eq!(counted, 48);
+        assert_eq!(counted, 49);
         all
     }
 
