@@ -317,6 +317,13 @@ pub enum Form {
     /// 2.10). It stands in an erased position only, and is the list: the
     /// proof is carried and nothing computes on it.
     Sized(TermId, TermId),
+    /// The address of a cell of a some-type at the full type, at some values
+    /// of the parameters it leaves out: the address, then those values, in
+    /// order (`lang.md` 2.10). Its type is a `Pointer` of the type of the
+    /// value at them. It is the address itself: the parameters are erased,
+    /// and the layout is the same at every one (section 5). The checker
+    /// writes the values it found, so whoever checks it finds none.
+    At(TermId, Range<TermId>),
 }
 
 /// A mention with an empty instance stands at the levels of its own
@@ -848,7 +855,7 @@ lus_image::image_struct!(Binder {
     default_found,
     declared
 });
-lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2), 17 = Outer(a0, a1, a2) });
+lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2), 17 = Outer(a0, a1, a2), 18 = At(a0, a1) });
 lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
 lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });
 lus_image::image_enum!(PiClass { 0 = Computed, 1 = Zero, 2 = Tracked });

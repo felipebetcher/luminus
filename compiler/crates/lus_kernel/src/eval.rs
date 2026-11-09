@@ -835,8 +835,9 @@ fn eval_form<S: Terms>(
         Form::Arm(cell, ctor, field) => {
             Value::new(ValueKind::ArmAt(eval(kernel, env, cell)?, ctor, field))
         }
-        // A view is the address it views (`lang.md` 2.10).
-        Form::View(place, _) => eval(kernel, env, place)?,
+        // A view is the address it views, and an address at the full type
+        // is the address (`lang.md` 2.10).
+        Form::View(place, _) | Form::At(place, _) => eval(kernel, env, place)?,
         // The record whose field is at an address is the record the address
         // of the field names (`lang.md` 2.10).
         Form::Outer(_, field, _) => {

@@ -507,7 +507,7 @@ impl Tail {
         // The parts of a mend or of an empty cell past the mark are a list of
         // the tail; the others are terms.
         let parts: Vec<TermId> = match form {
-            Form::Mend(content, rest) | Form::Empty(content, rest)
+            Form::Mend(content, rest) | Form::Empty(content, rest) | Form::At(content, rest)
                 if (rest.start as usize) >= self.mark.term_lists =>
             {
                 let mut parts = vec![content];

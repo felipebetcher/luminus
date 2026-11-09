@@ -1143,6 +1143,10 @@ fn quote_form<'r, V: Vars<'r>, S: Sink<'r>>(
             quote_in(cx, sink, vars, depth, ty, mode, rec)?,
             constant_in(cx, sink, vars, depth, ty, value, mode, rec)?,
         ),
+        FormValue::At(at, values) => {
+            let at = quote_in(cx, sink, vars, depth, at, mode, rec)?;
+            Form::At(at, quote_terms(cx, sink, vars, depth, values, mode, rec)?)
+        }
         FormValue::Sized(list, proof) => {
             let list = quote_in(cx, sink, vars, depth, list, mode, rec)?;
             sink.aside(cx, true);

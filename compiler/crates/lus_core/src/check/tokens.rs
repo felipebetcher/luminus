@@ -1477,11 +1477,19 @@ impl<'r> At<'_, 'r> {
                             Some(full) => Some(vec![full.field(field)?.value]),
                             None => None,
                         };
+                        // The address is at the values the content states:
+                        // its type names them (`lang.md` 2.10).
+                        let mut values = Vec::with_capacity(cell.left_out.len());
+                        for at in &cell.left_out {
+                            values.push(fixed.entries.get(*at).ok_or(CoreError::Malformed)?.value);
+                        }
+                        let bare = Self::field_at(self.cx.region(), &whole.at, arm, field, name);
+                        let values = self.cx.region().run(values);
                         pieces.push(Piece::Cell {
                             field,
                             name,
                             ty: fixed.field(field)?.ty,
-                            at: Self::field_at(self.cx.region(), &whole.at, arm, field, name),
+                            at: form_value(self.cx.region(), FormValue::At(bare, values)),
                             holds,
                             left_out: 0,
                         });
@@ -1897,6 +1905,41 @@ impl<'r> At<'_, 'r> {
         ref_of(self.cx, inner, self.rec).map(Ok)
     }
 
+    /// `At(place, values)` (`lang.md` 2.10): the address of a cell of a
+    /// some-type at its full type, at `values`, the values of the parameters
+    /// it leaves out, each checked against the type of its parameter. Its
+    /// type is a `Pointer` of the type of the value at them.
+    fn at(&mut self, place: TermId, values: &[TermId]) -> Result<Judged<'r>, CoreError> {
+        let ty = self.type_of(place)?;
+        let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        let Value::TupleTy(closure, None) = force_at(self.cx, pointed, self.rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let Some((last, left)) = binders.split_last() else {
+            return Err(CoreError::Malformed);
+        };
+        if !is_some_type(self.cx, &binders) || left.len() != values.len() {
+            return Err(CoreError::Malformed);
+        }
+        let mut env = closure.env;
+        for (binder, term) in left.iter().zip(values) {
+            let ty = eval_at(self.cx, &env, binder.ty, self.rec)?;
+            if !typed_against(self.cx, self.levels, self.locals, *term, &ty, self.rec)? {
+                return Err(CoreError::Malformed);
+            }
+            let value = self.value(*term)?;
+            env = env.push(self.cx.region(), value);
+        }
+        let full = eval_at(self.cx, &env, last.ty, self.rec)?;
+        ref_of(self.cx, full, self.rec).map(Ok)
+    }
+
     /// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of the
     /// some-type `some` is an empty cell of its full type at `params`, the
     /// values of the parameters it leaves out, and back; a full cell is one
@@ -1945,6 +1988,7 @@ impl<'r> At<'_, 'r> {
             values.push(value);
         }
         let full = eval_at(self.cx, &env, last.ty, self.rec)?;
+        let given_values = values.clone();
         let to_full = if self.same(&given.ty, &some_ty)? {
             true
         } else if self.same(&given.ty, &full)? {
@@ -1981,9 +2025,23 @@ impl<'r> At<'_, 'r> {
             }
             Held::Empty | Held::Stuck => self.content(&other, None),
         };
+        // At the full type the address is at the values given; back at the
+        // some-type it is the address itself (`lang.md` 2.10).
+        let place = match given.at {
+            Value::Rigid(Head::Form(form), _) if let FormValue::At(place, _) = *form => place,
+            other => other,
+        };
+        let at = match to_full {
+            true => {
+                let values = self.cx.region().run(given_values);
+                form_value(self.cx.region(), FormValue::At(place, values))
+            }
+            false => place,
+        };
         Token {
             ty: other,
             content,
+            at,
             ..given
         }
         .ty(self.cx, self.names.access, self.rec)
@@ -2639,6 +2697,10 @@ pub fn form_type<'r>(
         Form::Empty(access, parts) => {
             let parts = at.cx.store().terms(parts).to_vec();
             at.empty(access, &parts)
+        }
+        Form::At(place, values) => {
+            let values = at.cx.store().terms(values).to_vec();
+            at.at(place, &values)
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),

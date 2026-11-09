@@ -2643,6 +2643,10 @@ fn form_parts<'r>(
             eval_at(cx, env, list, depth)?,
             eval_at(cx, env, proof, depth)?,
         ),
+        Form::At(at, values) => FormValue::At(
+            eval_at(cx, env, at, depth)?,
+            eval_list(cx, env, cx.store.terms(values), depth)?,
+        ),
     })
 }
 
@@ -6789,7 +6793,7 @@ pub fn force_borrowed<'a, 'r>(
             cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
         Value::Rigid(Head::Form(form), _) => {
-            !(through_lengths && matches!(&**form, FormValue::Sized(..)))
+            !(through_lengths && matches!(&**form, FormValue::Sized(..) | FormValue::At(..)))
         }
         _ => true,
     };
@@ -6869,13 +6873,15 @@ fn force_loop<'r>(
             }
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
+            // An address at the full type is the address: the values are
+            // carried for the types that name them.
             Value::Rigid(Head::Form(form), spine)
-                if through_lengths && matches!(*form, FormValue::Sized(..)) =>
+                if through_lengths && matches!(*form, FormValue::Sized(..) | FormValue::At(..)) =>
             {
-                let FormValue::Sized(list, _) = *form else {
+                let (FormValue::Sized(inner, _) | FormValue::At(inner, _)) = *form else {
                     return Err(CoreError::Malformed);
                 };
-                current = apply_spine(cx, list, spine, step)?;
+                current = apply_spine(cx, inner, spine, step)?;
             }
             other => return Ok(other),
         }

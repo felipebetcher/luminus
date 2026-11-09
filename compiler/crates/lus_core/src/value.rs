@@ -436,6 +436,9 @@ pub enum FormValue<'r> {
     /// A list given for an array, with the proof of its length. Forcing it
     /// gives the list.
     Sized(Value<'r>, Value<'r>),
+    /// The address of a cell of a some-type at its full type, at the values
+    /// of the parameters it leaves out. Forcing it gives the address.
+    At(Value<'r>, Args<'r>),
 }
 
 impl<'r> FormValue<'r> {
@@ -470,7 +473,9 @@ impl<'r> FormValue<'r> {
                 vec![*frame, *access]
             }
             FormValue::Sized(list, proof) => vec![*list, *proof],
-            FormValue::Mend(content, parts) | FormValue::Empty(content, parts) => {
+            FormValue::Mend(content, parts)
+            | FormValue::Empty(content, parts)
+            | FormValue::At(content, parts) => {
                 let mut found = vec![*content];
                 found.extend(parts.iter().copied());
                 found

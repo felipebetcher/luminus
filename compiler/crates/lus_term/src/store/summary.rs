@@ -321,7 +321,7 @@ impl TermStore {
                         out.add(of(second), 0);
                         out.add(of(third), 0);
                     }
-                    Form::Mend(first, parts) | Form::Empty(first, parts) => {
+                    Form::Mend(first, parts) | Form::Empty(first, parts) | Form::At(first, parts) => {
                         out.add(of(first), 0);
                         list(&mut out, parts);
                     }

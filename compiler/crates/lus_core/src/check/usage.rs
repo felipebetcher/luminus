@@ -1000,6 +1000,19 @@ impl<'a, 'r> Walk<'a, 'r> {
                     }
                 }
             }
+            // An address at the full type is that address; the values of
+            // the parameters it leaves out are only mentioned.
+            Form::At(at, values) => {
+                for value in self.cx.store().terms(values).to_vec() {
+                    self.erased_position(value, rec)?;
+                }
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             Form::End(frame, access) => {
                 self.see_cell(term, origin, Class::One, atomic::FRAME);
                 self.no_code_here(origin);

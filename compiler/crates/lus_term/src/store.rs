@@ -906,6 +906,9 @@ impl TermStore {
             {
                 Form::Empty(*access, self.add_terms(rest))
             }
+            (Form::At(_, before), [at, rest @ ..]) if rest.len() == before.len() as usize => {
+                Form::At(*at, self.add_terms(rest))
+            }
             _ => return None,
         })
     }
@@ -1415,7 +1418,7 @@ impl TermStore {
                 Term::Repeat(elem, item, times) => todo.extend([elem, item, times]),
                 Term::Form(at) => {
                     if let Some(form) = self.form(at) {
-                        if let Form::Mend(_, parts) | Form::Empty(_, parts) = form {
+                        if let Form::Mend(_, parts) | Form::Empty(_, parts) | Form::At(_, parts) = form {
                             let _ = self.reach_list(parts, true, reached, delta, &mut todo);
                         }
                         todo.extend(self.form_parts(form));
@@ -1940,7 +1943,7 @@ pub trait Terms {
             | Form::ValueRef(frame, access)
             | Form::ValueFrozen(frame, access) => vec![frame, access],
             Form::Outer(at, field, proof) => vec![at, field, proof],
-            Form::Mend(content, parts) | Form::Empty(content, parts) => {
+            Form::Mend(content, parts) | Form::Empty(content, parts) | Form::At(content, parts) => {
                 let mut found = vec![content];
                 found.extend_from_slice(self.terms(parts));
                 found
@@ -1968,7 +1971,8 @@ pub trait Terms {
                 | Form::Cut(part)
                 | Form::View(part, _)
                 | Form::Outer(part, ..)
-                | Form::Empty(part, _) => vec![part],
+                | Form::Empty(part, _)
+                | Form::At(part, _) => vec![part],
                 Form::End(frame, access) | Form::Begin(frame, access, _) => vec![frame, access],
                 Form::Mend(_, parts) => self.terms(parts).to_vec(),
             }

@@ -2921,19 +2921,7 @@ fn app_type<S: Terms>(
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
             }
-            None => {
-                let checked = check(kernel, &arg_cx, arg, &expected);
-                // Where it stands erased, in the type of a token or of a
-                // fact stated of one, the address of a cell of a some-type
-                // stands at the full type a move or a view took it to
-                // (`lang.md` 2.10).
-                if checked.is_err()
-                    && !(arg_cx.position() == Position::Erased
-                        && forms::full_address(kernel, &arg_cx, arg, &expected)?)
-                {
-                    checked?;
-                }
-            }
+            None => check(kernel, &arg_cx, arg, &expected)?,
         }
         // What a key is given in code that runs is closed, and computed as
         // `constant` is: a value form, or a `constant` that carries one

@@ -7397,9 +7397,12 @@ pub fn view<'r>(
     // Where it stands erased, in a type, the address is at the full type the
     // type names: a token says which values the cell has, and the address is
     // one number at each (`lang.md` 2.10).
-    if ctx.position() == crate::ctx::Position::Erased && full_fits(ctx, &pointed, &wanted, origin)?
+    if ctx.position() == crate::ctx::Position::Erased
+        && let Some(values) = full_values(ctx, &pointed, &wanted, origin)?
     {
-        return Ok(Some(term));
+        let values = ctx.cx_mut().store_mut().add_terms(&values);
+        let form = ctx.cx_mut().store_mut().add_form(Form::At(term, values));
+        return Ok(Some(ctx.add(Term::Form(form), origin)));
     }
     // An empty cell is taken at the full type asked first, and the address
     // is viewed at it then (`lang.md` 2.10).
@@ -7698,17 +7701,19 @@ fn full_params<'r>(
     Ok(Some(params))
 }
 
-/// Whether the value of a some-type has the type `full` at some values of
-/// what it leaves out: unification under fresh unknowns succeeds, whether or
-/// not it fixes them. Nothing it solved stays.
-fn full_fits<'r>(
+/// The values of what a some-type leaves out at which its value has the
+/// type `full`, as terms, found by unification under fresh unknowns; `None`
+/// where unification fails or leaves one of them open. The address at the
+/// full type is written with them, so whoever checks it finds none
+/// (`lang.md` 2.10). Nothing unification solved stays but the terms.
+fn full_values<'r>(
     ctx: &mut Ctx<'_, 'r>,
     some: &Value<'r>,
     full: &Value<'r>,
     origin: Origin,
-) -> Elab<'r, bool> {
+) -> Elab<'r, Option<Vec<TermId>>> {
     let Value::TupleTy(closure, None) = ctx.force(some)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(binders) = ctx
         .cx()
@@ -7716,22 +7721,39 @@ fn full_fits<'r>(
         .telescope(closure.telescope)
         .map(<[_]>::to_vec)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some((last, left)) = binders.split_last() else {
-        return Ok(false);
+        return Ok(None);
     };
     let checkpoint = ctx.checkpoint();
-    let mut env = closure.env;
-    for binder in left {
-        let ty = ctx.eval_in(&env, binder.ty)?;
-        let (_, value) = ctx.fresh_meta(&ty, origin)?;
-        env = env.push(ctx.cx().region(), value);
-    }
-    let value_ty = ctx.eval_in(&env, last.ty)?;
-    let fits = ctx.unify(origin, &value_ty, full).is_ok();
+    let found: Elab<_> = (|ctx: &mut Ctx<'_, 'r>| {
+        let mut env = closure.env;
+        let mut unknowns = Vec::with_capacity(left.len());
+        for binder in left {
+            let ty = ctx.eval_in(&env, binder.ty)?;
+            let (_, value) = ctx.fresh_meta(&ty, origin)?;
+            env = env.push(ctx.cx().region(), value);
+            unknowns.push(value);
+        }
+        let value_ty = ctx.eval_in(&env, last.ty)?;
+        if ctx.unify(origin, &value_ty, full).is_err() {
+            return Ok(None);
+        }
+        let mut values = Vec::with_capacity(unknowns.len());
+        for unknown in &unknowns {
+            let term = ctx.quote(unknown)?;
+            if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
+                return Ok(None);
+            }
+            values.push(term);
+        }
+        Ok(Some(values))
+    })(ctx);
+    // The terms of the values stay; the solutions are taken back.
+    ctx.note_kept_terms();
     ctx.rewind(checkpoint);
-    Ok(fits)
+    found
 }
 
 /// Whether a type is a some-type: a tuple type whose last field is the

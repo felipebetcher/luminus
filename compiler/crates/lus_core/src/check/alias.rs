@@ -363,9 +363,9 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
     match store.term(term) {
         Some(Term::Var(Ix(found))) => found == ix,
         Some(Term::Form(id)) => match store.form(id) {
-            Some(Form::Field(base, ..) | Form::Arm(base, ..) | Form::View(base, _)) => {
-                made_from(store, builtins, base, ix, next)
-            }
+            Some(
+                Form::Field(base, ..) | Form::Arm(base, ..) | Form::View(base, _) | Form::At(base, _),
+            ) => made_from(store, builtins, base, ix, next),
             _ => false,
         },
         Some(Term::App(head, args)) => {
@@ -693,7 +693,7 @@ impl Walk<'_> {
             }
             // A view is the address it views, and the record of a field is
             // an address made from the address of the field.
-            Form::View(base, _) | Form::Outer(base, ..) => self.abs(base, rec),
+            Form::View(base, _) | Form::Outer(base, ..) | Form::At(base, _) => self.abs(base, rec),
             Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
                 Abs::Clean => Abs::Clean,
                 Abs::Addr => Abs::Addr,

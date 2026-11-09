@@ -386,8 +386,9 @@ impl<'r> Lowering<'_, 'r> {
                 Err(error) => return Err(error),
             },
             // A view is the address it views: the access beside it is erased
-            // (`lang.md` 2.10).
-            Form::View(at, _) => return self.lower(w, at, tail, rec),
+            // (`lang.md` 2.10). So is an address at the full type, with its
+            // values.
+            Form::View(at, _) | Form::At(at, _) => return self.lower(w, at, tail, rec),
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;

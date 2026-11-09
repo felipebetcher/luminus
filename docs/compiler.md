@@ -1562,6 +1562,7 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.pointer` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
 | `ValueRef(T, v)`, `ValueFrozen(T, v)` | `.pointer` of a key or of a local constant: the address of that closed value of type `T` in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. The value is checked against `T`, and the value form of an array is its list (`lang.md` 2.15). Two of one value are one address |
 | `Sized(list, proof)` | A list given for an array, with the proof of `Equal(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
+| `At(at, values)` | The address `at` of a cell of a some-type at its full type, at `values`, the values of the parameters the some-type leaves out (`lang.md` 2.10). Each value is checked, erased, against the type of its parameter, and the type is a `Pointer` of the type of the value at them. The checker writes the values where it reads such an address at a full type: in an erased position, from its unification, and in the tokens a cut or a cell taken at its full type gives, from the content stated. The kernel finds no value. It computes to `at`, and forcing sees through it, as through `Sized`; a quote keeps it. It lowers to `at` |
 
 `Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token, so each
 stands in code only, as a call that is no term does. The shell is what a
