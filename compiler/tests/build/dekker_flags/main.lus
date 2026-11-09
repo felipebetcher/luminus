@@ -450,15 +450,6 @@ start = tracked function (
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Content(f1, f2, flag_1, flag_2, i1, s1, r1, i2, s2, r2, c) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (
-            cell_1: SequentialCell(f1, flag_1, 0),
-            cell_2: SequentialCell(f2, flag_2, 0),
-            stored_1: Mark(s1),
-            read_1: Mark(r1),
-            stored_2: Mark(s2),
-            read_2: Mark(r2),
-            crown: Mark(c),
-        ),
         kind = Flags(f1, f2),
         fill = function (kept = (
             cell_1 = held_1,
@@ -493,6 +484,15 @@ start = tracked function (
                 ),
             )
         },
+        Kept = (
+            cell_1: SequentialCell(f1, flag_1, 0),
+            cell_2: SequentialCell(f2, flag_2, 0),
+            stored_1: Mark(s1),
+            read_1: Mark(r1),
+            stored_2: Mark(s2),
+            read_2: Mark(r2),
+            crown: Mark(c),
+        ),
         level = 1,
         above = above,
         kept = (

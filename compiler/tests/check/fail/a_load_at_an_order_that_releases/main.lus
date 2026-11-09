@@ -72,9 +72,9 @@ start = tracked function (
     invariant.create(
         P = function (name) { Flag(at, flag_id) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: Cell(at, flag_id, phase, 0, written)),
         kind = .Atomic,
         fill = function () { },
+        Kept = (cell: Cell(at, flag_id, phase, 0, written)),
         level = 1,
         above = above,
     );

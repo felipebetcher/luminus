@@ -20,9 +20,9 @@ keep = tracked function (
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Inside(seer, values) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (sight: Prophecy(seer, values)),
         kind = .Local(thread),
         fill = function () { },
+        Kept = (sight: Prophecy(seer, values)),
         level = 1,
         above = above,
     );
