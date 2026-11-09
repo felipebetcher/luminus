@@ -11,6 +11,7 @@
 
 use lus_kernel::eval;
 use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
+use lus_term::library::Known;
 use lus_term::term::{Binder, PiClass, Role, Term, Written};
 
 use super::judge::{Closure, Elim, Judge, Telescope, Value, ValueKind};
@@ -67,6 +68,13 @@ impl Writer<'_, '_> {
             ValueKind::Var(lvl, spine) => {
                 self.variable(*lvl);
                 self.spine(Callee::Other, spine, next, start);
+            }
+            ValueKind::Global(id, spine, _)
+                if Some(*id) == self.judge.signature.builtins().global(Known::PreludeArray)
+                    && let [Elim::App(args)] = spine.as_ref()
+                    && let [elem, length] = args.as_ref() =>
+            {
+                self.array(elem, length, next);
             }
             ValueKind::Global(id, spine, _) => {
                 let text = match self.judge.signature.global(*id) {
@@ -151,13 +159,7 @@ impl Writer<'_, '_> {
                 };
                 self.out.push_str(&text);
             }
-            ValueKind::Array(elem, length) => {
-                self.out.push_str("Array(");
-                self.value(elem, next);
-                self.out.push_str(", ");
-                self.value(length, next);
-                self.out.push(')');
-            }
+            ValueKind::Array(elem, length) => self.array(elem, length, next),
             ValueKind::Frame(at) => {
                 self.out.push_str("Frame(");
                 self.value(at, next);
@@ -182,6 +184,34 @@ impl Writer<'_, '_> {
             // What the checker writes and the source has no word for.
             _ => self.out.push('_'),
         }
+    }
+
+    /// `Array(T, n)`, its length written as a number is (`lang.md` 2.10).
+    fn array(&mut self, elem: &Value, length: &Value, depth: u32) {
+        self.out.push_str("Array(");
+        self.value(elem, depth);
+        self.out.push_str(", ");
+        self.number(length, depth);
+        self.out.push(')');
+    }
+
+    /// A `Natural` where its place reads a number: `natural(x)` of an
+    /// integer `x` is written `x`, as the source writes it there
+    /// (`lang.md` 2.12).
+    fn number(&mut self, value: &Value, depth: u32) {
+        let natural = self
+            .judge
+            .signature
+            .builtins()
+            .global(Known::FixedIntegersNatural);
+        if let ValueKind::Global(id, spine, _) = value.kind()
+            && Some(*id) == natural
+            && let [Elim::App(args)] = spine.as_ref()
+            && let [_, x] = args.as_ref()
+        {
+            return self.value(x, depth);
+        }
+        self.value(value, depth);
     }
 
     fn variable(&mut self, lvl: Lvl) {
