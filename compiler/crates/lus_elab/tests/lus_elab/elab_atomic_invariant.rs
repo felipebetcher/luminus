@@ -251,7 +251,7 @@ fn a_match_on_a_value_in_the_program_is_refused() {
 fn a_loop_is_refused() {
     let shown = fails(&lus_testkit::program!("a_loop_is_refused"));
     assert!(shown.contains("a loop"), "{shown}");
-    stands_at(&shown, "loop (k: Natural = level)");
+    stands_at(&shown, "loop (k: u64 = cell)");
 }
 
 /// Only a tracked function gives an `Opened`: a function that runs with one

@@ -15772,9 +15772,16 @@ definition in order, and then judges what needs all of it: the holes of
 section 3, and the closed computations of section 2.15 (LUS2028). A cast
 of section 3.4 that stands before an error is judged before that error is
 reported, and the error of the cast is the one reported when it has one.
-A value used no time (LUS4001) is met where its scope ends, though the
-error stands where it is bound, so a use too many met before that end is
-the error reported.
+The rules the kernel alone checks come after, each over the whole
+definition, in this order: what is chosen at compile time and the calls
+that are no term (LUS2018, LUS4021, LUS4028, as the definition is typed);
+what may not end (LUS5003); the uses of each binder (LUS4001, LUS4002,
+LUS4003, LUS4004, LUS4006); what stands while an invariant is open
+(LUS4024, LUS4029); the orders of the atomic instructions (LUS4026). The
+first rule that refuses gives the error, at the first place it meets in the
+definition. A value used no time (LUS4001) is met where its scope ends,
+though the error stands where it is bound, so a use too many met before
+that end is the error reported.
 A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they
