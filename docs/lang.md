@@ -14605,10 +14605,11 @@ definition and every tracked function. After that:
   without bound through recursion, and these are all the recursive calls
   there are, so state machines written as mutually recursive functions run
   in constant stack. The backend picks one calling convention for the cycle
-  (`tailcc` in LLVM). The jump asks that the callee gives back in place the
-  same fields of its result as the caller does (below): where the two
-  functions of a cycle do not, the tail call is an ordinary call and uses the
-  stack. A tail call reuses the frame: the cell of every local
+  (`tailcc` in LLVM), under which each such call is a jump: functions of a
+  cycle that call each other in tail position give back in place the same
+  fields of their result (below), and one that has no binder for such a
+  field takes a cell for it from its caller and writes the field there. A
+  tail call reuses the frame: the cell of every local
   with an address has ended before it (section 2.10). In a `function` a
   recursive call anywhere else is an ordinary call and uses the stack. In a
   `loop` it is an error;
