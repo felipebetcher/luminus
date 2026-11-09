@@ -6922,6 +6922,9 @@ fn narrower_with_no_bytes<'r>(
         return Ok(None);
     };
     let written = crate::address::written(ctx, at)?;
+    if let Some(crate::address::Step::Cell { .. }) = crate::address::step(ctx, &written)? {
+        return Ok(None);
+    }
     let Some((id, args)) = call_of(ctx, &written)? else {
         return Ok(None);
     };
@@ -6975,6 +6978,11 @@ pub(crate) fn narrow_of<'r>(
         return Ok(None);
     };
     let written = crate::address::written(ctx, at)?;
+    // A cell of an array is `retype` of a range of one cell to its element:
+    // the cell, no narrower one.
+    if let Some(crate::address::Step::Cell { .. }) = crate::address::step(ctx, &written)? {
+        return Ok(None);
+    }
     let Some((id, args)) = call_of(ctx, &written)? else {
         return Ok(None);
     };

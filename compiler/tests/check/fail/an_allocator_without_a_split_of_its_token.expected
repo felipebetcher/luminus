@@ -14,7 +14,7 @@ error[LUS2054]: a binder left out whose declaration writes no `= _`: missing `sp
 104 | none: Allocator = .Allocator(   //~ ERROR LUS2002
     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = binders: split
-    = edit: std/memory.lus:1413:75: insert ` = _`
+    = edit: std/memory.lus:1425:75: insert ` = _`
 
 error[LUS2001]: type mismatch: expected `tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (left: Whole(instance, at, p), right: Whole(instance, at, q))`, found `tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (allocation'1: Whole(instance, at, p + q))`
    --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:130:13
