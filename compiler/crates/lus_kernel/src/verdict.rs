@@ -254,7 +254,7 @@ pub(crate) struct Runs {
 }
 
 /// Runs `check` as one part of the check of a global whose verdict is kept,
-/// and gives what it read and left. A memo of the kernel that answers in it
+/// and gives what it read, when `trace` asks, and what it left. A memo of the kernel that answers in it
 /// notes again the reads that found the answer, so what was found in the
 /// check of another global is read here too.
 ///
@@ -268,11 +268,21 @@ pub(crate) struct Runs {
 /// [`crate::Checking::module_offered`].
 pub(crate) fn traced<'a, S: Terms, T>(
     kernel: &mut Kernel<'a, S>,
+    trace: bool,
     check: impl FnOnce(&mut Kernel<'a, S>) -> T,
 ) -> (T, Run) {
     kernel.start_global();
     kernel.depends.clear();
     kernel.typed_here.clear();
+    if !trace {
+        let answer = check(kernel);
+        let run = Run {
+            reads: Packed::default(),
+            depends: std::mem::take(&mut kernel.depends),
+            typed_here: std::mem::take(&mut kernel.typed_here),
+        };
+        return (answer, run);
+    }
     read_set::start();
     let answer = check(kernel);
     let reads = Packed::new(read_set::finish());

@@ -1315,9 +1315,11 @@ builtins is not kept. The passes run again over a block taken: what they
 find of it rests on what they found of its callees, which no key holds.
 The kernel's bytes of a verdict name globals, type formers, constructors
 and levels by their place in a list of identities, which a later run maps
-back to its own things. A verdict also lists the identity of each global
-and type former the kernel read, since a read through a memo filled in
-another check names what the key does not hold.
+back to its own things. The identity the kernel reads of a
+global names everything outside it by the identity the kernel reads of
+that, hashed by strongly connected components callees first, so it
+covers every body and table its check can reach: the kernel notes no
+reads for a kept check (`lus_kernel::Checking::trace_reads`).
 
 A decided hole is kept too. Its record (`lus_elab::cache::holes`) is
 keyed by what the decision reads, in the order of the scope: the goal

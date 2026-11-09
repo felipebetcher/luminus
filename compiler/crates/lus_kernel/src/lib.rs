@@ -1090,8 +1090,10 @@ pub fn check_program_offered<S: Terms>(
     some_value: &dyn Fn(Name) -> bool,
     mains: &[GlobalId],
     offered: Vec<verdict::Offered>,
+    trace_reads: bool,
 ) -> (Result<Checked, Vec<Refusal>>, Vec<verdict::Accepted>) {
     let mut checking = Checking::new();
+    checking.trace_reads(trace_reads);
     checking.module_offered(store, signature, info, globals, some_value, mains, offered);
     let accepted = checking.accepted();
     let taken = checking.taken.clone();
@@ -1159,6 +1161,9 @@ pub struct Checking {
     /// What was checked and accepted since [`Checking::accepted`] last gave
     /// it.
     accepted: Vec<verdict::Accepted>,
+    /// Whether a check whose verdict is kept notes what it reads
+    /// ([`Checking::trace_reads`]).
+    trace_reads: bool,
 }
 
 impl Default for Checking {
@@ -1180,7 +1185,22 @@ impl Checking {
             refusals: Vec::new(),
             taken: BTreeSet::new(),
             accepted: Vec::new(),
+            trace_reads: true,
         }
+    }
+
+    /// Whether a check whose verdict is kept notes what it read
+    /// (`lus_term::read_set`), on by default. A caller whose keys cover
+    /// every body and table a check can reach, as identities that hash what
+    /// each thing names do, turns it off: the reads and the answers of an
+    /// [`verdict::Accepted`] are then empty, and the memos of the kernel
+    /// note nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn trace_reads(&mut self, on: bool) {
+        self.trace_reads = on;
     }
 
     /// Checks the globals of one module, typing first for each of them and
@@ -1332,7 +1352,9 @@ impl Checking {
                 continue;
             }
             let checked = if keeping {
-                let (checked, run) = verdict::traced(&mut kernel, |kernel| check_types(kernel, id));
+                let (checked, run) = verdict::traced(&mut kernel, self.trace_reads, |kernel| {
+                    check_types(kernel, id)
+                });
                 runs.entry(id).or_default().typing = Some(run);
                 checked
             } else {
@@ -1355,7 +1377,7 @@ impl Checking {
                 continue;
             }
             let checked = if keeping {
-                let (checked, run) = verdict::traced(&mut kernel, |kernel| {
+                let (checked, run) = verdict::traced(&mut kernel, self.trace_reads, |kernel| {
                     check_rest(kernel, &cycles, id).and_then(|()| level::check_global(kernel, id))
                 });
                 runs.entry(id).or_default().rest = Some(run);
@@ -2014,6 +2036,7 @@ mod tests {
             &no_name,
             &[],
             Vec::new(),
+            true,
         );
         assert_eq!(answer, Ok(Checked::of(&[])));
         assert!(accepted.is_empty());

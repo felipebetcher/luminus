@@ -887,6 +887,8 @@ fn kernel(
                     &some_value,
                     &mains,
                     offers,
+                    // The cache's keys cover what a check reads.
+                    false,
                 )
             };
             // A refusal is never kept; what was accepted beside it is.

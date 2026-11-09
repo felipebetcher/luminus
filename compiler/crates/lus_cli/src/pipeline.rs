@@ -451,6 +451,12 @@ impl Copy {
             .collect();
         let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
+        // The cache keys a verdict by identities that hash every body and
+        // table a check can reach, so the kernel need not note what it
+        // reads (`lus_elab::cache::verdict`).
+        if offers.is_some() {
+            self.checking.trace_reads(false);
+        }
         match offers {
             Some(offers) => self.checking.module_offered(
                 &self.store,
