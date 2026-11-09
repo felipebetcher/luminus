@@ -220,7 +220,7 @@ impl Pipeline {
             .map(GlobalId::new)
             .collect();
         let offers = lus_elab::verdicts::kept(run).then(|| {
-            lus_elab::verdicts::offers(run, &ids, lus_elab::verdicts::At::Sent)
+            lus_elab::verdicts::offers(run, &ids)
                 .into_iter()
                 .map(offered)
                 .collect()

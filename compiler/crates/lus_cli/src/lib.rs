@@ -314,9 +314,6 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
         .cache
         .then(lus_elab::kept::Cache::for_check)
         .flatten();
-    if let Some(cache) = &cache {
-        cache.compare_verdicts_by(lus_kernel::verdict::Left::same_in_one_run);
-    }
     // A check that writes its fixes, or that is many runs, is no one check
     // to keep whole: each definition of each run still reads the cache.
     let whole = check.fix == Fixing::No && check.runs.is_none();
@@ -887,7 +884,7 @@ fn kernel(
             )
         }
         None => {
-            let offers = lus_elab::verdicts::offers(run, &globals, lus_elab::verdicts::At::End)
+            let offers = lus_elab::verdicts::offers(run, &globals)
                 .into_iter()
                 .map(pipeline::offered)
                 .collect();

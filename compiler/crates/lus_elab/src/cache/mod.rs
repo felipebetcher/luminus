@@ -19,6 +19,7 @@
 mod key;
 mod slots;
 pub(crate) mod values;
+pub(crate) mod verdict;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,11 +46,6 @@ use crate::top::Elaboration;
 /// identity of the compiler, which names the store, so no row repeats it.
 const VERSION: u32 = 24;
 
-/// Whether two verdicts of the kernel, each in its bytes with the map that
-/// moves its ids into one run, say the same of that run.
-pub type SameVerdicts =
-    fn(&[u8], &mut dyn lus_term::ids::Relocate, &[u8], &mut dyn lus_term::ids::Relocate) -> bool;
-
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
 pub fn identity() -> Hash {
@@ -74,11 +70,6 @@ pub struct Cache {
     verify: bool,
     say: bool,
     debug: bool,
-    /// How `verify` tells whether two verdicts of the kernel say the same,
-    /// each with the map that moves its ids into this run: the bytes are the
-    /// kernel's, and a run that numbers what a verdict names otherwise
-    /// writes other bytes for the same verdict.
-    same_verdicts: std::cell::Cell<Option<SameVerdicts>>,
     /// What a run under `verify` made that differs from what it would have
     /// taken, one line each.
     differences: RefCell<Vec<String>>,
@@ -116,14 +107,8 @@ impl Cache {
             verify: config.mode == lus_cache::Mode::Verify,
             say: config.say,
             debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
-            same_verdicts: std::cell::Cell::new(None),
             differences: RefCell::new(Vec::new()),
         }))
-    }
-
-    /// Gives `verify` the kernel's comparison of two verdicts.
-    pub fn compare_verdicts_by(&self, same: SameVerdicts) {
-        self.same_verdicts.set(Some(same));
     }
 
     /// The store.
@@ -495,46 +480,6 @@ fn place_origin(
     Some(ctx.origin_of_span(span))
 }
 
-/// What the record of a piece keeps of one verdict: the globals it is of,
-/// the key and the sum of the row of the kernel's bytes, and what each slot
-/// of its reads stood for.
-#[derive(Clone, Debug)]
-struct VerdictKept {
-    members: Vec<u32>,
-    key: Hash,
-    sum: [u8; 16],
-    binding: lus_image::Words,
-}
-
-lus_image::image_struct!(VerdictKept {
-    members,
-    key,
-    sum,
-    binding
-});
-
-/// The record of the verdicts of a module, under its prefix: each verdict
-/// offered or accepted for one of its globals. Where the run cuts the module
-/// into the pieces it sends the kernel's thread follows how much the store
-/// grew, which taking a statement and elaborating it make differ, so the
-/// record is of the whole module, and each piece is offered the verdicts
-/// that fall in it.
-#[derive(Clone, Debug, Default)]
-struct PieceRecord {
-    verdicts: Vec<VerdictKept>,
-}
-
-lus_image::image_struct!(PieceRecord { verdicts });
-
-/// A piece sent this run, and what its record keeps.
-struct PieceMade {
-    key: Hash,
-    globals: (u32, u32),
-    verdicts: Vec<VerdictKept>,
-    /// Whether it was offered from a record, and has nothing new since.
-    as_recorded: bool,
-}
-
 /// The record of the passes over a piece, under the prefix of its module
 /// and the ranges of the piece: its groups of globals, in the order the
 /// passes went over them. The same prefix makes the same bodies, so the
@@ -846,91 +791,6 @@ pub(crate) fn passes_piece_done(ctx: &mut Ctx<'_, '_>) {
     }));
 }
 
-/// The key of the record of the verdicts of `module`, when the run keeps
-/// records: the same prefix numbers the same globals the same way.
-fn module_verdicts_key(state: &State, module: ModuleId) -> Option<Hash> {
-    let prefix = state.chain.as_ref()?.get(module.index() as usize)?;
-    let mut hasher = Hasher::new("luminus cache 1 verdicts of a module");
-    hasher.hash(prefix);
-    Some(hasher.finish_hash())
-}
-
-/// The key of the record of the verdicts offered to the kernel over the
-/// `count` globals of a whole run: the prefix of its last module is that of
-/// the run.
-fn end_key(state: &State, count: usize) -> Option<Hash> {
-    let prefix = state.chain.as_ref()?.last()?;
-    let mut hasher = Hasher::new("luminus cache 1 verdicts at end");
-    hasher.hash(prefix).u64(count as u64);
-    Some(hasher.finish_hash())
-}
-
-/// The record of verdicts an earlier run kept under `key`, read once a run.
-fn verdicts_record(state: &mut State, key: &Hash) -> Option<Rc<PieceRecord>> {
-    if let Some(known) = state.verdict_records.get(key) {
-        return known.clone();
-    }
-    let found = rows(&state.cache, lus_cache::Table::Module, key)
-        .into_iter()
-        .find_map(|row| Some((read_row::<PieceRecord>(&row.bytes)?, row.id)));
-    let record = found.map(|(record, id)| {
-        state.cache.store.used(&[id]);
-        Rc::new(record)
-    });
-    state.verdict_records.insert(*key, record.clone());
-    record
-}
-
-/// The verdicts of `record` whose globals all fall in `range`, as offers
-/// with no read checked, and what the record keeps of each. A verdict whose
-/// row of the kernel's bytes is gone is left to the kernel.
-fn recorded_offers(
-    cache: &Cache,
-    record: &PieceRecord,
-    range: (u32, u32),
-) -> (Vec<crate::verdicts::Offer>, Vec<VerdictKept>) {
-    let inside: Vec<&VerdictKept> = record
-        .verdicts
-        .iter()
-        .filter(|verdict| {
-            !verdict.members.is_empty()
-                && verdict
-                    .members
-                    .iter()
-                    .all(|at| (range.0..range.1).contains(at))
-        })
-        .collect();
-    let mut used = Vec::new();
-    let mut offers = Vec::with_capacity(inside.len());
-    let mut kept = Vec::with_capacity(inside.len());
-    for batch in inside.chunks(lus_cache::AT_ONCE) {
-        let named: Vec<(Hash, [u8; 16])> = batch
-            .iter()
-            .map(|verdict| (verdict.key, verdict.sum))
-            .collect();
-        let found = cache.store.rows_named(lus_cache::Table::Entry, &named);
-        for (verdict, row) in batch.iter().zip(found) {
-            let (Some(row), Some(bound)) = (row, slots::Binding::of_words(&verdict.binding.0))
-            else {
-                continue;
-            };
-            used.push(row.id);
-            offers.push(crate::verdicts::Offer {
-                globals: verdict
-                    .members
-                    .iter()
-                    .map(|at| GlobalId::new(*at))
-                    .collect(),
-                payload: row.bytes,
-                relocate: Box::new(IntoRun(bound)),
-            });
-            kept.push((*verdict).clone());
-        }
-    }
-    cache.store.used(&used);
-    (offers, kept)
-}
-
 /// The entries kept under the key of a statement, each with the sum of its
 /// row, which names it among them.
 type Entries = Rc<Vec<(Kept, [u8; 16])>>;
@@ -1193,7 +1053,6 @@ fn start_tables(ctx: &Ctx<'_, '_>) -> Option<Hash> {
         closed: None,
         state,
         info: None,
-        sent: None,
     };
     let equations = equations(ctx);
     let mut hasher = Hasher::new("luminus cache 1 tables at a module");
@@ -1241,9 +1100,6 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
         state.own_keys = own;
         state.interface_keys = interfaces;
         state.module_ids = module_ids;
-        // What an attempt before sent the kernel's thread holds for none of
-        // this one.
-        state.pieces.clear();
         state.module_groups.clear();
     }
 }
@@ -1541,7 +1397,6 @@ fn recorded(
                 closed: Some(&mut *closed),
                 state,
                 info: None,
-                sent: None,
             };
             let changed = stmt.closed.iter().find(|(slot, hash)| {
                 bound
@@ -2387,8 +2242,6 @@ pub(crate) struct State {
     per_part: bool,
     /// The same, for the passes that noted their reads for each global.
     passed_per_part: BTreeMap<GlobalId, bool>,
-    /// What the tables held as each module went to the kernel, in order.
-    sent: Vec<values::Sent>,
     refused: BTreeMap<&'static str, u32>,
     /// The prefix of each module, when the run keeps records of modules.
     chain: Option<Vec<Hash>>,
@@ -2417,11 +2270,6 @@ pub(crate) struct State {
     making: Option<Vec<Making>>,
     /// The records of the modules this run kept, to write as it ends.
     records: Vec<RecordMade>,
-    /// The pieces sent to the kernel's thread this run, in order.
-    pieces: Vec<PieceMade>,
-    /// The records of verdicts read this run, by key, with `None` for a key
-    /// that has none.
-    verdict_records: BTreeMap<Hash, Option<Rc<PieceRecord>>>,
     /// The piece the passes go over now, and the records of the passes
     /// over the pieces before, to write as the run ends.
     passing: Option<Passing>,
@@ -2445,8 +2293,8 @@ pub(crate) struct State {
     names_values: RefCell<Vec<Option<slots::Value>>>,
     /// Whether the run ended: the passes over a piece after keep no record.
     ended: bool,
-    /// Under `verify`, the verdicts the kernel would have been offered.
-    would_offers: Vec<VerdictKept>,
+    /// The identities the kernel reads, and the verdicts kept by them.
+    verdicts: verdict::Verdicts,
 }
 
 impl State {
@@ -2481,7 +2329,6 @@ impl State {
             by_record: Default::default(),
             per_part: Default::default(),
             passed_per_part: Default::default(),
-            sent: Default::default(),
             refused: Default::default(),
             chain: Default::default(),
             own_keys: None,
@@ -2493,8 +2340,6 @@ impl State {
             taking: Default::default(),
             making: Default::default(),
             records: Default::default(),
-            pieces: Default::default(),
-            verdict_records: Default::default(),
             passing: Default::default(),
             passes_records: Default::default(),
             module_groups: Default::default(),
@@ -2503,7 +2348,7 @@ impl State {
             names_values: Default::default(),
             made: Default::default(),
             ended: Default::default(),
-            would_offers: Default::default(),
+            verdicts: Default::default(),
         }))
     }
 
@@ -2579,7 +2424,6 @@ impl State {
             closed: None,
             state: self,
             info: None,
-            sent: None,
         };
         let mut hasher = Hasher::new("luminus cache 1 made by a statement");
         let named = |hasher: &mut Hasher, entity: Entity, run: &mut Run<'_, '_, '_>| {
@@ -3713,7 +3557,6 @@ fn record_whole(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, &[]);
@@ -3808,7 +3651,6 @@ fn holds(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let Some(mut binding) = slots::check(&entry.reads, &[here], &mut run) else {
         let why = slots::first_broken(&entry.reads, &[here], &mut run);
@@ -3842,7 +3684,6 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let (found, _) = entries.iter().find(|(entry, _)| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
@@ -4570,7 +4411,6 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, &[global]);
@@ -5167,7 +5007,6 @@ fn entry_of(
             closed: None,
             state,
             info: None,
-            sent: None,
         };
         for global in &whole.globals {
             // A global the run changed after the statement, as the body a
@@ -5192,7 +5031,6 @@ fn entry_of(
         closed: None,
         state,
         info: None,
-        sent: None,
     };
     let mut recorder = Recorder::resume(&mut run, pending.parts, &own);
     let mut outside = Vec::with_capacity(piece.outside.len());
@@ -5446,7 +5284,6 @@ pub(crate) fn passes_end(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, group);
@@ -5514,7 +5351,6 @@ pub(crate) fn passes_hold(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     reader.left() == 0 && slots::check(&reads, &seeds, &mut run).is_some()
 }
@@ -5575,7 +5411,6 @@ pub(crate) fn type_passes_end(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     let read_formers: Vec<TypeConId> = reads
@@ -5686,7 +5521,6 @@ pub(crate) fn take_passed_type(
         closed: Some(closed),
         state,
         info: None,
-        sent: None,
     };
     let Some(binding) = slots::check(&reads, &seeds, &mut run) else {
         return false;
@@ -5819,599 +5653,6 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
 }
 
 // ---- verdicts of the kernel ------------------------------------------------------
-
-/// A verdict of the kernel as the store keeps it, under the key of each of
-/// its globals: the keys of all of them in order, what their check read in
-/// slots, the first slots being the globals, and the sum that names the
-/// kernel's own bytes, with ids numbered by those slots, in
-/// [`lus_cache::Table::Entry`] under the key of the first global.
-#[derive(Clone, Debug)]
-struct KeptVerdict {
-    members: Vec<Hash>,
-    reads: Reads,
-    payload: [u8; 16],
-}
-
-lus_image::image_struct!(KeptVerdict {
-    members,
-    reads,
-    payload
-});
-
-/// The key of a global for a verdict, which covers what the global is: the
-/// key of the statement that made it, its place among the globals that
-/// statement made and the sum of the statement's entry, which holds its
-/// type, its body and what the passes found of it; and what the tables of
-/// the passes say of it. A global of a statement with no entry is keyed by
-/// the shapes of its type and of its body. The verdict's record holds the
-/// reads of all else.
-fn verdict_key(
-    ctx: &Ctx<'_, '_>,
-    info: &lus_term::check::CheckInfo,
-    global: GlobalId,
-) -> Option<Hash> {
-    let state = ctx.cache()?;
-    if let Some(&(stmt, local)) = state.owners[Kind::Global as usize].get(global.index() as usize)
-        && let Some((key, sum)) = state.entry_sums.get(&stmt)
-    {
-        let mut hasher = Hasher::new("luminus cache 1 verdict of an entry");
-        hasher
-            .hash(key)
-            .u32(local)
-            .bytes(sum)
-            .hash(&info.global_hash(global));
-        return Some(hasher.finish_hash());
-    }
-    let mut answers = Run {
-        ctx,
-        closed: None,
-        state,
-        info: None,
-        sent: None,
-    };
-    let entity = Entity::Global(global);
-    let (decl, decl_named) = slots::Answers::value(&mut answers, Of::Decl, entity)?;
-    let (body, body_named) = slots::Answers::value(&mut answers, Of::Body, entity)?;
-    let mut hasher = Hasher::new("luminus cache 1 verdict");
-    hasher
-        .hash(&decl)
-        .u64(decl_named.len() as u64)
-        .hash(&body)
-        .u64(body_named.len() as u64)
-        .hash(&info.global_hash(global));
-    Some(hasher.finish_hash())
-}
-
-/// Moves the ids of a kept verdict into this run, by the binding of its
-/// slots.
-struct IntoRun(Vec<Option<Entity>>);
-
-impl lus_term::ids::Relocate for IntoRun {
-    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-        match self.0.get(id.index() as usize).copied().flatten()? {
-            Entity::Global(found) => Some(found),
-            _ => None,
-        }
-    }
-    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-        match self.0.get(id.index() as usize).copied().flatten()? {
-            Entity::TypeCon(found) => Some(found),
-            _ => None,
-        }
-    }
-    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-        match self.0.get(id.index() as usize).copied().flatten()? {
-            Entity::Ctor(found) => Some(found),
-            _ => None,
-        }
-    }
-    fn level(&mut self, id: LevelId) -> Option<LevelId> {
-        match self.0.get(id.index() as usize).copied().flatten()? {
-            Entity::Level(found) => Some(found),
-            _ => None,
-        }
-    }
-    fn term(&mut self, _: TermId) -> Option<TermId> {
-        None
-    }
-    fn telescope(&mut self, _: lus_term::ids::TelescopeId) -> Option<lus_term::ids::TelescopeId> {
-        None
-    }
-    fn let_id(&mut self, _: lus_term::ids::LetId) -> Option<lus_term::ids::LetId> {
-        None
-    }
-    fn match_id(&mut self, _: lus_term::ids::MatchId) -> Option<lus_term::ids::MatchId> {
-        None
-    }
-    fn fix(&mut self, _: lus_term::ids::FixId) -> Option<lus_term::ids::FixId> {
-        None
-    }
-    fn decided(&mut self, _: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
-        None
-    }
-}
-
-/// Moves the ids of this run into the slots of a record being written.
-struct IntoSlots<'r, 'a>(&'r mut Recorder<'a>);
-
-impl IntoSlots<'_, '_> {
-    fn slot(&mut self, entity: Entity) -> Option<u32> {
-        self.0.reach(entity)
-    }
-}
-
-impl lus_term::ids::Relocate for IntoSlots<'_, '_> {
-    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-        self.slot(Entity::Global(id)).map(GlobalId::new)
-    }
-    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-        self.slot(Entity::TypeCon(id)).map(TypeConId::new)
-    }
-    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-        self.slot(Entity::Ctor(id)).map(CtorId::new)
-    }
-    fn level(&mut self, id: LevelId) -> Option<LevelId> {
-        self.slot(Entity::Level(id)).map(LevelId::new)
-    }
-    fn term(&mut self, _: TermId) -> Option<TermId> {
-        None
-    }
-    fn telescope(&mut self, _: lus_term::ids::TelescopeId) -> Option<lus_term::ids::TelescopeId> {
-        None
-    }
-    fn let_id(&mut self, _: lus_term::ids::LetId) -> Option<lus_term::ids::LetId> {
-        None
-    }
-    fn match_id(&mut self, _: lus_term::ids::MatchId) -> Option<lus_term::ids::MatchId> {
-        None
-    }
-    fn fix(&mut self, _: lus_term::ids::FixId) -> Option<lus_term::ids::FixId> {
-        None
-    }
-    fn decided(&mut self, _: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
-        None
-    }
-}
-
-/// The verdicts kept for `globals`, among those of this run, whose reads
-/// read the same now, each once.
-pub(crate) fn verdict_offers(
-    run: &mut Elaboration<'_, '_>,
-    globals: &[GlobalId],
-    at: crate::verdicts::At,
-) -> Vec<crate::verdicts::Offer> {
-    let range = match (globals.first(), globals.last()) {
-        (Some(first), Some(last)) => (first.index(), last.index() + 1),
-        _ => return Vec::new(),
-    };
-    // The kernel reads the tables as they are now; a verdict it accepts is
-    // kept with what they held then.
-    let sent = values::Sent::now(run.ctx(), range);
-    if let Some(state) = run.ctx_mut().cache_mut() {
-        state.sent.push(sent);
-    }
-    // A module whose sources and those of every module before it are as
-    // an earlier run had them gets the verdicts it got then.
-    let piece = match at {
-        crate::verdicts::At::Sent => run
-            .ctx()
-            .cache()
-            .and_then(|state| module_verdicts_key(state, run.ctx().module())),
-        crate::verdicts::At::End => run
-            .ctx()
-            .cache()
-            .and_then(|state| end_key(state, globals.len())),
-    };
-    let Some(cache) = run.ctx().cache().map(|state| state.cache.clone()) else {
-        return Vec::new();
-    };
-    let record = match (piece, run.ctx_mut().cache_mut()) {
-        (Some(key), Some(state)) => verdicts_record(state, &key),
-        _ => None,
-    };
-    let (mut offers, mut recorded) = match &record {
-        Some(record) => recorded_offers(&cache, record, range),
-        None => (Vec::new(), Vec::new()),
-    };
-    let covered: BTreeSet<GlobalId> = recorded
-        .iter()
-        .flat_map(|verdict| verdict.members.iter().map(|at| GlobalId::new(*at)))
-        .collect();
-    if globals.iter().all(|global| covered.contains(global)) {
-        if let Some(state) = run.ctx_mut().cache_mut() {
-            // Under `verify` the kernel checks every global, and what it
-            // finds is compared with what it would have been offered.
-            if cache.verify {
-                state.would_offers.extend(recorded.iter().cloned());
-            }
-            if let Some(key) = piece {
-                state.pieces.push(PieceMade {
-                    key,
-                    globals: range,
-                    verdicts: recorded,
-                    as_recorded: true,
-                });
-            }
-        }
-        return if cache.verify { Vec::new() } else { offers };
-    }
-    // A global the record has no verdict for is offered one whose reads
-    // hold.
-    let info = run.check_info().clone();
-    let ctx = run.ctx();
-    let Some(state) = ctx.cache() else {
-        return Vec::new();
-    };
-    let keys: Vec<(GlobalId, Hash)> = globals
-        .iter()
-        .filter(|global| !covered.contains(global))
-        .filter_map(|global| Some((*global, verdict_key(ctx, &info, *global)?)))
-        .collect();
-    let mut by_key: BTreeMap<Hash, Vec<GlobalId>> = BTreeMap::new();
-    for (global, key) in &keys {
-        by_key.entry(*key).or_default().push(*global);
-    }
-    // The rows of the globals, asked a batch of keys at a time: a batch's
-    // rows are held only while its globals are offered.
-    let mut offered = covered;
-    let mut held: Vec<Holding> = Vec::new();
-    let batches = keys.chunks(lus_cache::AT_ONCE).flat_map(|batch| {
-        let asked: Vec<Hash> = batch.iter().map(|(_, key)| *key).collect();
-        let found = state.cache.store.rows_of(lus_cache::Table::Verdict, &asked);
-        batch.iter().zip(found)
-    });
-    for ((global, key), rows) in batches {
-        if offered.contains(global) {
-            continue;
-        }
-        for row in rows {
-            let Some(kept) = read_row::<KeptVerdict>(&row.bytes) else {
-                continue;
-            };
-            // Each member is the one global of this run with its key; the
-            // global asked for is the member whose key it has.
-            let members: Option<Vec<GlobalId>> = kept
-                .members
-                .iter()
-                .map(|member| match by_key.get(member).map(Vec::as_slice) {
-                    Some([one]) => Some(*one),
-                    Some(many) if member == key && many.contains(global) => Some(*global),
-                    _ => None,
-                })
-                .collect();
-            let Some(members) = members.filter(|members| members.contains(global)) else {
-                continue;
-            };
-            if members.iter().any(|member| offered.contains(member)) {
-                continue;
-            }
-            let seeds: Vec<Entity> = members
-                .iter()
-                .map(|member| Entity::Global(*member))
-                .collect();
-            let mut answers = Run {
-                ctx,
-                closed: None,
-                state,
-                info: Some(&info),
-                sent: None,
-            };
-            let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
-                if debugs(ctx) {
-                    let why = slots::first_broken(&kept.reads, &seeds, &mut answers);
-                    eprintln!("cache: verdict of {global:?}: {}", why.unwrap_or_default());
-                }
-                continue;
-            };
-            let bound: Vec<Option<Entity>> = (0..kept.reads.slots)
-                .map(|slot| binding.get(slot))
-                .collect();
-            let Some(first) = kept.members.first() else {
-                continue;
-            };
-            state.cache.store.used(&[row.id]);
-            offered.extend(members.iter().copied());
-            held.push(Holding {
-                members,
-                bound,
-                named: (*first, kept.payload),
-            });
-            break;
-        }
-    }
-    // The kernel's bytes of the verdicts that hold, asked at once.
-    for batch in held.chunks(lus_cache::AT_ONCE) {
-        let named: Vec<(Hash, [u8; 16])> = batch.iter().map(|holding| holding.named).collect();
-        let found = state
-            .cache
-            .store
-            .rows_named(lus_cache::Table::Entry, &named);
-        for (holding, row) in batch.iter().zip(found) {
-            let Some(row) = row else {
-                continue;
-            };
-            state.cache.store.used(&[row.id]);
-            let (key, sum) = holding.named;
-            recorded.push(VerdictKept {
-                members: holding
-                    .members
-                    .iter()
-                    .map(|member| member.index())
-                    .collect(),
-                key,
-                sum,
-                binding: lus_image::Words(slots::Binding::words(&holding.bound)),
-            });
-            offers.push(crate::verdicts::Offer {
-                globals: holding.members.clone(),
-                payload: row.bytes,
-                relocate: Box::new(IntoRun(holding.bound.clone())),
-            });
-        }
-    }
-    if let Some(state) = run.ctx_mut().cache_mut() {
-        if cache.verify {
-            state.would_offers.extend(recorded.iter().cloned());
-        }
-        if let Some(key) = piece {
-            state.pieces.push(PieceMade {
-                key,
-                globals: range,
-                verdicts: recorded,
-                as_recorded: false,
-            });
-        }
-    }
-    if cache.verify { Vec::new() } else { offers }
-}
-
-/// How what the kernel accepted differs from a verdict it would have been
-/// offered, when it does. A verdict none of whose globals the kernel
-/// accepted is not said: the kernel stopped before them, or refused one,
-/// which the run says.
-fn verdict_difference(would: &VerdictKept, accepted: &[VerdictKept]) -> Option<&'static str> {
-    let Some(made) = accepted.iter().find(|made| made.members == would.members) else {
-        let any = would
-            .members
-            .iter()
-            .any(|member| accepted.iter().any(|made| made.members.contains(member)));
-        return any.then_some("accepts its globals in other groups");
-    };
-    if made.sum != would.sum {
-        return Some("finds another verdict");
-    }
-    let (Some(was), Some(now)) = (
-        slots::Binding::of_words(&would.binding.0),
-        slots::Binding::of_words(&made.binding.0),
-    ) else {
-        return Some("finds a verdict that names other things");
-    };
-    let same = was.len() == now.len()
-        && was
-            .iter()
-            .zip(&now)
-            .all(|(was, now)| was.is_none() || was == now);
-    (!same).then_some("finds a verdict that names other things")
-}
-
-/// Whether the verdict `would` offered and the one the kernel accepted for
-/// the same globals say the same of this run, once each is read through
-/// what its slots stood for: two runs may number those slots otherwise.
-fn same_verdict(
-    cache: &Cache,
-    would: &VerdictKept,
-    accepted: &[VerdictKept],
-    accepted_bytes: &[Vec<u8>],
-) -> bool {
-    let Some(same) = cache.same_verdicts.get() else {
-        return false;
-    };
-    let Some(at) = accepted
-        .iter()
-        .position(|made| made.members == would.members)
-    else {
-        return false;
-    };
-    let (Some(made), Some(payload)) = (accepted.get(at), accepted_bytes.get(at)) else {
-        return false;
-    };
-    let offered = cache
-        .store
-        .rows_named(lus_cache::Table::Entry, &[(would.key, would.sum)]);
-    let Some(Some(offered)) = offered.into_iter().next() else {
-        return false;
-    };
-    let (Some(was), Some(now)) = (
-        slots::Binding::of_words(&would.binding.0),
-        slots::Binding::of_words(&made.binding.0),
-    ) else {
-        return false;
-    };
-    same(
-        &offered.bytes,
-        &mut IntoRun(was),
-        payload,
-        &mut IntoRun(now),
-    )
-}
-
-/// A verdict whose reads hold, before the kernel's bytes of it are read:
-/// its globals, what each slot of its reads stood for, and the key and sum
-/// of the row of those bytes.
-struct Holding {
-    members: Vec<GlobalId>,
-    bound: Vec<Option<Entity>>,
-    named: (Hash, [u8; 16]),
-}
-
-/// Keeps what the kernel found, for a later run.
-pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::verdicts::Found>) {
-    let info = run.check_info().clone();
-    let ctx = run.ctx();
-    let Some(state) = ctx.cache() else {
-        return;
-    };
-    let mut rows = Vec::new();
-    let mut payloads = Vec::new();
-    let mut accepted: Vec<VerdictKept> = Vec::new();
-    // The bytes of each verdict accepted, beside it: two globals of one key
-    // keep two verdicts under it.
-    let mut accepted_bytes: Vec<Vec<u8>> = Vec::new();
-    for verdict in found {
-        let keys: Option<Vec<Hash>> = verdict
-            .globals
-            .iter()
-            .map(|global| verdict_key(ctx, &info, *global))
-            .collect();
-        let Some(keys) = keys else {
-            continue;
-        };
-        let members: BTreeSet<GlobalId> = verdict.globals.iter().copied().collect();
-        let own = |entity: Entity| matches!(entity, Entity::Global(id) if members.contains(&id));
-        let seeds: Vec<Entity> = verdict
-            .globals
-            .iter()
-            .map(|global| Entity::Global(*global))
-            .collect();
-        // The module of the verdict, as it went to the kernel: the latest,
-        // for a run made again from an earlier statement.
-        let first = verdict
-            .globals
-            .first()
-            .map_or(u32::MAX, |global| global.index());
-        let sent = state
-            .sent
-            .iter()
-            .rev()
-            .find(|sent| (sent.globals.0..sent.globals.1).contains(&first));
-        let mut answers = Run {
-            ctx,
-            closed: None,
-            state,
-            info: Some(&info),
-            sent,
-        };
-        let mut recorder = Recorder::new(&mut answers, &seeds, &own);
-        // The kernel's reads of the members are what the key holds.
-        let reads: Vec<Read> = verdict
-            .reads
-            .iter()
-            .filter(|read| match read {
-                Read::Decl(id) | Read::Body(id) | Read::HasBody(id) | Read::Derived(_, id) => {
-                    !members.contains(id)
-                }
-                _ => true,
-            })
-            .collect();
-        record_reads(&mut recorder, reads, &[]);
-        let payload = (verdict.payload)(&mut IntoSlots(&mut recorder));
-        let (Some(payload), Some((reads, bound))) = (payload, recorder.finish_bound()) else {
-            continue;
-        };
-        let Some(first) = keys.first().copied() else {
-            continue;
-        };
-        let kept = KeptVerdict {
-            members: keys.clone(),
-            reads,
-            payload: lus_cache::row_sum(&payload),
-        };
-        if let Some(bytes) = row_bytes(&kept) {
-            let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
-            accepted.push(VerdictKept {
-                members: verdict
-                    .globals
-                    .iter()
-                    .map(|global| global.index())
-                    .collect(),
-                key: first,
-                sum: kept.payload,
-                binding: lus_image::Words(slots::Binding::words(&bound)),
-            });
-            accepted_bytes.push(payload.clone());
-            for key in keys {
-                rows.push((key, bytes.clone()));
-            }
-            payloads.push((first, payload));
-        }
-    }
-    // What the kernel accepted joins what the piece it was offered with
-    // was offered, the last one holding it: the record of the run's end
-    // holds every global.
-    let mut pieces = Vec::new();
-    if let Some(state) = run.ctx_mut().cache_mut() {
-        for would in std::mem::take(&mut state.would_offers) {
-            let Some(why) = verdict_difference(&would, &accepted) else {
-                continue;
-            };
-            if same_verdict(&state.cache, &would, &accepted, &accepted_bytes) {
-                continue;
-            }
-            state.cache.differ(format!(
-                "the verdict of the globals {:?} would be taken, and the kernel {why}",
-                would.members
-            ));
-        }
-        for verdict in accepted {
-            let first = verdict.members.first().copied().unwrap_or(u32::MAX);
-            let piece = state
-                .pieces
-                .iter_mut()
-                .rev()
-                .find(|piece| (piece.globals.0..piece.globals.1).contains(&first));
-            if let Some(piece) = piece {
-                piece.verdicts.push(verdict);
-                piece.as_recorded = false;
-            }
-        }
-        // The pieces of one module share its record, which is written
-        // when one of them has something new.
-        let mut by_key: BTreeMap<Hash, (bool, Vec<VerdictKept>)> = BTreeMap::new();
-        for piece in std::mem::take(&mut state.pieces) {
-            let entry = by_key.entry(piece.key).or_insert((true, Vec::new()));
-            entry.0 &= piece.as_recorded;
-            entry.1.extend(piece.verdicts);
-        }
-        for (key, (as_recorded, verdicts)) in by_key {
-            if as_recorded {
-                continue;
-            }
-            // A global offered a verdict and then checked again keeps what
-            // the kernel found last, and no other verdict.
-            let mut seen: BTreeSet<u32> = BTreeSet::new();
-            let mut kept: Vec<VerdictKept> = verdicts
-                .into_iter()
-                .rev()
-                .filter(|verdict| {
-                    let fresh = verdict.members.iter().all(|at| !seen.contains(at));
-                    seen.extend(verdict.members.iter().copied());
-                    fresh
-                })
-                .collect();
-            kept.reverse();
-            let record = PieceRecord { verdicts: kept };
-            if let Some(bytes) = row_bytes(&record) {
-                pieces.push((key, bytes));
-            }
-        }
-    }
-    let Some(cache) = run.ctx().cache().map(|state| state.cache.clone()) else {
-        return;
-    };
-    {
-        let mut write = cache.store.write();
-        for (key, bytes) in &rows {
-            write.row(lus_cache::Table::Verdict, key, bytes);
-        }
-        for (key, bytes) in &payloads {
-            write.row(lus_cache::Table::Entry, key, bytes);
-        }
-        for (key, bytes) in &pieces {
-            write.row(lus_cache::Table::Module, key, bytes);
-        }
-        write.commit();
-    }
-}
 
 #[cfg(test)]
 mod tests {

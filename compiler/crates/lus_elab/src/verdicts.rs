@@ -4,9 +4,9 @@
 //! The kernel owns what a verdict holds, in bytes of its own; this module
 //! knows only which globals a verdict is for, what the kernel read while it
 //! checked them, and how to move the ids its bytes name from the numbering
-//! of one run to another. A verdict is offered only when every read it
-//! made reads the same now, so the kernel may take it in place of checking
-//! the globals again.
+//! of one run to another. A verdict is kept under the identity the kernel
+//! reads of what it checked (`crate::cache::verdict`), so one found under
+//! the key of a global of this run may be taken in place of checking it.
 
 use lus_term::ids::{GlobalId, Relocate};
 
@@ -41,30 +41,17 @@ pub fn kept(run: &Elaboration<'_, '_>) -> bool {
     run.ctx().cache().is_some()
 }
 
-/// The verdicts kept for `globals`, among those of this run, whose reads
-/// read the same now. A global with none is not in the answer. A first
-/// attempt over the same sources as an earlier run, up to the piece or to
-/// the end, is offered what the record of that run keeps.
+/// The verdicts kept for `globals` under their keys, each once. A global
+/// with none is not in the answer. The passes must have run over the
+/// globals: the key holds what they found.
 ///
 /// # Cost
 ///
-/// With a record, one lookup in the store for each verdict. Else one
-/// lookup for each global, and one check of the reads of each verdict
-/// found.
-pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId], at: At) -> Vec<Offer> {
-    crate::cache::verdict_offers(run, globals, at)
-}
-
-/// When the kernel checks the globals a verdict is offered or kept for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum At {
-    /// As their piece of a module goes to the kernel's thread: the kernel
-    /// reads what the run made up to there, and a run made of the same
-    /// sources up to there gives the same verdicts.
-    Sent,
-    /// At the end of the run, over all of it: a run made of the same
-    /// sources gives the same verdicts.
-    End,
+/// The identities of the globals not identified yet, and one lookup in the
+/// store for each global.
+pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId]) -> Vec<Offer> {
+    let info = run.check_info().clone();
+    crate::cache::verdict::offers(run.ctx_mut(), &info, globals)
 }
 
 /// Keeps what the kernel found, for a later run.
@@ -74,5 +61,5 @@ pub enum At {
 /// One export of the ids of each verdict, and one write to the store for
 /// all of them.
 pub fn keep(run: &mut Elaboration<'_, '_>, found: Vec<Found>) {
-    crate::cache::keep_verdicts(run, found);
+    crate::cache::verdict::keep(run.ctx_mut(), found);
 }

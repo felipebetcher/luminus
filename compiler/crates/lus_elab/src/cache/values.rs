@@ -33,9 +33,6 @@ pub(crate) struct Run<'c, 's, 'r> {
     pub(crate) state: &'c State,
     /// The tables of the passes, where a read of them may be checked.
     pub(crate) info: Option<&'c lus_term::check::CheckInfo>,
-    /// What the tables held when a module went to the kernel, for a read
-    /// the kernel made of them there; `None` reads them as they are now.
-    pub(crate) sent: Option<&'c Sent>,
 }
 
 /// What a read finds of each thing a statement that ended made, by the
@@ -136,37 +133,6 @@ fn decl_flags(
         signature.variadic(id),
         signature.compile(id),
     )
-}
-
-/// What the tables a read may name held when a module went to the kernel:
-/// the table of builtins, the module, and the tables of the signature. The
-/// kernel reads them as they were then, and a verdict of the module is
-/// kept with what it read, though the run goes on to change them.
-#[derive(Clone)]
-pub(crate) struct Sent {
-    /// The globals of the module, from the first to past the last.
-    pub(crate) globals: (u32, u32),
-    builtins: lus_term::signature::Builtins,
-    statics: Vec<GlobalId>,
-    devices: Vec<(GlobalId, GlobalId)>,
-    actions: bool,
-}
-
-impl Sent {
-    /// What the tables hold now, for the module of the globals `globals`.
-    pub(crate) fn now(ctx: &Ctx<'_, '_>, globals: (u32, u32)) -> Sent {
-        let was = read_set::pause();
-        let signature = ctx.cx().signature();
-        let sent = Sent {
-            globals,
-            builtins: *signature.builtins(),
-            statics: signature.statics().map(|(id, _)| id).collect(),
-            devices: signature.devices().collect(),
-            actions: signature.has_actions(),
-        };
-        read_set::resume(was);
-        sent
-    }
 }
 
 /// What a thing outside a piece is as an entity; a name is none.
@@ -399,10 +365,7 @@ impl Run<'_, '_, '_> {
             }
             (Of::Info, Entity::Global(id)) => Some((self.info?.global_hash(id), Vec::new())),
             (Of::NotBuiltin, Entity::Global(id)) => {
-                let builtins = match self.sent {
-                    Some(sent) => &sent.builtins,
-                    None => self.ctx.cx().signature().builtins(),
-                };
+                let builtins = self.ctx.cx().signature().builtins();
                 let not = Known::ALL
                     .iter()
                     .all(|known| builtins.found_unnoted(*known) != Some(Found::Global(id)));
@@ -792,10 +755,9 @@ impl Answers for Run<'_, '_, '_> {
         if table == read_set::Table::Names {
             // The names as the statement began, before what it declares
             // itself: what its run read of them.
-            let builtins = match (self.sent, self.state.current()) {
-                (Some(sent), _) => sent.builtins,
-                (None, Some(current)) => current.builtins,
-                (None, None) => *self.ctx.cx().signature().builtins(),
+            let builtins = match self.state.current() {
+                Some(current) => current.builtins,
+                None => *self.ctx.cx().signature().builtins(),
             };
             let version = builtins.version() as usize;
             if let Some(Some(found)) = self.state.names_values.borrow().get(version) {
@@ -811,18 +773,12 @@ impl Answers for Run<'_, '_, '_> {
             }
             return Some(found);
         }
-        let builtins = match self.sent {
-            Some(sent) => &sent.builtins,
-            None => self.ctx.cx().signature().builtins(),
-        };
+        let builtins = self.ctx.cx().signature().builtins();
         Some(self.table_now(table, builtins))
     }
 
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>> {
-        let builtins = match self.sent {
-            Some(sent) => &sent.builtins,
-            None => self.ctx.cx().signature().builtins(),
-        };
+        let builtins = self.ctx.cx().signature().builtins();
         // What the table holds is what a reader meets, whether or not the
         // statement reaches the module that declared it: the core reads
         // the table for forms and literals with no import, and compares
@@ -872,16 +828,9 @@ impl Run<'_, '_, '_> {
                     }
                 }
             }
-            T::Statics => match self.sent {
-                Some(sent) => named.extend(sent.statics.iter().map(|id| Entity::Global(*id))),
-                None => named.extend(signature.statics().map(|(id, _)| Entity::Global(id))),
-            },
+            T::Statics => named.extend(signature.statics().map(|(id, _)| Entity::Global(id))),
             T::Devices => {
-                let devices = match self.sent {
-                    Some(sent) => sent.devices.clone(),
-                    None => signature.devices().collect(),
-                };
-                for (value, device) in devices {
+                for (value, device) in signature.devices() {
                     named.push(Entity::Global(value));
                     named.push(Entity::Global(device));
                 }
@@ -945,10 +894,7 @@ impl Run<'_, '_, '_> {
             }
             // What a reader of the table asks is whether there is an action.
             T::Actions => {
-                let actions = self
-                    .sent
-                    .map_or_else(|| signature.has_actions(), |sent| sent.actions);
-                hasher.u8(u8::from(actions));
+                hasher.u8(u8::from(signature.has_actions()));
             }
         }
         read_set::resume(was);

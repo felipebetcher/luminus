@@ -507,22 +507,6 @@ impl Binding {
         Binding { to, number: 0 }
     }
 
-    /// The binding as numbers: three for each slot, its kind and its ids.
-    pub(crate) fn words(bound: &[Option<Entity>]) -> Vec<u32> {
-        let mut words = Vec::with_capacity(bound.len() * 3);
-        for entity in bound {
-            let (kind, a, b) = match *entity {
-                None => (NONE, 0, 0),
-                Some(Entity::Item(item)) => {
-                    (EntityKind::Item as u32, item.module.index(), item.index)
-                }
-                Some(entity) => (entity.kind() as u32, entity.index().unwrap_or(NONE), 0),
-            };
-            words.extend_from_slice(&[kind, a, b]);
-        }
-        words
-    }
-
     /// The binding as numbers by what finds each thing in any run, three
     /// for each slot: its kind and the two numbers of its [`Anchor`].
     /// `None` when `anchor` finds nothing for a thing.
@@ -575,29 +559,6 @@ impl Binding {
                     return Some(None);
                 }
                 find(Anchor::of_words([triple[0], triple[1], triple[2]])?).map(Some)
-            })
-            .collect()
-    }
-
-    /// A binding read back from [`Binding::words`].
-    pub(crate) fn of_words(words: &[u32]) -> Option<Vec<Option<Entity>>> {
-        let triples = words.chunks_exact(3);
-        if !triples.remainder().is_empty() {
-            return None;
-        }
-        triples
-            .map(|triple| {
-                let (kind, a, b) = (triple[0], triple[1], triple[2]);
-                if kind == NONE {
-                    return Some(None);
-                }
-                Some(Some(match EntityKind::of_code(kind)? {
-                    EntityKind::Item => Entity::Item(ItemRef {
-                        module: ModuleId::new(a),
-                        index: b,
-                    }),
-                    kind => Entity::of_index(kind, a)?,
-                }))
             })
             .collect()
     }

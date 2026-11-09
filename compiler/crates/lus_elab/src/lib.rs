@@ -51,7 +51,7 @@ mod cache;
 /// The cache a run takes from and keeps what it checked in, and the
 /// identity of the compiler it is kept for.
 pub mod kept {
-    pub use crate::cache::{Cache, SameVerdicts, identity};
+    pub use crate::cache::{Cache, identity};
 }
 pub mod call;
 pub mod cases;
