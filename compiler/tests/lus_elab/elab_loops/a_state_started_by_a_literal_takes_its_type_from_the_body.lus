@@ -1,0 +1,6 @@
+public by_self = function (n: u64) -> u64 {
+    loop (i = 0) unbounded { self(i = n) }
+};
+public by_exit = function (n: u64) -> u64 {
+    loop (k = 1) unbounded { k }
+};

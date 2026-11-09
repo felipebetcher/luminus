@@ -481,6 +481,22 @@ fn loop_pass<'r>(
                         };
                         (ty, first, mark, class, at_firsts)
                     }
+                    // A state started by a literal takes its type from where
+                    // the body uses it (`lang.md` 2.14): the type is an
+                    // unknown made outside the states, as the type of a
+                    // literal names none, and the literal waits on it.
+                    None if state.start.is_some_and(|start| is_literal(ctx, start)) => {
+                        let (_, ty_value) = ctx.fresh_type_meta(origin)?;
+                        push_starts(ctx, &starts);
+                        let first = first_value(ctx, state, Some(&ty_value))?;
+                        let class = crate::roles::class_here(ctx, &ty_value)?;
+                        ctx.truncate_locals(outer);
+                        open_binders(ctx, &base, &declared)?;
+                        let ty = ctx.quote(&ty_value)?;
+                        ctx.truncate_locals(outer);
+                        push_starts(ctx, &starts);
+                        (ty, first, Written::None, class, ty_value)
+                    }
                     None => {
                         // With no type, the type is the type of the first value under
                         // the states before it as variables, so that a start value
@@ -2814,6 +2830,15 @@ fn found_at_entry<'r>(
         }
     }
     Ok(term)
+}
+
+/// Whether a start value is a number literal, `0`, `-1` or `2.5`, whose
+/// type a use fixes (`lang.md` 2.14).
+fn is_literal<'r>(ctx: &Ctx<'_, 'r>, start: ExprId) -> bool {
+    matches!(
+        ctx.expr(start),
+        lus_syntax::ast::Expr::Number(_) | lus_syntax::ast::Expr::Negative(_)
+    )
 }
 
 /// The first value of a state variable, against its declared type when it has

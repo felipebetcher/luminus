@@ -620,8 +620,8 @@ position that runs or is tracked is reported at the mention (LUS4002).
    in front of its statement (section 2.7), and its result is a new value.
 
    **A binder its function's type calls through.** A binder held at `linear`
-   or `free` of a definition at the top level, of a declared function or of a
-   function type, whose type takes and gives nothing used once, is a function
+   or `free` of a definition at the top level, of a declared function, of a
+   function type or of a lambda, whose type takes and gives nothing used once, is a function
    value whose calls are terms where the type of its function calls through
    it: the type of a binder after it, or the result, holds a call whose
    callee is that binder. A call of a field of it is none: a field of class
@@ -642,8 +642,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    its own function's type calls through; never an action, a function value
    that is not known, nor one that may not end (LUS4021, LUS5003). So `apply(k =
    identity, x)` gives `same: value == identity(x)`, which computes to `value
-   == x`. A lambda has no type of its own, so a binder of one is no such
-   binder, and neither is one the body alone calls through. A call of another
+   == x`. A lambda has the type it is checked against, so a binder of one
+   is such a binder where that type calls through it in its place. One the
+   body alone calls through is none. A call of another
    function given the binder, `h(k)` in the type, is no call through it. So a
    type that relates two calls through `k` names a call through it: with
    `first = k(x); second = k(x);` the type `(first: u64, second: u64, same:
@@ -2516,12 +2517,18 @@ too. With `T: free Type`, `item: T` may be `(n: u64, seen: In(v))` at a call,
 so a lambda that mentions `item` needs `Capturable(T)`. A call with a known `T` decides that
 fact as a hole, so only a generic definition that captures a value of a type
 variable writes it, and its callers write nothing. A mention of such a variable of the
-enclosing scope inside a lambda, in its body, in the type of a binder or in
-what the checker solved there, is an error, in a lambda that runs, in one
+enclosing scope inside a lambda, in its body or in what the checker solved
+there, is an error, in a lambda that runs, in one
 for a tracked function type and in an erased one, in a function that runs
 and in an erased function alike: a lemma may give a function value. The
 variables that a binding, a branch or a lambda binds inside count as the
-binders of the function do. The lambda takes the fact
+binders of the function do. A mention in a type position is no capture:
+the type of a binder, of a lambda or of a function a body binds, a result
+type, the motive of a `match` and the hypotheses of its branches, and the
+two types of a `cast` and the family of an `ap`. A type states, and only a
+term the body holds is used as a proof. The positions are read as they are
+written, so a type given as an argument of a call, `id(T = X, x)`, is a
+mention all the same. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
 the type of the variable, a type variable of any sort, an application of a
 variable or a call that does not reduce (section 3.8), the capture needs the
@@ -6435,7 +6442,10 @@ has to reach this one (section 2.2).
   checks it at the start values: `fuel = every_natural_is_accessible(n = truncated_difference(natural(count), natural(i)))`
   mentions the state `i`.
 - **What may be left out.** Write the type when it mentions another state
-  (`upper_ok` speaks of `upper`, not of `count`) and when `e` is a literal. A
+  (`upper_ok` speaks of `upper`, not of `count`). A state started by a
+  literal, `i = 0`, takes its type from where the body uses it, a `self` or
+  an exit, as a literal does (section 2.3): the type is an unknown until the
+  end of the definition, and one that nothing fixes is LUS2002. A
   type that was left out and turns out too narrow is never unsound: the first
   call that does not fit is a type error.
 - **The result.** A `loop` writes no result type. Its result is the expected

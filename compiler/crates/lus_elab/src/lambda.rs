@@ -15,7 +15,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
 use lus_term::error::CoreError;
-use lus_term::ids::{Origin, TelescopeId, TermId};
+use lus_term::ids::{Mark, Origin, TelescopeId, TermId};
 use lus_term::term::{Binder, PiClass, Role, Term};
 
 use crate::ctx::Ctx;
@@ -403,6 +403,11 @@ fn binders<'r>(
     let mut opened: Vec<Opened> = Vec::new();
     let mut next = 0;
     let first = ctx.locals_len();
+    // A lambda takes the type it is checked against, so a binder that type
+    // calls through is a function value whose calls are terms in the body
+    // too (rule 6 of `lang.md` 1.3), as one of a definition is.
+    let called = lus_core::check::action::called_through(ctx.cx(), closure.telescope, closure.body)
+        .unwrap_or_default();
     for (at, binder) in list.iter().enumerate() {
         let env = closure
             .env
@@ -434,7 +439,13 @@ fn binders<'r>(
             None => (None, binder.name, false),
             Some(_) => (None, binder.name, true),
         };
+        let known = called.get(at).copied().unwrap_or(false)
+            && matches!(binder.mark_shim(), Mark::Many | Mark::One)
+            && !crate::hoist::acts_by_type(ctx, &ty);
         let level = ctx.push_bound(sym, name, ty, Some(binder.mark_shim()));
+        if known {
+            ctx.set_known(level);
+        }
         values.push(Value::var(level));
         // The binder keeps the name and the role the type gave it: a call
         // through the lambda writes its entries as a call through the type

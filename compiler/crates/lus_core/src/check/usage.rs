@@ -2700,14 +2700,12 @@ impl<'a, 'r> Walk<'a, 'r> {
         if !self.captures_freely(node, expected, rec)? {
             self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         }
-        // A binder the declared type of the definition calls through is a
-        // function value whose calls are terms; a lambda that is no
-        // definition has no type of its own (rule 6 of `lang.md` 1.3).
+        // A binder the type the lambda is checked against calls through is
+        // a function value whose calls are terms (rule 6 of `lang.md` 1.3).
         let called = match &expected {
             Some((closure, PiClass::Computed))
-                if definition
-                    && self.cx.store().telescope_len(closure.telescope)
-                        == self.cx.store().telescope_len(telescope) =>
+                if self.cx.store().telescope_len(closure.telescope)
+                    == self.cx.store().telescope_len(telescope) =>
             {
                 super::action::called_through(self.cx, closure.telescope, closure.body)?
             }
@@ -2788,9 +2786,9 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// LUS4028 for each variable bound outside a lambda that its term
     /// mentions and whose type may be of class `ghost` and is not objective: an
     /// `In`, an `Acquires`, a `Releases`, or a type that holds one (`lang.md`
-    /// 2.5 and 3.8). Every mention counts, in its body and in the type of a
-    /// binder, in a lambda that runs, in one for a tracked function type and
-    /// in an erased one. Where `Objective` is not decided for the type, the
+    /// 2.5 and 3.8). Every mention in its body counts, in a lambda that
+    /// runs, in one for a tracked function type and in an erased one; a
+    /// mention in a type position is no capture. Where `Objective` is not decided for the type, the
     /// capture needs the fact `Objective` of the part that is not decided in
     /// scope.
     ///
@@ -2926,8 +2924,9 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
     }
 
-    /// The same for the types of the binders of a telescope, each under the
-    /// binders before it. It gives how many binders the telescope has.
+    /// The same for the defaults of the binders of a telescope, each under
+    /// the binders before it; their types are type positions. It gives how
+    /// many binders the telescope has.
     /// `known` is the facts `Objective` in scope, read once for the scope.
     fn binder_facts(
         &mut self,
@@ -2943,14 +2942,18 @@ impl<'a, 'r> Walk<'a, 'r> {
             .telescope(telescope)
             .ok_or(CoreError::BadId)?
             .to_vec();
+        // The type of a binder is a type position, and no capture (`lang.md`
+        // 2.5); a default is a term.
         for (before, binder) in (0u32..).zip(&binders) {
-            self.facts_mentioned((before, binder.ty), (here, past), origin, known, rec)?;
+            if let Some(default) = binder.default.given() {
+                self.facts_mentioned((before, default), (here, past), origin, known, rec)?;
+            }
         }
         Ok(count(binders.len()))
     }
 
-    /// The same for a local function: the types of its binders, its result
-    /// type under them, and its body under them and its own name.
+    /// The same for a local function: the defaults of its binders, and its
+    /// body under them and its own name.
     fn fix_facts(
         &mut self,
         data: &FixData,
@@ -2960,7 +2963,6 @@ impl<'a, 'r> Walk<'a, 'r> {
     ) -> Result<(), CoreError> {
         let mut known = None;
         let under = self.binder_facts(data.telescope, (here, 0), origin, &mut known, rec)?;
-        self.facts_mentioned((under, data.result), (here, 0), origin, &mut known, rec)?;
         let body = (under.saturating_add(1), data.body);
         self.facts_mentioned(body, (here, 0), origin, &mut known, rec)
     }

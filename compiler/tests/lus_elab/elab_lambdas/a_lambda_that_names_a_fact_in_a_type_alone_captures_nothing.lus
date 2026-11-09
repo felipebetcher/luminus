@@ -1,0 +1,14 @@
+// A mention in a type position is no capture (lang.md 2.5): the lambda runs,
+// and names `seen`, a fact of the thread, only in the type of its binder, so
+// it carries no proof of it to another thread. A lambda that names the fact
+// in its body captures it (elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one).
+
+(View, In) = std.atomic;
+
+use = function (view: View, seen: In(view), x: u64, make: function (n: u64, same: seen == seen) -> u64) -> u64 {
+    make(n = x, same = .Reflexivity)
+};
+
+again = function (v: View = _, seen: In(v), x: u64) -> u64 {
+    use(view = v, seen, x, make = function (n, same) { n })
+};

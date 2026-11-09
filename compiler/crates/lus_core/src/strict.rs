@@ -2786,8 +2786,9 @@ pub(crate) struct HolePaths(BTreeMap<(lus_term::ids::DecidedId, usize), Option<R
 /// `under` binders of its own: each a variable by its index past those
 /// binders and the fields read off it, with the place of a node that names
 /// it. A path `v.f` names the field and not all of `v` (`lang.md` 2.10).
-/// Every mention counts, the ones inside a type and inside an erased
-/// argument too.
+/// A mention inside an erased argument counts; one in a type position, as
+/// [`lus_term::children::term_children`] reads them, is no capture and does
+/// not (`lang.md` 2.5).
 ///
 /// # Cost
 ///
@@ -2807,15 +2808,17 @@ pub(crate) fn mentions_outside<'r>(
     under: u32,
     holes: &mut HolePaths,
 ) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
-    paths_named(cx, vec![(body, under)], 0, holes)
+    paths_named(cx, vec![(body, under)], (0, true), holes)
 }
 
 /// The paths that the terms `roots` name, each with how many binders it
 /// stands under, by the index of their variable where the roots stand.
+///
+/// With `terms_only` a child in a type position is not read.
 fn paths_named<'r>(
     cx: &Cx<'r>,
     roots: Vec<(TermId, u32)>,
-    rec: u32,
+    (rec, terms_only): (u32, bool),
     holes: &mut HolePaths,
 ) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
     if rec >= MAX_DEPTH {
@@ -2873,6 +2876,13 @@ fn paths_named<'r>(
                 }
                 todo.push((arg, under));
             }
+            continue;
+        }
+        if terms_only {
+            let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+            lus_term::children::term_children(cx.store(), cx.signature(), node, &mut |child| {
+                todo.push((child.term, under.saturating_add(child.binders)));
+            })?;
             continue;
         }
         parts.clear();
@@ -2975,7 +2985,10 @@ fn paths_of_hole<'r>(
             })
             .collect::<Vec<(usize, Vec<Step>)>>()
     };
-    let mut waiting = locals(paths_named(cx, roots, rec.saturating_add(1), holes)?, count);
+    let mut waiting = locals(
+        paths_named(cx, roots, (rec.saturating_add(1), false), holes)?,
+        count,
+    );
     let mut held: Vec<HeldPaths> = vec![None; count];
     let mut typed = BTreeSet::new();
     while let Some((at, path)) = waiting.pop() {
@@ -2987,7 +3000,7 @@ fn paths_of_hole<'r>(
         if typed.insert(at)
             && let Some(&ty) = types.get(at)
         {
-            let found = paths_named(cx, vec![(ty, 0)], rec.saturating_add(1), holes)?;
+            let found = paths_named(cx, vec![(ty, 0)], (rec.saturating_add(1), false), holes)?;
             waiting.extend(locals(found, at));
         }
     }

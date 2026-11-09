@@ -1,0 +1,17 @@
+Apply = function () -> Type {
+    function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: value == k(x))
+};
+given = function () -> Apply() {
+    function (k, x) {
+        value = k(x);
+        (value)
+    }
+};
+bound = function (x: u64) -> u64 {
+    f: Apply() = function (k, x) {
+        value = k(x);
+        (value)
+    };
+    (value) = f(k = function (y: u64) -> u64 { y }, x);
+    value
+};
