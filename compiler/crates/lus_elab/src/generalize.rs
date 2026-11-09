@@ -663,8 +663,8 @@ fn rename_former<'r>(
 /// mention of the block. So are the levels `body` names that `typed` does
 /// not. These are its inner levels, which a mention writes none of; where
 /// it has one, a mark is a level of the context too. `held` are the levels
-/// a decided hole names, which stay as they are at every mention. The
-/// variance is left irrelevant for the caller to set.
+/// a decided hole names, which are inner levels too. The variance is left
+/// irrelevant for the caller to set.
 ///
 /// # Cost
 ///
@@ -679,9 +679,7 @@ fn read_global<'r>(
 ) -> Elab<'r, lus_term::level::LevelContext> {
     let typed = typed_roots;
     let lowest = ctx.levels().lowest();
-    let made = |level: LevelId| {
-        level.index() >= window.levels && Some(level) != lowest && !held.contains(&level)
-    };
+    let made = |level: LevelId| level.index() >= window.levels && Some(level) != lowest;
     // The mentions the statement wrote, and the inner levels of each that
     // its check gave a level, by their path out to the mention.
     let written = ctx.levels_mut().marks_written(window.levels, global);
@@ -712,6 +710,14 @@ fn read_global<'r>(
             })
             .collect();
     inner.extend(aliased.iter().copied());
+    // A level only a decided hole names is an inner level: the context
+    // declares what the check said of it, and a mention reads it at its
+    // mark, as any level a mention writes none of.
+    inner.extend(
+        held.iter()
+            .copied()
+            .filter(|&level| made(level) && !typed.contains(&level)),
+    );
     let typed: BTreeSet<LevelId> = typed.difference(&inner).copied().collect();
     let mark = match inner.is_empty() {
         true => None,
@@ -724,10 +730,11 @@ fn read_global<'r>(
         both
     };
     let first_edge = window.edges as usize;
+    let none = BTreeSet::new();
     let mut scheme =
-        lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, &held, false);
+        lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, &none, false);
     let within =
-        lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, &held, true);
+        lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, &none, true);
     scheme.inner = inner.into_iter().collect();
     scheme.mark = mark;
     scheme.within = within.edges;
