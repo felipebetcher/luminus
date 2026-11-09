@@ -178,27 +178,6 @@ fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
     }
 }
 
-/// `value` read once by a rule of computation it matches, or `None`, for a
-/// reader that meets a call where it is stuck, as the reading of a goal of
-/// `lang.md` 3.1 meets an atom. A parameter met twice matches where its two
-/// values convert in full.
-///
-/// # Cost
-///
-/// That of [`read`].
-///
-/// # Mirrors
-///
-/// `lus_core::conv::rewrite::read_by_rule` reads the same, from `lang.md`
-/// 1.5.
-pub(crate) fn read_by_rule<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    value: &Value,
-) -> Result<Option<Value>, Refusal> {
-    read(kernel, depth, value, crate::conv::full)
-}
-
 /// `value` read once by a rule it matches, or `None`. `same` compares two
 /// values met at one parameter.
 ///

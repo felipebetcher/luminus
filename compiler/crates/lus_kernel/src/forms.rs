@@ -30,7 +30,7 @@ use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
-use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, whnf};
+use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, whnf};
 use crate::formation::{Judgment, Walk};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
 use crate::value::Few;
@@ -265,94 +265,6 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
 }
 
 // ---- parts ----------------------------------------------------------------------
-
-/// The fraction a value of type `Part` stands for, as its top and its bottom
-/// in lowest terms, when it computes to the spelling of a part over closed
-/// numbers (`lang.md` 2.10). A part is its continued fraction: `.Whole(n)` is
-/// `n + 1` and `.Fraction(w, rest)` is `w + 1/rest`, and a rest is above 1:
-/// `.Last(n)` is `n + 2` and `.More(n, rest)` is `n + 1 + 1/rest`. `None` for
-/// anything else.
-///
-/// # Cost
-///
-/// One [`crate::eval::whnf`] of `value`, then one per term of the continued
-/// fraction, and one [`crate::eval::closed_number`] per term, so linear in the
-/// number of terms of the spelling. The arithmetic is on big integers, one
-/// multiplication and one addition for each term, on numbers that grow with the
-/// terms.
-///
-/// # Mirrors
-///
-/// `lus_core::part::value`, the rational a part computes to
-/// (`lang.md` 2.10).
-///
-/// # Called by
-///
-/// `crate::arith::Translation::read_part`,
-/// `crate::arith::Translation::product`.
-pub(crate) fn part_fraction<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    value: &Value,
-) -> Result<Option<(BigUint, BigUint)>, Refusal> {
-    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
-    let (Some(whole), Some(frac), Some(last), Some(more)) = (
-        builtins.ctor(Known::MemoryPartWhole),
-        builtins.ctor(Known::MemoryPartFraction),
-        builtins.ctor(Known::MemoryAboveLast),
-        builtins.ctor(Known::MemoryAboveMore),
-    ) else {
-        return Ok(None);
-    };
-    let one = BigUint::from(1u32);
-    let normal = whnf(kernel, value)?;
-    let (first, mut rest) = match normal.kind() {
-        ValueKind::Ctor(id, args, ..) if *id == whole => match args.as_slice() {
-            [n] => {
-                return Ok(closed_number(kernel, n)?.map(|n| (n + &one, one.clone())));
-            }
-            _ => return Ok(None),
-        },
-        ValueKind::Ctor(id, args, ..) if *id == frac => match args.as_slice() {
-            [w, rest] => match closed_number(kernel, w)? {
-                Some(w) => (w, rest.clone()),
-                None => return Ok(None),
-            },
-            _ => return Ok(None),
-        },
-        _ => return Ok(None),
-    };
-    // The terms of the rest, outermost first, and the last one.
-    let mut terms = Vec::new();
-    let last_term = loop {
-        let normal = whnf(kernel, &rest)?;
-        let (id, args) = match normal.kind() {
-            ValueKind::Ctor(id, args, ..) => (*id, args.clone()),
-            _ => return Ok(None),
-        };
-        match args.as_slice() {
-            [n] if id == last => match closed_number(kernel, n)? {
-                Some(n) => break n + BigUint::from(2u32),
-                None => return Ok(None),
-            },
-            [n, inner] if id == more => match closed_number(kernel, n)? {
-                Some(n) => {
-                    terms.push(n + &one);
-                    rest = inner.clone();
-                }
-                None => return Ok(None),
-            },
-            _ => return Ok(None),
-        }
-    };
-    // From the inside out, `t + 1/(top/bottom)` is `(t * top + bottom) / top`.
-    let (mut top, mut bottom) = (last_term, one);
-    for term in terms.iter().rev() {
-        let next = term * &top + &bottom;
-        bottom = top;
-        top = next;
-    }
-    Ok(Some((&first * &top + &bottom, top)))
-}
 
 /// The part 1, the whole: `.Whole(0)`.
 ///
