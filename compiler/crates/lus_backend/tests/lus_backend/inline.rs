@@ -338,3 +338,64 @@ b2(v4: i8):
         "{pick}"
     );
 }
+
+#[test]
+fn the_facts_of_a_parameter_put_in_place_hold_of_its_argument() {
+    // `below` is told its first number is a power of two and its address is
+    // never null; put in place, the copy of its entry says so of what `pick`
+    // gives it. `noalias` says what a call does, and is left.
+    let text = "variant Decision { Yes; No; }
+variant Comparison { Less; Equal; Greater; }
+function below(v0: i8 pow2, v1: i8, v2: ptr noalias nonnull deref 1) -> (Comparison) total {
+b0(v0: i8, v1: i8, v2: ptr):
+    v3 = compare ult i8 v1, v0 : Decision
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = make Comparison.Less()
+    return v4
+b2():
+    v5 = make Comparison.Greater()
+    return v5
+}
+function pick(v0: i8, v1: i8) -> (i8) total {
+b0(v0: i8, v1: i8):
+    v2 = const i8 8
+    v3 = slot i8
+    v4 = call below(v2, v0, v3)
+    switch v4 { Less => b1, Equal => b2, Greater => b3 }
+b1():
+    v5 = const i8 1
+    return v5
+b2():
+    v6 = const i8 2
+    return v6
+b3():
+    v7 = const i8 3
+    return v7
+}
+";
+    let pick = inlined(text);
+    assert!(!pick.contains("call"), "{pick}");
+    let stated: Vec<&str> = pick
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("assume"))
+        .collect();
+    assert_eq!(stated.len(), 2, "{pick}");
+    assert!(stated.iter().any(|line| line.ends_with(" pow2")), "{pick}");
+    assert!(
+        stated.iter().any(|line| line.ends_with(" nonnull deref 1")),
+        "{pick}"
+    );
+}
+
+#[test]
+fn an_assume_that_states_what_a_call_does_does_not_verify() {
+    let text = "function f(v0: ptr) -> () total {
+b0(v0: ptr):
+    assume v0 noalias
+    return
+}
+";
+    assert!(verify(&program(text)).is_err());
+}

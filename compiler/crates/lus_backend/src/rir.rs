@@ -1892,6 +1892,17 @@ pub enum Op {
         /// The order.
         order: Order,
     },
+    /// What a proof gave about a value, from here on: the facts of a
+    /// parameter of a function put in place of its call, which hold of the
+    /// argument (`lang.md` 5, the inline pass). Only the facts of a value
+    /// are stated: `nonnull`, `deref` and `pow2`. `noalias` and `readonly`
+    /// say what a call does, and the code put in place shows it.
+    Assume {
+        /// The value.
+        value: ValueId,
+        /// What holds of it.
+        facts: ParamFacts,
+    },
     /// The byte that is a number: an `i8` as a `byte`. It is nothing on the
     /// machine (`lang.md` 5).
     ByteOf {
@@ -2539,7 +2550,10 @@ impl Program {
             Op::NumberOf { .. } => one(Ty::I8),
             Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
             Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
-            Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
+            Op::AtomicStore { .. }
+            | Op::Fence { .. }
+            | Op::Assume { .. }
+            | Op::ThreadJoin { .. } => Some(Vec::new()),
             Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),
             Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
