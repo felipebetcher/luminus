@@ -497,12 +497,14 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
             }
         } else if lemma {
             // A lemma never unfolds (`lang.md` 1.5), so a level only its
-            // body names is no part of its instance: the context reads
-            // through it, as Rocq keeps the universes of an opaque body
-            // private. Each of its levels tells two mentions apart.
+            // body names is no part of its instance, as Rocq keeps the
+            // universes of an opaque body private: it is an inner level,
+            // which no mention reads. The context still says what the check
+            // of the body said of it. Each of its levels tells two mentions
+            // apart.
             Member {
                 typed: vec![decl.ty],
-                body: Vec::new(),
+                body: decl.body().into_iter().collect(),
                 told: Told::Every,
             }
         } else if known {
