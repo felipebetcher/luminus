@@ -1765,7 +1765,7 @@ carve_top = function (
             );
             within: k <= truncated_difference(instance.words, top) = _;
             (left = front, right = back) = memory.cut(
-                at = at_offset(instance.block, top, count = truncated_difference(instance.words, top)),
+                at = at_offset(instance.block, top),
                 k,
                 within = within,
                 access = tail,
