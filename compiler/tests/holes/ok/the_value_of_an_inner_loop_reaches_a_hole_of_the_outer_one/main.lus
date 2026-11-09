@@ -1,0 +1,33 @@
+// The outer loop writes into `table` the value of an inner loop bound to `c`.
+// The step of `access` and `filled` at `self` is decided by the checker, and
+// the hole is applied to the locals it stands over. Its type names the ghost
+// cells written, which hold `c`, so where the binding is opened the loop
+// itself stands in an argument of the hole, a copy with a `Fix` of its own.
+// The kernel walks that argument and checks the copy's recursion against the
+// checker's decreasing positions (compiler.md 3.4), so the checker finds them
+// there too (lang.md 2.8).
+
+(Pointer, Access) = std.memory;
+
+fill_table = function (
+    table: Pointer(Array(u32, 256)),
+    cells: ghost Array(u32, 256) = _,
+    filled: Filled(cells) = _,
+    access: Access(table, cells) = _,
+) -> (cells: ghost Array(u32, 256), filled: Filled(cells), access: Access(table, cells)) {
+    loop (
+        n: u32 = 0,
+        cells: ghost Array(u32, 256),
+        filled: Filled(cells),
+        access: Access(table, cells),
+    ) {
+        .Yes = n < 256 else { .No { (cells) } };
+        c: u32 = loop (k: u32 = 0, c: u32 = n) {
+            .Yes = k < 8 else { .No { c } };
+            self(k = k + 1, c)
+        };
+        (to = at) = convert(x = n, sign = .Unsigned, width = .Bits64);
+        mutable table[at] = c;
+        self(n = n + 1)
+    }
+};

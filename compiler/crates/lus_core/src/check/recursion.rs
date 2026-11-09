@@ -1446,14 +1446,21 @@ impl<'a, 'r> Walk<'a, 'r> {
         depth: u32,
     ) -> Result<(), CoreError> {
         // A hole is a goal closed over the locals it and its hypotheses
-        // mention, applied to them (`lang.md` section 3): what stands in the
-        // arguments is what the elaborator handed it and not something the
-        // source wrote, so no name in there is an occurrence and no call
-        // in there is a recursive call.
+        // mention, applied to them (`lang.md` section 3): a local handed to it
+        // is no occurrence of a name. A substitution may have put a value
+        // there in place of a local, a `loop` copied out of a binding among
+        // them, and the kernel walks such an argument
+        // (`lus_kernel::ending::in_scope_of_hole`), so this walk does too: a
+        // `Fix` in it is gathered and owes its decreasing positions.
         if matches!(
             self.cx.store().term(fun),
             Some(Term::Decided(_) | Term::Meta(_))
         ) {
+            for arg in self.cx.store().terms(args).to_vec() {
+                if !matches!(self.cx.store().term(arg), Some(Term::Var(_))) {
+                    self.term(arg, Tail::No(origin), depth)?;
+                }
+            }
             return Ok(());
         }
         let args = self.cx.store().terms(args).to_vec();
