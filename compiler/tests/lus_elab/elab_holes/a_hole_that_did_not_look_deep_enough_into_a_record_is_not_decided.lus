@@ -1,10 +1,17 @@
 public external lemma: function (a: Natural, b: Natural, proof: a <= b = _) -> u64;
 
-public Four = type (limit: Natural) { public Four(fits: 0 <= limit) };
-public Three = type (limit: Natural) { public Three(down: Four(limit)) };
-public Two = type (limit: Natural) { public Two(down: Three(limit)) };
-public One = type (limit: Natural) { public One(down: Two(limit)) };
+// What `Tower` says at a depth: nothing at the first, and the fact one deeper.
+public Says = function (limit: Natural, depth: Natural) -> Type {
+    match depth {
+        .Zero { Unit }
+        .Successor(_) { 0 <= limit }
+    }
+};
 
-public use_it = function (limit: Natural, box: One(limit)) -> u64 {
+public Tower = ghost type (limit: Natural, depth: Natural) {
+    public Tower(says: Says(limit, depth), up: Self(limit, .Successor(depth))),
+};
+
+public use_it = function (limit: Natural, box: ghost Tower(limit, 0)) -> u64 {
     lemma(a = .Successor(limit), b = limit)
 };

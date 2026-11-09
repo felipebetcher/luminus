@@ -5794,7 +5794,7 @@ kept in binary too. Its functions are definitions of the prelude:
 | `integer_sum(x, y)`, `integer_difference(x, y)`, `integer_product(x, y)` | the sum, the difference, which is not truncated, and the product |
 | `integer_total_quotient(x, y)`, `integer_total_remainder(x, y)` | the quotient rounded towards zero, and the remainder that goes with it, which has the sign of `x`: what the division of the machine gives |
 | `floored_quotient(x, m)`, `modulo(x, m)` | with `m: Natural`, the quotient rounded down, an `Integer`, and the remainder that goes with it, a `Natural` that is never below zero: `-1` and `m` give `-1` and `m - 1`. They say what a shift right of a signed integer gives, and what its bits are |
-| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. Each takes its two arguments apart, so where one is not closed it is an atom of 3.1 |
+| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. 3.1 reads each where its call stands, as it reads `natural_minimum` and `natural_maximum` |
 | `IntegerLessOrEqual(x, y)`, `IntegerLess(x, y)` | the orders, of class `ghost` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
@@ -7486,11 +7486,14 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 
   Every hypothesis in scope is read, however many there are: a hole sets
   no bound on them. The compiler has two limits here, limits of the
-  compiler and not of the language. It reads the fields of a record at most
-  three deep, since a type may hold itself at other indices and a path into
-  it would have no end. That limit bites where a field it did not read is
-  of a goal form, or is a record whose fields could be, at any depth: a
-  record met again inside itself counts as one that could. And it reads no
+  compiler and not of the language. It reads the fields of records along a
+  path as deep as they go, and stops at a record whose type former the path
+  went through already. At the same type as that earlier record, its fields
+  say again what the earlier one's said, and nothing is cut. At other
+  indices, a type that holds itself would make the path endless: that is
+  the limit, and it bites where a field of the record it stopped at is of a
+  goal form, or is a record whose fields could be, at any depth. And it
+  reads no
   value that computes deeper than the checker goes (LUS9002): the closure
   of 3.2 leaves such a value out, and the reading modulo evaluation
   (below) does not make such a call equal to a value. A limit never answers
@@ -7651,7 +7654,9 @@ component of the negated goal has no solution, or when another component
 has none, since hypotheses that contradict each other prove anything.
 `half(n)` costs one unknown `h` with `2h <= n
 <= 2h + 1`, and no case. `natural_minimum(a, b)` and `natural_maximum(a, b)`
-are each read where their call stands, as one unknown `m`: `a` is read, then
+are each read where their call stands, as one unknown `m`, and so are
+`integer_minimum(x, y)` and `integer_maximum(x, y)`, as one integer of either
+sign: `a` is read, then
 `b`, then `m` is named, with two guarded facts. For the smaller, `m` is `a`
 where `b - a >= 0` and `b` where `a - b - 1 >= 0`; for the larger, `m` is `a`
 where `a - b >= 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments

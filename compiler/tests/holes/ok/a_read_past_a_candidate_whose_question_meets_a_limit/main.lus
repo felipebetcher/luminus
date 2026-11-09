@@ -1,16 +1,25 @@
 // The read of `q` asks the access at `q`. The question of `pa`, at `p`,
-// reads the hypotheses, and `deep` holds a fact four fields deep, past what
-// a path is read: a limit, which says nothing of `p` and `q`. `qa` is at
-// `q`, and answers whatever is known of `pa` (lang.md 4.6).
+// reads the hypotheses, and `deep` holds a fact one depth up a type that
+// holds itself, past what a path is read: a limit, which says nothing of `p`
+// and `q`. `qa` is at `q`, and answers whatever is known of `pa`
+// (lang.md 4.6).
 
 (Pointer, Access) = std.memory;
+(Unit) = std.prelude;
 
-Deep = type { Deep(k: u64, same: k == 3) };
-Three = type { Three(d: Deep) };
-Two = type { Two(c: Three) };
-One = type { One(b: Two) };
+// What `Tower` says at a depth: nothing at the first, and a fact one deeper.
+public Says = function (k: u64, depth: Natural) -> Type {
+    match depth {
+        .Zero { Unit }
+        .Successor(_) { k == 3 }
+    }
+};
 
-get = function (p: Pointer(u64), q: Pointer(u64), deep: ghost One, pa: Access(p, .Initialized(1)), qa: Access(q, .Initialized(2)))
+public Tower = ghost type (k: u64, depth: Natural) {
+    public Tower(says: Says(k, depth), up: Self(k, .Successor(depth))),
+};
+
+get = function (p: Pointer(u64), q: Pointer(u64), k: u64, deep: ghost Tower(k, 0), pa: Access(p, .Initialized(1)), qa: Access(q, .Initialized(2)))
     -> (n: u64, pa: Access(p, .Initialized(1)), qa: Access(q, .Initialized(2))) {
     n = q.dereference;
     two: n == 2 = _;

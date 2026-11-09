@@ -154,6 +154,8 @@ pub fn made_head(builtins: &Builtins, rule: Made) -> Option<GlobalId> {
         Made::Towards => Known::PreludeIntegerTotalQuotient,
         Made::TowardsRemainder(_) => Known::PreludeIntegerTotalRemainder,
         Made::Depth => Known::PreludeDepth,
+        Made::IntMinimum => Known::PreludeIntegerMinimum,
+        Made::IntMaximum => Known::PreludeIntegerMaximum,
     })
 }
 
@@ -171,7 +173,9 @@ pub fn made_sorts(rule: Made) -> (Sort, &'static [Sort]) {
         Made::Half => (Natural, &[Natural]),
         Made::Floored => (Integer, &[Integer, Natural]),
         Made::Modulo(_) => (Natural, &[Integer, Natural]),
-        Made::Towards | Made::TowardsRemainder(_) => (Integer, &[Integer, Integer]),
+        Made::Towards | Made::TowardsRemainder(_) | Made::IntMinimum | Made::IntMaximum => {
+            (Integer, &[Integer, Integer])
+        }
         // The arguments of a depth are as many as its bounds, and one more.
         Made::Depth => (Natural, &[Natural]),
     }
@@ -952,11 +956,11 @@ impl<'a, S: Terms> Reader<'a, S> {
                         let twice = me.scaled(&Rational::from(BigInt::from(2)));
                         facts(vec![a.minus(&twice), twice.minus(a).shifted(1)])
                     }
-                    (Made::Minimum, [a, b]) => guarded(vec![
+                    (Made::Minimum | Made::IntMinimum, [a, b]) => guarded(vec![
                         (b.minus(a), equal(&me, a)),
                         (a.minus(b).shifted(-1), equal(&me, b)),
                     ]),
-                    (Made::Maximum, [a, b]) => guarded(vec![
+                    (Made::Maximum | Made::IntMaximum, [a, b]) => guarded(vec![
                         (a.minus(b), equal(&me, a)),
                         (b.minus(a).shifted(-1), equal(&me, b)),
                     ]),

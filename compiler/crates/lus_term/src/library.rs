@@ -1434,6 +1434,11 @@ table! {
     PreludeNaturalMinimum: "prelude" "natural_minimum" Global;
     PreludeNaturalMaximum: "prelude" "natural_maximum" Global;
     ///
+    /// `integer_minimum` and `integer_maximum` of the prelude, which 3.1
+    /// reads where their call stands, as the natural forms are.
+    PreludeIntegerMinimum: "prelude" "integer_minimum" Global;
+    PreludeIntegerMaximum: "prelude" "integer_maximum" Global;
+    ///
     /// `decided_is_double_negation` of the prelude: `P` from a decision of
     /// `P` and a proof of `Not(Not(P))`. A hole of a proposition of the
     /// table of `decide` with its double negation in scope is decided by

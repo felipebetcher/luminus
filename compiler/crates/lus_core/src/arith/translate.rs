@@ -1435,6 +1435,10 @@ pub enum Kind {
     Max,
     /// The smaller of two terms: how `natural_minimum(a, b)` is read.
     Min,
+    /// The smaller of two integers: how `integer_minimum(x, y)` is read.
+    IntMin,
+    /// The larger of two integers: how `integer_maximum(x, y)` is read.
+    IntMax,
     /// A `depth(P)` whose bounds `P` gives: the largest of them.
     Depth,
 }
@@ -1461,6 +1465,8 @@ impl Kind {
             Made::Towards => Kind::Towards,
             Made::TowardsRemainder(_) => Kind::TowardsRemainder,
             Made::Depth => Kind::Depth,
+            Made::IntMinimum => Kind::IntMin,
+            Made::IntMaximum => Kind::IntMax,
         }
     }
 }
@@ -2147,6 +2153,16 @@ impl<'a, 'r> Translation<'a, 'r> {
                         ));
                         jobs.push(Job::IntNumber(by));
                         jobs.push(Job::ReadInt(of));
+                    }
+                    IntShape::Extreme(call, left, right, larger) => {
+                        let rule = if larger {
+                            Made::IntMaximum
+                        } else {
+                            Made::IntMinimum
+                        };
+                        jobs.push(Job::Made(rule, call, vec![left, right], None));
+                        jobs.push(Job::ReadInt(right));
+                        jobs.push(Job::ReadInt(left));
                     }
                     IntShape::Atom(atom) => {
                         match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
@@ -3017,6 +3033,9 @@ enum IntShape<'r> {
     Div(Value<'r>, Value<'r>, BigInt),
     /// `integer_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value<'r>, Value<'r>, BigInt),
+    /// `integer_maximum(x, y)`, with true, or `integer_minimum(x, y)`: the
+    /// call, `x` and `y`.
+    Extreme(Value<'r>, Value<'r>, Value<'r>, bool),
     /// Anything else, which is one integer of either sign.
     Atom(Value<'r>),
 }
@@ -3470,6 +3489,16 @@ fn int_shape_by_head<'r>(
         }
     }
     if let Some((id, args)) = folded.applied() {
+        // The smaller and the larger of two integers are read where their
+        // call stands, as those of two numbers are (`lang.md` 3.1).
+        if let [left, right] = args {
+            if builtins.global(Known::PreludeIntegerMinimum) == Some(id) {
+                return Ok(Some(IntShape::Extreme(*folded, *left, *right, false)));
+            }
+            if builtins.global(Known::PreludeIntegerMaximum) == Some(id) {
+                return Ok(Some(IntShape::Extreme(*folded, *left, *right, true)));
+            }
+        }
         if let [left, right] = args {
             if builtins.global(Known::PreludeSignedDifference) == Some(id) {
                 return Ok(Some(IntShape::Diff(*left, *right)));
