@@ -6121,10 +6121,17 @@ impl<'r> Decide<'_, 'r> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        // The report reads every fact that names no hypothesis, those that
-        // say what a head means included, so it names more than the goal's
-        // component.
-        let goal: Vec<u32> = unnamed_facts(translated);
+        // The report reads every fact that names no hypothesis of the scope,
+        // so it names more than the goal's component: those of the negated
+        // goal, those that say what a head means, and those of a hypothesis
+        // the reading made, the bound of an integer it read.
+        let goal: Vec<u32> = translated
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(_, from)| from.is_none_or(|from| fact_of(from).is_none()))
+            .filter_map(|(at, _)| u32::try_from(at).ok())
+            .collect();
         let mut wanted: Vec<lus_term::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
@@ -6934,18 +6941,6 @@ fn refining_env<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
         env = env.push(cx.region(), value);
     }
     env
-}
-
-/// The facts of a problem that name no hypothesis: those the negated goal
-/// left, and those that say what an interpreted head means.
-fn unnamed_facts<'r>(translated: &Translated<'r>) -> Vec<u32> {
-    translated
-        .facts
-        .iter()
-        .enumerate()
-        .filter(|(_, from)| from.is_none())
-        .filter_map(|(at, _)| u32::try_from(at).ok())
-        .collect()
 }
 
 /// The first `depth` binders of the scope of a goal as the typing pass reads
