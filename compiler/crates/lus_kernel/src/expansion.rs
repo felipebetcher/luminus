@@ -377,14 +377,17 @@ impl<S: Terms> Walk<'_, '_, '_, S> {
         Ok(())
     }
 
-    /// The instance binder `term` is, through `let`s, under the first `len`
-    /// slots.
+    /// The instance binder `term` is, through `let`s and through the value
+    /// form of a `constant`, under the first `len` slots: `constant n` of a
+    /// key `n` is `n` (`lang.md` 2.15).
     fn copy(&self, term: TermId, len: usize, depth: u32) -> Result<Option<u32>, Refusal> {
         if depth >= MAX_DEPTH {
             return Err(self.refusal);
         }
-        let Some(Term::Var(ix)) = self.kernel.store.term(term) else {
-            return Ok(None);
+        let ix = match self.kernel.store.term(term) {
+            Some(Term::Var(ix)) => ix,
+            Some(Term::Const(_, value)) => return self.copy(value, len, depth.saturating_add(1)),
+            _ => return Ok(None),
         };
         Ok(match self.slot(ix, 0, len) {
             Some((_, Slot::Binder(node))) => Some(node),

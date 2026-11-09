@@ -5,7 +5,7 @@
 //! reason. Only the elaboration knows the places and the names, so the text
 //! of each error is made here.
 
-use lus_backend::lower::{ErasedUse, LowerError, NoLayout, VariadicWrong};
+use lus_backend::lower::{LowerError, NoLayout, VariadicWrong};
 use lus_backend::rir::{CType, Ty};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -304,20 +304,6 @@ pub(crate) fn diagnostic(
         } => Diagnostic::new(code, at(*origin), "")
             .with_data("type", Data::str(found_text.clone()))
             .with_data("expected", Data::str(*expected)),
-        LowerError::ErasedAtInstance {
-            origin,
-            definition,
-            argument,
-            binder,
-            used,
-        } => Diagnostic::new(
-            code,
-            at(*origin),
-            erased_at_instance_message(&global_name(*definition), argument, binder, *used),
-        )
-        .with_data("definition", Data::str(global_name(*definition)))
-        .with_data("argument", Data::str(argument.clone()))
-        .with_data("binder", Data::str(binder.clone())),
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
@@ -325,25 +311,6 @@ pub(crate) fn diagnostic(
         ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
-    }
-}
-
-/// What LUS6008 says: what the body does with the binder the instance
-/// erases, and the way out. Only a `match` is helped by a type with a tag
-/// (`lang.md` 5).
-fn erased_at_instance_message(
-    definition: &str,
-    argument: &str,
-    binder: &str,
-    used: ErasedUse,
-) -> String {
-    let class = format!("give `{binder}` the class `free` or `linear`");
-    match used {
-        ErasedUse::Read => format!("`{definition}` at `{argument}` erases what it reads: {class}"),
-        ErasedUse::Match => format!(
-            "`{definition}` at `{argument}` erases what it matches on: {class}, or match on a \
-             type with a tag"
-        ),
     }
 }
 
@@ -413,7 +380,6 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::NoLayout { .. } => codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
         LowerError::WrongMain { .. } => codes::MAIN_HAS_THE_WRONG_TYPE,
         LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
-        LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
         LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
         LowerError::CodeToC { .. } => codes::CODE_TO_C,
         LowerError::Variadic { .. } => codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
@@ -545,6 +511,7 @@ fn c_type(ctype: CType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lus_backend::lower::ErasedUse;
     use lus_backend::rir::{LayoutId, VariantId};
     use lus_term::ids::CtorId;
 
@@ -868,16 +835,6 @@ public flip = function (b: Bit) -> Bit {
                     variadic: [false, false],
                 },
                 codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
-            ),
-            (
-                LowerError::ErasedAtInstance {
-                    origin: at,
-                    definition: GlobalId::new(0),
-                    argument: "NaturalLess(0, 1)".to_string(),
-                    binder: "T".to_string(),
-                    used: ErasedUse::Read,
-                },
-                codes::ERASED_AT_AN_INSTANCE,
             ),
             (
                 LowerError::ArrayToC {

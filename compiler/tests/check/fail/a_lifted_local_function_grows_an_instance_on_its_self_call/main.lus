@@ -1,0 +1,39 @@
+// A local function with a key or a `Type` binder is lifted to a definition
+// (lang.md 2.15), and a call of itself is a call of that definition: a cycle
+// of one, whose instance binders may not grow back into themselves (LUS6004).
+// Passing a key on unchanged, as `fine` does, is no growth: the checker
+// writes it `constant n`, which is `n`.
+
+Pair = type (T: Type) {
+    public Pair(a: T, b: T),
+};
+
+types = function (U: Type, x: U, k: u64) -> U {
+    deep = function (T: Type, y: T, left: u64, fuel: Accessible(Less, left, T = Natural)) -> T {
+        match left == 0 {
+            .Yes { y }
+            .No { self(T = Pair(T), y = .Pair(a = y, b = y), left = left - 1, fuel = fuel.below(_)).a }   //~ ERROR LUS6004
+        }
+    };
+    deep(T = U, y = x, left = k, fuel = every_natural_is_accessible())
+};
+
+keys = function (x: u64, k: u64) -> u64 {
+    deep = function (n: constant u64, y: u64, left: u64, fuel: Accessible(Less, left, T = Natural)) -> u64 {
+        match left == 0 {
+            .Yes { y }
+            .No { self(n = constant { n / 2 }, y, left = left - 1, fuel = fuel.below(_)) }   //~ ERROR LUS6004
+        }
+    };
+    deep(n = 1, y = x, left = k, fuel = every_natural_is_accessible())
+};
+
+fine = function (x: u64, k: u64) -> u64 {
+    deep = function (n: constant u64, y: u64, left: u64, fuel: Accessible(Less, left, T = Natural)) -> u64 {
+        match left == 0 {
+            .Yes { y }
+            .No { self(n, y, left = left - 1, fuel = fuel.below(_)) }
+        }
+    };
+    deep(n = 1, y = x, left = k, fuel = every_natural_is_accessible())
+};

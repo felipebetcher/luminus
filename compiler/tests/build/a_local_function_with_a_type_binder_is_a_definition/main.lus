@@ -1,0 +1,23 @@
+// A local function with a `Type` binder that a block binds by its name is a
+// definition at the top level, compiled once for each type it is called at
+// (lang.md 2.15): here at `U` and at `u64`.
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+Box = type (T: Type) {
+    public Box(value: T),
+};
+
+outer = function (U: Type, x: U, n: u64) -> (x: U, n: u64) {
+    wrap = function (T: Type, y: T) -> Box(T) { .Box(value = y) };
+    .Box(value = a) = wrap(T = U, y = x);
+    .Box(value = b) = wrap(T = u64, y = n);
+    (x = a, n = b)
+};
+
+public main = function (host: Host(.Nil)) -> Exited {
+    (n) = outer(U = u64, x = seed(), n = seed());
+    exit(status = n)
+};

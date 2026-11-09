@@ -967,6 +967,8 @@ fn attempts_short<'r>(
             member.start_attempt();
         }
         let first_term = run.ctx.cx().store().term_count();
+        let first_global = GlobalId::new(run.ctx.cx().signature().global_count());
+        run.ctx.forget_lifted_from(first_global);
         run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
         let outcome = once(run, attempt);
@@ -991,7 +993,7 @@ fn attempts_short<'r>(
             continue;
         }
         let wanted = match &outcome {
-            Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
+            Ok(()) => unproved(&mut run.ctx, attempt, fuelled, first_global),
             Err(ElabError::Plain(diagnostic))
                 if diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
             {
@@ -1116,6 +1118,7 @@ fn unproved<'r>(
     ctx: &mut Ctx<'_, 'r>,
     attempt: &Attempt,
     fuelled: &[SourceExpr],
+    first_global: GlobalId,
 ) -> Vec<SourceExpr> {
     if !can_fuel(ctx) {
         return Vec::new();
@@ -1123,16 +1126,26 @@ fn unproved<'r>(
     let Some(global) = ctx.global_of_item(attempt.item) else {
         return Vec::new();
     };
-    let found = {
+    // A local function the statement made a definition is asked alone, and
+    // a recursion of it it does not prove is a fuel at its expression
+    // (`lang.md` 2.14 and 2.15).
+    let lifted = ctx.lifted_from(first_global);
+    let mut found = Vec::new();
+    for one in std::iter::once(global).chain(lifted.iter().map(|(global, _)| *global)) {
         let (cx, levels) = ctx.core_mut();
-        recursion::unproved(cx, levels, &[global])
-    };
-    let Ok(found) = found else {
-        return Vec::new();
-    };
+        match recursion::unproved(cx, levels, &[one]) {
+            Ok(more) => found.extend(more),
+            Err(_) if one != global => {}
+            Err(_) => return Vec::new(),
+        }
+    }
     let mut wanted = Vec::new();
     for one in found {
         let site = match (one, attempt.made) {
+            (Unproved::Global(own), _) if own != global => lifted
+                .iter()
+                .find(|(lifted, _)| *lifted == own)
+                .map(|(_, value)| ctx.written(*value)),
             (Unproved::Global(_), Made::Defined(_, value)) => Some(ctx.written(value)),
             // A declaration has no body, so nothing in it calls its name.
             (Unproved::Global(_), Made::Declared(..)) => None,

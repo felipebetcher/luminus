@@ -1,0 +1,29 @@
+// `through` hands its own `U` on to `which`, which matches on a `Pick(T)`.
+// The set of `which` is `{T}`, so that of `through` is `{U}`: the call that
+// gives `U` the type `Natural`, of class `ghost`, erases what `which` matches
+// on, and is refused where it stands (lang.md 5).
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+Pick = type (T: Type) {
+    public A(value: T),
+    public B(value: T),
+};
+
+which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
+    match x {
+        .A(value) { (value, n) }
+        .B(value) { (value, n) }
+    }
+};
+
+through = function (U: Type, y: Pick(U), n: u64) -> (value: U, n: u64) {
+    which(T = U, x = y, n)
+};
+
+public main = function (host: Host(.Nil)) -> Exited {
+    (n) = through(U = Natural, y = .A(value = 5), n = seed());   //~ ERROR LUS6008
+    exit(status = n)
+};

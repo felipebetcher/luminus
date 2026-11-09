@@ -2231,12 +2231,12 @@ fn declare_signature<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, ()> {
 /// # Cost
 ///
 /// One [`call::match_entries`] over the state binders of the loop (see its cost),
-/// one [`carried_now`] for each hidden state, one `at_self` for each token, and
-/// one `next_fuel` for the fuel, which evaluates the measure at the new arguments;
-/// for a function, one `unchanged` check that evaluates the type of each binder
-/// under the values before it, quadratic in the binders. The step arguments and
-/// the types are read again at every `self` in the body, so a body with `k`
-/// turns pays this `k` times.
+/// one [`carried_now`] for each hidden state, one `at_self` for each token,
+/// and one `next_fuel` for the fuel, which evaluates the measure at the new
+/// arguments. The step arguments are read again at every `self` in the body,
+/// so a body with `k` turns pays this `k` times. Whether a key or a `Type`
+/// binder is passed on unchanged is the rule of the cycle's
+/// (`lus_core::check::expansion`, LUS6004), not this call's.
 ///
 /// # Called by
 ///

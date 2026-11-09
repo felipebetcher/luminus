@@ -2658,17 +2658,19 @@ fn one_statement<'r>(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
-            // A local function whose result is `constant U` is the checker's:
-            // it is a definition at the top level, and the name stands for it
-            // (`lang.md` 2.15).
+            // A local function whose result is `constant U`, or one with a key
+            // or a `Type` binder, is a definition at the top level, and the
+            // name stands for it (`lang.md` 2.15).
             if ty.is_none()
                 && exits.is_none()
                 && let Pat::Name(name) = ctx.pat(pat)
-                && let Some(function) = ctx
-                    .ast()
-                    .and_then(|ast| crate::function::local_checker_function(ast, value))
+                && let Some(function) = ctx.ast().and_then(|ast| {
+                    let erased =
+                        ctx.stands_erased() || !crate::function::names_only_erased(ctx, value);
+                    crate::function::local_lifted_function(ast, value, erased)
+                })
             {
-                crate::function::lift_checker_function(ctx, (name, value, function))?;
+                crate::function::lift_local_function(ctx, (name, value, function))?;
                 return statements(ctx, block, rest, tail, expected);
             }
             // The step of an async function binds a local to its cell in

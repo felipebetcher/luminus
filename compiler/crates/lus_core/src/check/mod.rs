@@ -15,6 +15,7 @@ pub mod ends;
 pub mod erased;
 pub mod expansion;
 mod function_type;
+pub mod held;
 pub mod nosize;
 pub mod order;
 pub mod positivity;
@@ -142,6 +143,10 @@ pub enum CheckCode {
     /// LUS6004: a definition of a cycle gives an instance binder an argument
     /// that grows from a binder it reaches again (`lang.md` 2.15).
     GrowsAlongACycle,
+    /// LUS6008: a call gives `Type` binders of its callee types of class
+    /// `ghost` that erase what the generic body reads or matches on
+    /// (`lang.md` 5).
+    ErasedAtInstance,
 }
 
 impl CheckCode {
@@ -174,6 +179,7 @@ impl CheckCode {
             CheckCode::NotStrictlyPositive => 5004,
             CheckCode::HandlesAValueWithASize => 6001,
             CheckCode::GrowsAlongACycle => 6004,
+            CheckCode::ErasedAtInstance => 6008,
         }
     }
 }

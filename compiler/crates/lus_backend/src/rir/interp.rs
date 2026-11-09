@@ -1853,6 +1853,24 @@ impl<'a> Machine<'a> {
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),
+            Op::Assume { value, facts } => {
+                if self.strict == Strict::Yes {
+                    let held = self.get(base, *value)?;
+                    let wrong = match held {
+                        Value::I64(bits) => facts.power_of_two && bits.count_ones() != 1,
+                        Value::I32(bits) => facts.power_of_two && bits.count_ones() != 1,
+                        Value::I16(bits) => facts.power_of_two && bits.count_ones() != 1,
+                        Value::I8(bits) => facts.power_of_two && bits.count_ones() != 1,
+                        Value::Ptr(0) => facts.nonnull,
+                        _ => false,
+                    };
+                    if wrong {
+                        let fact = format!("an assume says {held:?} is {facts:?}");
+                        return Err(self.wrong(self.top()?, fact));
+                    }
+                }
+                return self.results(base, inst, Vec::new());
+            }
             Op::ByteOf { number } => match self.get(base, *number)? {
                 Value::I8(number) => Value::Byte(*number),
                 _ => return Err(broken("an `i8` was expected")),
