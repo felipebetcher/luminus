@@ -9,7 +9,7 @@ Token = tracked type { Token };
 law = function (n: Natural = _) -> 0 + n == n { .Reflexivity };
 
 local = function (k: Natural) -> u64 {
-    top = ghost function (d: Natural) -> Natural {   //~ ERROR LUS2018
+    top = ghost function (d: Natural) -> Natural {   //~ WARNING LUS2018
         match d {
             .Zero { 0 }
             .Successor(e) { e }
@@ -19,13 +19,14 @@ local = function (k: Natural) -> u64 {
 };
 
 bound = function (k: Natural) -> u64 {
-    proof: ghost function (u: Unit) -> 0 + k == k = function (u) { law(n = k) };   //~ ERROR LUS2018
+    proof: ghost function (u: Unit) -> 0 + k == k = function (u) { law(n = k) };   //~ WARNING LUS2018
+    //~^ WARNING LUS2052
     0
 };
 
-taken = function (f: ghost function (n: Natural) -> Natural, k: u64) -> u64 { k };   //~ ERROR LUS2018
+taken = function (f: ghost function (n: Natural) -> Natural, k: u64) -> u64 { k };   //~ WARNING LUS2018
 
-held = function (f: ghost function (t: Token) -> u64, k: u64) -> u64 { k };   //~ ERROR LUS2018
+held = function (f: ghost function (t: Token) -> u64, k: u64) -> u64 { k };   //~ WARNING LUS2018
 
 // Where a `ghost function` is asked, a function that its own type erases is
 // written with no mark: the two types are of one kind (lang.md 2.5).

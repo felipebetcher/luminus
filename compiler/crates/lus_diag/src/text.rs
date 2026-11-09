@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::codes::{self, Code};
-use crate::diagnostic::{Data, Diagnostic, Edit, Note};
+use crate::diagnostic::{Data, Diagnostic, Edit, Note, Severity};
 use crate::source::{Position, SourceMap};
 use crate::span::Loc;
 
@@ -17,7 +17,7 @@ pub fn render_text(diag: &Diagnostic, sources: &SourceMap) -> String {
     let width = digits(start.line);
     let mut out = String::new();
 
-    head(&mut out, diag.code, &diag.message);
+    head(&mut out, diag.severity, diag.code, &diag.message);
     place(&mut out, sources, diag.loc, width);
 
     let line = sources.line_text(diag.loc.file, start.line);
@@ -39,14 +39,18 @@ pub fn render_text(diag: &Diagnostic, sources: &SourceMap) -> String {
     out
 }
 
-/// `error[LUS0001]: syntax error: found `;`, expected an expression`. With no
-/// message the title ends the line.
-fn head(out: &mut String, code: Code, message: &str) {
+/// `error[LUS0001]: syntax error: found `;`, expected an expression`, or
+/// `warning[LUS2046]: ...`. With no message the title ends the line.
+fn head(out: &mut String, severity: Severity, code: Code, message: &str) {
     let title = codes::title(code);
+    let kind = match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
     if message.is_empty() {
-        let _ = writeln!(out, "error[{code}]: {title}");
+        let _ = writeln!(out, "{kind}[{code}]: {title}");
     } else {
-        let _ = writeln!(out, "error[{code}]: {title}: {message}");
+        let _ = writeln!(out, "{kind}[{code}]: {title}: {message}");
     }
 }
 

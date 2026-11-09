@@ -7,5 +7,5 @@ Box = ghost type (T: Type) { Box(value: T) };
 size = function (T: Type = _, b: Box(T)) -> Natural { 0 };
 
 take = function (b: Box(Natural)) -> Natural {
-    size(b, T = Natural)   //~ ERROR LUS2052
+    size(b, T = Natural)   //~ WARNING LUS2052
 };

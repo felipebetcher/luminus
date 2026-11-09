@@ -1894,6 +1894,9 @@ struct TableBinder {
     written: bool,
     /// Whether the value it has is the table's instance, or converts to it.
     is_the_table: bool,
+    /// Whether the table has an instance at its type: in a body generic over
+    /// `T` it has none.
+    table_fills: bool,
 }
 
 /// The binders of a call of a global whose type is a trait the table fills
@@ -1939,7 +1942,8 @@ fn table_binders<'r>(
         // a binder an instance is passed to (`lang.md` 2.12). Whether the
         // value is the table's is a question of conversion, which solves
         // nothing (`lang.md` 4.7).
-        let is_the_table = match crate::table::instance(ctx, &ty)? {
+        let table = crate::table::instance(ctx, &ty)?;
+        let is_the_table = match table {
             Some(instance) => {
                 let table = ctx.eval(instance)?;
                 crate::call::converts_as_is(ctx, &value, &table)?
@@ -1950,6 +1954,7 @@ fn table_binders<'r>(
             name,
             written: by_name,
             is_the_table,
+            table_fills: table.is_some(),
         });
     }
     Ok(found)
@@ -2015,7 +2020,9 @@ fn spelled_instance<'r>(
         if others {
             return Ok(false);
         }
-        if !binder.written || binder.is_the_table {
+        // The operator is the call only where the table gives the instance:
+        // in a body generic over `T` it gives none (`lang.md` 4.7).
+        if (!binder.written && binder.table_fills) || binder.is_the_table {
             let text = written_as(ctx, call, op, (a, b), [None, None]);
             spelled(ctx, call, op.written(), &text);
             return Ok(true);
@@ -2259,6 +2266,17 @@ pub(crate) fn spelled_lambda<'r>(
         return Ok(());
     };
     let ty = ctx.eval_in(&closure.env, binder.ty)?;
+    // A type not known yet, as the `T` of `Sorted(function (a, b) { a <
+    // b }, items)` that `items` fixes, is asked again where the call ends.
+    if let Value::Flex(..) = ctx.force(&ty)? {
+        ctx.defer_lambda(WaitingLambda {
+            expr,
+            params,
+            body,
+            expected: *expected,
+        });
+        return Ok(());
+    }
     let instance_ty =
         lus_core::make::type_con_value(ctx.cx(), trait_id, ctx.cx().region().run(vec![ty]));
     if crate::table::instance(ctx, &instance_ty)?.is_none() {
@@ -2278,6 +2296,38 @@ pub(crate) fn spelled_lambda<'r>(
     }
     Ok(())
 }
+/// A lambda checked while the type of its binders was not known, asked of
+/// LUS2046 again where its call ends.
+#[derive(Clone)]
+pub(crate) struct WaitingLambda<'r> {
+    expr: ExprId,
+    params: lus_syntax::ast::Range<lus_syntax::ast::FieldPat>,
+    body: ExprId,
+    expected: Value<'r>,
+}
+
+/// LUS2046 for each lambda that waited from `from` on, now that the call it
+/// stands in is checked: one whose binders are still of a type not known
+/// waits no more, and says nothing.
+///
+/// # Called by
+///
+/// `crate::call::match_with`.
+pub(crate) fn lambdas_again<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
+    for lambda in ctx.take_lambdas_from(from) {
+        let len = ctx.lambdas_len();
+        spelled_lambda(
+            ctx,
+            lambda.expr,
+            lambda.params,
+            lambda.body,
+            &lambda.expected,
+        )?;
+        ctx.take_lambdas_from(len);
+    }
+    Ok(())
+}
+
 /// The sign and the width of a fixed integer, each `None` where it is not known.
 type Keys = (Option<Sign>, Option<lus_term::integer::Width>);
 

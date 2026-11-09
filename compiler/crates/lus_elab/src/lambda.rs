@@ -608,14 +608,14 @@ fn no_left_out<'r>(ctx: &Ctx<'_, 'r>, at: Loc, name: &str, list: &[Binder]) -> E
     )
 }
 
-/// LUS2020: one implicit binder bound twice: an entry is written once
+/// LUS2055: one implicit binder bound twice: an entry is written once
 /// (`lang.md` 2.3 and section 8).
 fn given_twice<'r>(ctx: &Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     ElabError::of(
         Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            codes::ENTRY_MISSING_OR_TWICE,
             loc,
             format!("`{text}` is given twice: write it once"),
         )

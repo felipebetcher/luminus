@@ -138,9 +138,6 @@ codes! {
     /// A binding whose name is already bound in its scope: a change is
     /// written `mutable x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
-    /// A function whose result is `constant` with a binder declared `linear` or `free`
-    /// that is not.
-    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a binder in the program that is not `constant`";
     /// A write to a constant, or a call of a function the checker runs,
     /// under a `match` on a runtime value or inside a loop that runs.
     CONSTANT_WRITTEN_ON_A_RUNTIME_PATH = 2034, "a write to a constant, or a call the checker runs, on a path that depends on the input";
@@ -200,6 +197,9 @@ codes! {
     /// A call that leaves out a binder it writes, which does not run, and
     /// whose declaration writes no `= _`.
     LEFT_OUT_WITH_NO_FOUND_DEFAULT = 2054, "a binder left out whose declaration writes no `= _`";
+    /// An entry a call or a pattern has to write and does not, or one it
+    /// writes twice: the call has no one meaning.
+    ENTRY_MISSING_OR_TWICE = 2055, "an entry is missing or given twice";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

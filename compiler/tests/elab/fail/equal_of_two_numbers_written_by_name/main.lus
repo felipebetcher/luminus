@@ -4,18 +4,18 @@
 // proposition (holes/ok/equal_of_two_floats_stays_by_name). The markers are
 // on each call.
 
-words = function (x: u64, y: u64, same: Equal(x, y)) -> u64 {   //~ ERROR LUS2046
+words = function (x: u64, y: u64, same: Equal(x, y)) -> u64 {   //~ WARNING LUS2046
     x
 };
 
-apart = function (x: u64, y: u64, differ: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+apart = function (x: u64, y: u64, differ: Not(Equal(x, y))) -> u64 {   //~ WARNING LUS2046
     x
 };
 
-signed = function (x: i32, y: i32, same: Equal(x, y)) -> i32 {   //~ ERROR LUS2046
+signed = function (x: i32, y: i32, same: Equal(x, y)) -> i32 {   //~ WARNING LUS2046
     x
 };
 
-numbers = function (m: Natural = _, n: Natural = _, same: Equal(m, n)) -> Natural {   //~ ERROR LUS2046
+numbers = function (m: Natural = _, n: Natural = _, same: Equal(m, n)) -> Natural {   //~ WARNING LUS2046
     m
 };

@@ -1,46 +1,46 @@
-error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x == y`: `==` is the spelling of `Equal(x, y)`
+warning[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x == y`: `==` is the spelling of `Equal(x, y)`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:12:26
    |
-12 |                    same: Equal(x, y),   //~ ERROR LUS2046
+12 |                    same: Equal(x, y),   //~ WARNING LUS2046
    |                          ^^^^^^^^^^^
    = operator: ==
    = replacement: x == y
    = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:12:26: replace `Equal(x, y)` with `x == y`
 
-error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x != y`: `!=` is the spelling of `Not(Equal(x, y))`
+warning[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x != y`: `!=` is the spelling of `Not(Equal(x, y))`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:13:27
    |
-13 |                    apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+13 |                    apart: Not(Equal(x, y))) -> u64 {   //~ WARNING LUS2046
    |                           ^^^^^^^^^^^^^^^^
    = operator: !=
    = replacement: x != y
    = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:13:27: replace `Not(Equal(x, y))` with `x != y`
 
-error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `i`: `<` reads `i` by `natural`
+warning[LUS2046]: a second spelling of what an operator, a name or the table writes: write `i`: `<` reads `i` by `natural`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:45
    |
-17 | read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ ERROR LUS2046
+17 | read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ WARNING LUS2046
    |                                             ^^^^^^^^^^
    = reads: natural
    = replacement: i
    = operator: <
    = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:45: replace `natural(i)` with `i`
 
-error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`
+warning[LUS2046]: a second spelling of what an operator, a name or the table writes: write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:23:45
    |
-23 |                    buffer: Pointer(Array(T, natural(capacity)))) -> Integer {   //~ ERROR LUS2046
+23 |                    buffer: Pointer(Array(T, natural(capacity)))) -> Integer {   //~ WARNING LUS2046
    |                                             ^^^^^^^^^^^^^^^^^
    = reads: natural
    = replacement: capacity
    = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:23:45: replace `natural(capacity)` with `capacity`
 
-error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `k`: where an `Integer` is expected, `k` is read by `integer`
+warning[LUS2046]: a second spelling of what an operator, a name or the table writes: write `k`: where an `Integer` is expected, `k` is read by `integer`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:24:5
    |
-24 |     integer(k)   //~ ERROR LUS2046
+24 |     integer(k)   //~ WARNING LUS2046
    |     ^^^^^^^^^^
    = reads: integer
    = replacement: k
    = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:24:5: replace `integer(k)` with `k`
-5 errors
+5 warnings

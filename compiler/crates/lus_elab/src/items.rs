@@ -193,7 +193,7 @@ fn labels_never_mentioned(
             continue;
         }
         let text = session.interner.get(label.sym).to_string();
-        let mut diagnostic = Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::LABEL_NEVER_MENTIONED,
             Loc::new(file, label.span),
             format!(
@@ -202,15 +202,16 @@ fn labels_never_mentioned(
         )
         .with_data("label", Data::str(text))
         .with_data("names", Data::str(what));
-        // The fix drops the label with the space before it.
+        // The fix drops the label with the space before it. The label
+        // changes nothing, so it is a warning, and one with no fix is not
+        // reported (`lang.md` 8).
         let source = session.sources.text(file);
         let start = label.span.start as usize;
         if start > 0 && source.get(start.saturating_sub(1)..start) == Some(" ") {
             let span =
                 lus_diag::span::Span::new(label.span.start.saturating_sub(1), label.span.end);
-            diagnostic = diagnostic.with_edit(Loc::new(file, span), "");
+            found.push(diagnostic.with_edit(Loc::new(file, span), "").as_warning());
         }
-        found.push(diagnostic);
     }
     found
 }
@@ -263,19 +264,27 @@ pub(crate) fn read_attributes(
     let mut found = Vec::new();
     let attrs = ast.attributes(stmt);
     let place = misplaced(ast, stmt);
-    // An empty list states nothing, so it is refused, as Rust refuses
-    // `#[]` (`lang.md` 2.1).
+    // An empty list states nothing: it is a warning whose fix deletes it,
+    // with the blanks after it (`lang.md` 2.2).
     if attrs.is_empty()
         && let Some(span) = ast.attribute_list_span(stmt)
     {
+        let source = session.sources.text(file);
+        let end = source
+            .get(span.end as usize..)
+            .map_or(0, |after| after.len() - after.trim_start().len());
+        let blanks = u32::try_from(end).unwrap_or(0);
+        let deleted = lus_diag::span::Span::new(span.start, span.end.saturating_add(blanks));
         found.push(
             Diagnostic::new(
                 codes::ATTRIBUTE_DOES_NOT_FIT,
                 Loc::new(file, span),
-                "`#[]` names no attribute: write one, or no list".to_string(),
+                "`#[]` names no attribute: delete it".to_string(),
             )
             .with_data("attribute", Data::str("#[]"))
-            .with_data("why", Data::str("the list is empty")),
+            .with_data("why", Data::str("the list is empty"))
+            .with_edit(Loc::new(file, deleted), "")
+            .as_warning(),
         );
     }
     for (at, attr) in attrs.iter().enumerate() {
@@ -711,7 +720,7 @@ impl<'a> Collector<'a> {
     fn pattern_on_module(&mut self, stmt: StmtId, at: u32, target: ModuleId, fields: &[FieldPat]) {
         for (index, field) in fields.iter().enumerate() {
             let site = (stmt, Some(u32::try_from(index).unwrap_or(u32::MAX)));
-            let Some((field_name, bound)) = self.entry(site, field, fields.len() == 1) else {
+            let Some((field_name, bound)) = self.entry(site, fields, index) else {
                 continue;
             };
             match self.session.member(target, field_name.sym) {
@@ -738,13 +747,15 @@ impl<'a> Collector<'a> {
     /// as a module asks: every field is named, and bound to a name. `alone`
     /// is true for the one entry of a pattern, which is written `(name =
     /// name)`, since `(name)` would be a grouping.
-    fn entry(&mut self, site: Site, field: &FieldPat, alone: bool) -> Option<(Ident, Ident)> {
+    fn entry(&mut self, site: Site, fields: &[FieldPat], index: usize) -> Option<(Ident, Ident)> {
+        let field = fields.get(index)?;
+        let alone = fields.len() == 1;
         let pat = self.me.ast.pat(field.pat);
         match (field.name, pat) {
             (None, Pat::Name(name)) => Some((*name, *name)),
             (Some(label), Pat::Name(name)) if label.sym == name.sym && !alone => {
-                // Written out, it says the same thing twice; the binding is
-                // kept, so the names after it are still found.
+                // Written out, it says the same thing twice: a warning, and
+                // the binding is kept.
                 let text = self.text(name.sym);
                 let span = label.span.join(name.span);
                 let diag = Diagnostic::new(
@@ -753,22 +764,40 @@ impl<'a> Collector<'a> {
                     format!("`{text} = {text}` names the field twice: write `{text}`"),
                 )
                 .with_data("entry", Data::str(format!("{text} = {text}")))
-                .with_data("rule", Data::str(format!("write `{text}`")));
+                .with_data("rule", Data::str(format!("write `{text}`")))
+                .with_edit(self.loc(span), text.clone())
+                .as_warning();
                 self.report(site, diag);
                 Some((label, *name))
             }
             (Some(label), Pat::Name(name)) => Some((label, *name)),
             (Some(label), Pat::Wildcard) => {
+                // It binds nothing, as the field left out: a warning whose
+                // fix takes the entry off with the comma beside it.
                 let text = self.text(label.sym);
                 let span = label.span.join(self.me.ast.pat_span(field.pat));
-                let diag = Diagnostic::new(
+                let entry_of = |field: &FieldPat| {
+                    let pat = self.me.ast.pat_span(field.pat);
+                    field.name.map_or(pat, |label| label.span.join(pat))
+                };
+                let deleted = match (fields.get(index + 1), index.checked_sub(1)) {
+                    (Some(next), _) => Some(Span::new(span.start, entry_of(next).start)),
+                    (None, Some(before)) => fields
+                        .get(before)
+                        .map(|before| Span::new(entry_of(before).end, span.end)),
+                    (None, None) => None,
+                };
+                let mut diag = Diagnostic::new(
                     ENTRY_NOT_WRITTEN_AS_ASKED,
                     self.loc(span),
                     format!("`{text} = _` binds nothing: leave it out"),
                 )
                 .with_data("entry", Data::str(format!("{text} = _")))
                 .with_data("rule", Data::str("leave it out"));
-                self.report(site, diag);
+                if let Some(deleted) = deleted {
+                    diag = diag.with_edit(self.loc(deleted), "").as_warning();
+                    self.report(site, diag);
+                }
                 None
             }
             _ => {

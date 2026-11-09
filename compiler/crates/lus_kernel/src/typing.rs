@@ -1112,6 +1112,12 @@ fn type_of_term<S: Terms>(
                 .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
                 .unwrap_or(None);
             let kind = read.unwrap_or(Kind::Runs);
+            if read == Some(Kind::Runs)
+                && class == PiClass::Computed
+                && !kernel.signature.runs_in_checker(kernel.global)
+            {
+                formation::key_types_name_keys(kernel, cx, telescope)?;
+            }
             // A binder the type calls through is a function value whose
             // calls are terms (rule 6 of `lang.md` 1.3).
             let called = crate::action::called_through(kernel, telescope, body);
@@ -1122,9 +1128,6 @@ fn type_of_term<S: Terms>(
             if !gives_const(kernel, telescope) {
                 let result = eval(kernel, inner.env(), body)?;
                 gives_no_choice(kernel, &inner, &result, kind, place(kernel, body))?;
-            }
-            if class == PiClass::Zero {
-                zero_function(kernel, cx, &inner, term, telescope, at)?;
             }
             Ok(sort_above(kernel, &levels, at))
         }
@@ -1495,42 +1498,6 @@ fn written_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
         }
         _ => false,
     }
-}
-
-/// What `ghost function` asks of the function type `term` of `cx`, whose binders
-/// are those of `telescope` and stand in `inner` (`lang.md` 1.2). The mark
-/// says nothing on a function that its result erases already. An erased
-/// function holds every binder at `ghost`, so a binder of a type known to be used
-/// once writes its `ghost`: with nothing written the function
-/// would seem to take what it only mentions.
-fn zero_function<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    inner: &Context,
-    term: TermId,
-    telescope: TelescopeId,
-    at: Origin,
-) -> Result<(), Refusal> {
-    let ty = eval(kernel, cx.env(), term)?;
-    if class::erased_unwritten(kernel, cx, &ty)? {
-        return Err(kernel.refuse(at, Why::Class));
-    }
-    let Some(list) = kernel.store.telescope(telescope) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    for (binder, level) in list.iter().zip(cx.depth().0..) {
-        if binder.written != Written::None {
-            continue;
-        }
-        let Some(binder_ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
-            return Err(kernel.refuse(at, Why::Malformed));
-        };
-        let class = class::class_of(kernel, inner, &binder_ty)?;
-        if class::acts(class) {
-            return Err(kernel.refuse_at(binder.ty, Why::Class));
-        }
-    }
-    Ok(())
 }
 
 /// The context `inner`, which stands under the binders of a function type of

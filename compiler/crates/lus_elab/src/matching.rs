@@ -1405,13 +1405,14 @@ fn inductive<'r>(
                     };
                 }
                 // A catch-all of one constructor says less than the
-                // constructor would, and a `_` on a field is never this error
-                // (`lang.md` 2.6).
+                // constructor would, and a `_` on a field is never this
+                // warning (`lang.md` 2.6). The branch is taken as written.
                 if let [only] = free[..]
                     && !shape.subject.from_field
                     && let Some(ctor) = ctors.get(only).copied()
                 {
-                    return Err(one_constructor(ctx, case.pat, ctor));
+                    let spelled = one_constructor(ctx, case.pat, ctor);
+                    ctx.spell(spelled);
                 }
                 for position in free {
                     if let Some(slot) = taken.get_mut(position) {
@@ -4447,6 +4448,11 @@ pub(crate) fn match_fields<'r>(
     // entry took by name, after which no entry is positional.
     let mut last: Option<usize> = None;
     let mut by_label: Option<usize> = None;
+    // Each entry by the order of its field and its text, and whether two
+    // stand out of the order of the declaration: a warning whose fix writes
+    // them in order, since a pattern runs nothing (`lang.md` 2.6).
+    let mut placed: Vec<((u8, usize), Span)> = Vec::new();
+    let mut disordered: Option<ElabError<'r>> = None;
     for field in written {
         let entry = match (field.name, ctx.pat(field.pat)) {
             (Some(label), _) => Some((label, field.pat)),
@@ -4492,15 +4498,26 @@ pub(crate) fn match_fields<'r>(
         if slots.get(at).copied().flatten().is_some() {
             return Err(given_twice(ctx, label));
         }
+        // `name = _` binds nothing: it is the field left out, and a warning
+        // whose fix takes the entry off.
         if let Pat::Wildcard = ctx.pat(inner) {
-            return Err(leave_it_out(ctx, label, field.pat));
+            let spelled = leave_it_out(ctx, label, field.pat, written);
+            ctx.spell(spelled);
+            continue;
         }
         // On a runtime value the bare `name` binds a named field, and an
-        // implicit field takes `name = pattern` (`lang.md` 2.6).
+        // implicit field takes `name = pattern` (`lang.md` 2.6): the bare
+        // name there means `name = name`, a warning.
         let named = binder.role == Role::Named;
         if field.name.is_none() && !named {
-            return Err(write_it_out(ctx, label));
+            let spelled = write_it_out(ctx, label);
+            ctx.spell(spelled);
         }
+        let entry = match field.name {
+            Some(label) => label.span.join(pat_span(ctx, field.pat)),
+            None => pat_span(ctx, field.pat),
+        };
+        placed.push((order_of(binders, at), entry));
         if field.name.is_some()
             && named
             && let Pat::Name(bound) = ctx.pat(inner)
@@ -4515,8 +4532,9 @@ pub(crate) fn match_fields<'r>(
         }
         if let Some(before) = last
             && out_of_order(binders, before, at)
+            && disordered.is_none()
         {
-            return Err(comes_before(ctx, label, binders, before, at));
+            disordered = Some(comes_before(ctx, label, binders, before, at));
         }
         if let Some(slot) = slots.get_mut(at) {
             *slot = Some(inner);
@@ -4533,7 +4551,47 @@ pub(crate) fn match_fields<'r>(
     if too_many || missing {
         return Err(wrong_count(ctx, pat, binders, plain, shown));
     }
+    if let Some(ElabError::Plain(mut diagnostic)) = disordered {
+        if let Some(edit) = in_order(ctx, &placed) {
+            diagnostic.edits.push(edit);
+        }
+        ctx.spell(*diagnostic);
+    }
     Ok(slots)
+}
+
+/// The edit that writes the entries of a pattern in the order of their
+/// fields: the text from the first entry to the last, each entry's own text
+/// in that order. Nothing when the text cannot be read.
+fn in_order<'r>(
+    ctx: &Ctx<'_, 'r>,
+    placed: &[((u8, usize), Span)],
+) -> Option<lus_diag::diagnostic::Edit> {
+    let first = placed.first()?.1;
+    let last = placed.last()?.1;
+    let loc = ctx.loc_of_span(first.join(last));
+    let source = ctx.session().sources.text(loc.file);
+    let mut sorted = placed.to_vec();
+    sorted.sort_by_key(|(order, _)| *order);
+    let texts: Option<Vec<&str>> = sorted
+        .iter()
+        .map(|(_, span)| source.get(span.start as usize..span.end as usize))
+        .collect();
+    Some(lus_diag::diagnostic::Edit {
+        loc,
+        replacement: texts?.join(", "),
+    })
+}
+
+/// Where a field stands in the order of a pattern's entries: the named and
+/// positional fields first, then the implicit ones, each in the order of
+/// the declaration (`lang.md` 2.6).
+fn order_of(binders: &[Binder], at: usize) -> (u8, usize) {
+    let group = match binders.get(at).map(|binder| binder.role) {
+        Some(Role::Named | Role::Positional) => 0,
+        _ => 1,
+    };
+    (group, at)
 }
 
 /// LUS2011: the one bare name of a tuple pattern names no field of the
@@ -4594,19 +4652,14 @@ fn pun_on_no_field<'r>(
             "{what} has no field `{text}`: missing `name = ...`; a field is taken by its name"
         ),
     };
-    entry_error(ctx, label.span, message, "missing `name = ...`")
+    missing_entry(ctx, label.span, message)
 }
 
 /// Whether the field at `at` may not come after the one at `before`: the
 /// runtime fields come first and the implicit ones after, each group in the
 /// order of the declaration (`lang.md` 2.6).
 fn out_of_order(binders: &[Binder], before: usize, at: usize) -> bool {
-    let group = |at: usize| match binders.get(at).map(|binder| binder.role) {
-        Some(Role::Named) => 0,
-        Some(Role::Positional) => 0,
-        _ => 1,
-    };
-    (group(at), at) < (group(before), before)
+    order_of(binders, at) < order_of(binders, before)
 }
 
 // ---- what a scrutinee looks like --------------------------------------------
@@ -4925,9 +4978,9 @@ fn not_this_pattern<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, what: &str) -> ElabEr
     )
 }
 
-/// LUS2026: a catch-all that covers exactly one constructor, with the pattern
-/// to write instead (`lang.md` 2.6).
-fn one_constructor<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, ctor: CtorId) -> ElabError<'r> {
+/// LUS2026: a catch-all that covers exactly one constructor, a warning
+/// with the pattern to write instead (`lang.md` 2.6).
+fn one_constructor<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, ctor: CtorId) -> Diagnostic {
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
     let (inner, as_name) = without_as(ctx, pat);
@@ -4952,20 +5005,18 @@ fn one_constructor<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, ctor: CtorId) -> ElabE
         Some(name) => format!("{pattern} as {name}"),
         None => pattern.clone(),
     };
-    ElabError::of(
-        Diagnostic::new(
-            codes::CATCH_ALL_OF_ONE_CONSTRUCTOR,
-            loc,
-            format!(
-                "`{written}` covers only `.{}`; write `{write}`",
-                ctor_text(ctx, ctor)
-            ),
-        )
-        .with_data("catch_all", Data::str(written))
-        .with_data("constructor", Data::str(ctor_text(ctx, ctor)))
-        .with_data("write", Data::str(write.as_str()))
-        .with_edit(loc, write),
+    Diagnostic::new(
+        codes::CATCH_ALL_OF_ONE_CONSTRUCTOR,
+        loc,
+        format!(
+            "`{written}` covers only `.{}`; write `{write}`",
+            ctor_text(ctx, ctor)
+        ),
     )
+    .with_data("catch_all", Data::str(written))
+    .with_data("constructor", Data::str(ctor_text(ctx, ctor)))
+    .with_data("write", Data::str(write.as_str()))
+    .with_edit(loc, write)
 }
 
 /// LUS2020 at an entry of a pattern, with the rule it breaks.
@@ -5016,14 +5067,22 @@ fn write_bare<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, name: Ident) -> Diagnostic 
     )
 }
 
-/// LUS2020: an entry on a runtime value with neither a name nor a pun.
+/// LUS2055: an entry on a runtime value with neither a name nor a pun.
 fn needs_a_name<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId) -> ElabError<'r> {
     let span = pat_span(ctx, pat);
-    entry_error(
+    missing_entry(
         ctx,
         span,
         "a runtime field is taken by its name: write `name = pattern`, or leave it out".to_string(),
-        "missing `name = ...`",
+    )
+}
+
+/// LUS2055 at an entry of a pattern that names no field it could take.
+fn missing_entry<'r>(ctx: &mut Ctx<'_, 'r>, span: Span, message: String) -> ElabError<'r> {
+    let loc = ctx.loc_of_span(span);
+    ElabError::of(
+        Diagnostic::new(codes::ENTRY_MISSING_OR_TWICE, loc, message)
+            .with_data("rule", Data::str("missing `name = ...`")),
     )
 }
 
@@ -5091,14 +5150,14 @@ fn by_position<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, shown: Shown) -> ElabErr
     )
 }
 
-/// LUS2020: one field given twice: an entry is written once (`lang.md`
+/// LUS2055: one field given twice: an entry is written once (`lang.md`
 /// 2.3 and section 8).
 fn given_twice<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident) -> ElabError<'r> {
     let text = ctx.text(label.sym).to_string();
     let loc = ctx.loc_of_span(label.span);
     ElabError::of(
         Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            codes::ENTRY_MISSING_OR_TWICE,
             loc,
             format!("`{text}` is given twice: write it once"),
         )
@@ -5107,16 +5166,42 @@ fn given_twice<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident) -> ElabError<'r> {
     )
 }
 
-/// LUS2020: `name = _`, which binds nothing: the field is left out.
-fn leave_it_out<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, pat: PatId) -> ElabError<'r> {
+/// LUS2020: `name = _`, which binds nothing: the field is left out. The
+/// fix takes the entry off with the comma that joins it to the next entry,
+/// or to the one before when it is the last.
+fn leave_it_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    label: Ident,
+    pat: PatId,
+    written: &[FieldPat],
+) -> Diagnostic {
     let text = ctx.text(label.sym).to_string();
     let span = label.span.join(pat_span(ctx, pat));
-    entry_error(
-        ctx,
-        span,
+    let place = written.iter().position(|field| field.pat == pat);
+    let entry_of = |ctx: &Ctx<'_, 'r>, field: &FieldPat| match field.name {
+        Some(label) => label.span.join(pat_span(ctx, field.pat)),
+        None => pat_span(ctx, field.pat),
+    };
+    let next = place.and_then(|at| written.get(at.saturating_add(1)));
+    let before = place
+        .and_then(|at| at.checked_sub(1))
+        .and_then(|at| written.get(at));
+    let deleted = match (next, before) {
+        (Some(next), _) => Some(Span::new(span.start, entry_of(ctx, next).start)),
+        (None, Some(before)) => Some(Span::new(entry_of(ctx, before).end, span.end)),
+        (None, None) => None,
+    };
+    let loc = ctx.loc_of_span(span);
+    let mut diagnostic = Diagnostic::new(
+        codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+        loc,
         format!("`{text} = _` binds nothing: leave it out"),
-        "leave it out",
     )
+    .with_data("rule", Data::str("leave it out"));
+    if let Some(deleted) = deleted {
+        diagnostic = diagnostic.with_edit(ctx.loc_of_span(deleted), "");
+    }
+    diagnostic
 }
 
 /// LUS2020: `name = name`, which the pun says once.
@@ -5132,14 +5217,15 @@ fn write_the_name<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, bound: Ident) -> Diag
 }
 
 /// LUS2020: the bare `name` on an implicit field, which is written
-/// `name = pattern` or left out.
-fn write_it_out<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident) -> ElabError<'r> {
+/// `name = pattern` or left out, and which means `name = name`.
+fn write_it_out<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident) -> Diagnostic {
     let text = ctx.text(label.sym).to_string();
-    entry_error(
+    entry_error_fixed(
         ctx,
         label.span,
         format!("`{text}` is implicit: write `{text} = {text}`, or leave it out"),
         &format!("write `{text} = {text}`"),
+        format!("{text} = {text}"),
     )
 }
 

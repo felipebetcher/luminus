@@ -117,7 +117,7 @@ impl Chosen {
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::no_choice`, [`chosen_in`].
+/// `crate::check::usage::Walk::no_choice`, [`chosen_in`], [`is_chosen`].
 pub(crate) fn chosen<'r>(
     cx: &Cx<'r>,
     binder: &Binder,
@@ -149,6 +149,25 @@ pub(crate) fn chosen<'r>(
         };
     }
     Err(CoreError::TooDeep)
+}
+
+/// Whether a binder of a function that runs is chosen at compile time, as
+/// [`chosen`] says.
+///
+/// # Cost
+///
+/// One [`chosen`].
+///
+/// # Called by
+///
+/// `lus_elab::function::key_types_name_keys`.
+pub fn is_chosen<'r>(
+    cx: &Cx<'r>,
+    binder: &Binder,
+    ty: &Value<'r>,
+    depth: Lvl,
+) -> Result<bool, CoreError> {
+    Ok(chosen(cx, binder, ty, depth, 0)?.is_some())
 }
 
 /// The first binder of a function type that is chosen at compile time, with

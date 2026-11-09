@@ -1,7 +1,7 @@
 //! The session: every module of a run, in the order of `lang.md` section 8,
 //! with its tree, its imports and its state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use lus_diag::diagnostic::{Diagnostic, sort};
@@ -143,6 +143,9 @@ pub struct Session {
     /// The roots of the run, each as its name and its directory as it was
     /// given, in the order they were given.
     pub(crate) roots: Vec<(String, String)>,
+    /// The files of the paths the run names, as against those it reaches
+    /// through a root: only these get warnings and edits (`lang.md` 8).
+    pub(crate) named: BTreeSet<FileId>,
     /// The items of each module, by the index of the module.
     items: Vec<Vec<Item>>,
     /// The names each module binds that are no item, by the index of the
@@ -154,6 +157,12 @@ impl Session {
     /// A session with no file and no module.
     pub fn new() -> Self {
         Session::default()
+    }
+
+    /// Whether `file` is a file of the paths the run names, as against one
+    /// it reaches through a root (`lang.md` 8).
+    pub fn is_named(&self, file: FileId) -> bool {
+        self.named.contains(&file)
     }
 
     /// Every module of the run, in the order of `lang.md` section 8: a module

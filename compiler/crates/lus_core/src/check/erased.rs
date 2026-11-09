@@ -623,12 +623,8 @@ pub(super) fn used_once_under<'r>(
 
 /// LUS2018 for a `ghost function` that its result erases already: its result is
 /// a type, or is of class `ghost` with no binder declared used once, so the mark
-/// says nothing (`lang.md` 1.2).
-///
-/// # Mirrors
-///
-/// `lus_kernel::class::erased_unwritten` checks this again: a function marked
-/// erased that its result already erases is refused (`lang.md` 1.2).
+/// says nothing (`lang.md` 1.2). It is a warning, a spelling the kernel does
+/// not check.
 fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let Value::Pi(_, PiClass::Zero) = force_at(cx, value, 0)? else {
@@ -645,7 +641,8 @@ fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreE
 
 /// LUS2018 for each binder of a `ghost function` with nothing written whose type
 /// is of class `linear` or `tracked`: an erased function counts nothing, so the
-/// binder writes its `ghost` (`lang.md` 1.2).
+/// binder writes its `ghost` (`lang.md` 1.2). It is a warning: the binder is
+/// held at `ghost` anyway.
 fn unmarked<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
     let value = eval_at(cx, &Env::empty(), ty, 0)?;

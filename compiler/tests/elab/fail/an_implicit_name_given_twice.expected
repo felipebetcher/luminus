@@ -1,7 +1,7 @@
-error[LUS2020]: an entry is not written as the callee asks: `T` is given twice: write it once
+error[LUS2055]: an entry is missing or given twice: `T` is given twice: write it once
  --> compiler/tests/elab/fail/an_implicit_name_given_twice/main.lus:8:43
   |
-8 | bad: Natural = length(empty, T = Natural, T = Natural);   //~ ERROR LUS2020
+8 | bad: Natural = length(empty, T = Natural, T = Natural);   //~ ERROR LUS2055
   |                                           ^
   = entry: T
   = rule: once

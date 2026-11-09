@@ -7,21 +7,23 @@
 law = function (n: Natural = _) -> 0 + n == n { .Reflexivity };
 
 of_a_record = function (A: ghost Allocator, instance: A.Instance, at: Pointer(u64), part: Part) -> u64 {
-    proof: ghost function (u: Unit) -> Objective(A.Owned(instance, at, part)) = function (u) { A.objective(instance, at, part) };   //~ ERROR LUS2018
+    proof: ghost function (u: Unit) -> Objective(A.Owned(instance, at, part)) = function (u) { A.objective(instance, at, part) };   //~ WARNING LUS2018
     1
 };
 
 in_a_tuple = function (k: Natural, given: u64) -> u64 {
-    pair: (n: u64, f: ghost function (u: Unit) -> 0 + k == k) = (n = given, f = function (u) { law(n = k) });   //~ ERROR LUS2018
+    pair: (n: u64, f: ghost function (u: Unit) -> 0 + k == k) = (n = given, f = function (u) { law(n = k) });   //~ WARNING LUS2018
+    //~^ WARNING LUS2052
     pair.n
 };
 
-in_a_result = function (k: Natural, given: u64) -> (n: u64, f: ghost function (u: Unit) -> 0 + k == k) {   //~ ERROR LUS2018
+in_a_result = function (k: Natural, given: u64) -> (n: u64, f: ghost function (u: Unit) -> 0 + k == k) {   //~ WARNING LUS2018
     (n = given, f = function (u) { law(n = k) })
+    //~^ WARNING LUS2052
 };
 
 in_a_loop = function (k: Natural, count: u64) -> u64 {
-    loop (i: u64 = 0, f: ghost function (u: Unit) -> 0 + k == k = function (u) { law(n = k) }) {   //~ ERROR LUS2018
+    loop (i: u64 = 0, f: ghost function (u: Unit) -> 0 + k == k = function (u) { law(n = k) }) {   //~ WARNING LUS2018
         match i < count {
             .Yes { self(i = i + 1, f = f) }
             .No { i }

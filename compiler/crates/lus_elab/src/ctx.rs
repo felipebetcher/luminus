@@ -1136,6 +1136,9 @@ pub struct Checkpoint<'r> {
     /// The binders of the table that wait are filled where the definition
     /// ends, so they are kept whole.
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// A lambda that waits for its type is asked again where its call
+    /// ends, so they are kept whole.
+    lambdas: Vec<crate::numbers::WaitingLambda<'r>>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search<'r>>,
     class_checks: usize,
@@ -1399,6 +1402,10 @@ pub struct Ctx<'s, 'r> {
     /// number of the trait was an unknown, oldest first, filled at the end
     /// of the definition (`lang.md` 4.7).
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// The lambdas whose binders were of a type not known yet where they
+    /// were checked, asked again of LUS2046 where their call ends (`lang.md`
+    /// 2.12).
+    lambdas: Vec<crate::numbers::WaitingLambda<'r>>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -1659,6 +1666,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            lambdas: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -1805,6 +1813,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            lambdas: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
             class_checks: Vec::new(),
@@ -5810,6 +5819,25 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.instances)
     }
 
+    /// Puts off a lambda whose binders wait for their type.
+    pub(crate) fn defer_lambda(&mut self, lambda: crate::numbers::WaitingLambda<'r>) {
+        self.lambdas.push(lambda);
+    }
+
+    /// How many lambdas wait.
+    pub(crate) fn lambdas_len(&self) -> usize {
+        self.lambdas.len()
+    }
+
+    /// The lambdas that waited from `from` on, taken off the list.
+    pub(crate) fn take_lambdas_from(
+        &mut self,
+        from: usize,
+    ) -> Vec<crate::numbers::WaitingLambda<'r>> {
+        let from = from.min(self.lambdas.len());
+        self.lambdas.split_off(from)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -6838,6 +6866,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings: self.spellings.clone(),
             defaults: self.defaults.clone(),
             instances: self.instances.clone(),
+            lambdas: self.lambdas.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -6987,6 +7016,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings,
             defaults,
             instances,
+            lambdas,
             searches,
             class_checks,
             const_sites,
@@ -7106,6 +7136,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.truncate(literals);
         self.defaults = defaults;
         self.instances = instances;
+        self.lambdas = lambdas;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -7248,11 +7279,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// Notes a name written where an operator is the spelling (`lang.md`
-    /// 2.12). The definition is checked as the name says, which is what the
-    /// operator would make.
+    /// Notes a second spelling of one meaning, a warning (`lang.md` 8). The
+    /// definition is checked as it is written. A spelling with no edit that
+    /// writes the first one is not reported.
     pub(crate) fn spell(&mut self, diagnostic: lus_diag::diagnostic::Diagnostic) {
-        self.spellings.push(diagnostic);
+        if diagnostic.edits.is_empty() {
+            return;
+        }
+        self.spellings.push(diagnostic.as_warning());
     }
 
     /// Whether a spelling was noted at this place, and drops it when `drop`
@@ -7479,6 +7513,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.clear();
         self.defaults.clear();
         self.instances.clear();
+        self.lambdas.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

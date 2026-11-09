@@ -722,7 +722,9 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
             Some(file) => crate::items::read_attributes(session, ast, file, stmt),
             None => (crate::items::Asked::default(), Vec::new()),
         };
-        if misfits.is_empty()
+        if !misfits
+            .iter()
+            .any(lus_diag::diagnostic::Diagnostic::is_error)
             && let Err(error) = run
                 .ctx
                 .cx_mut()

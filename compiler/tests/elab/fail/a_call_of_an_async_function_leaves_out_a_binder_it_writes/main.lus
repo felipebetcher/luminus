@@ -12,6 +12,6 @@ wait = async function (n: u64, small: n < 100) -> u64 {
 };
 
 caller = async function () -> u64 {
-    got = wait(n = 5).await;   //~ ERROR LUS2054
+    got = wait(n = 5).await;   //~ WARNING LUS2054
     got
 };

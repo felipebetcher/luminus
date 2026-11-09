@@ -6,7 +6,7 @@
 (u64) = std.fixed_integers;
 
 count = function () -> u64 {
-    loop (i: u64 = 0) {   //~ ERROR LUS2028
+    loop (i: u64 = 0) {   //~ WARNING LUS2028
         .Yes = i < 10 else { .No { i } };
         self(i = i + 1)
     }

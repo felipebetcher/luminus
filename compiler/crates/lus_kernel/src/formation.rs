@@ -1061,6 +1061,49 @@ pub(crate) fn chosen<S: Terms>(
     Ok(found)
 }
 
+/// Refuses a function type of `cx` that runs, `telescope`, where the type of
+/// a key names a binder before it that is not chosen at compile time
+/// (`lang.md` 2.15): a key is closed where the function is compiled, and so
+/// is its type.
+///
+/// # Cost
+///
+/// One [`chosen`] of the telescope, and one [`crate::forms::free_indices`]
+/// of the type of each key, with one memo shared by all of them.
+///
+/// # Called by
+///
+/// `crate::typing::type_of` at a `Pi` of a function that runs.
+pub(crate) fn key_types_name_keys<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    telescope: lus_term::ids::TelescopeId,
+) -> Result<(), Refusal> {
+    let binders = Telescope::of_term(cx.env().clone(), telescope);
+    let chosen = chosen(kernel, cx, &binders, true)?;
+    let Some(list) = kernel.store.telescope(telescope).map(<[_]>::to_vec) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut memo = BTreeMap::new();
+    for (at, binder) in list.iter().enumerate() {
+        if !binder.key {
+            continue;
+        }
+        let Some(term) = kernel.store.term(binder.ty) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let named = crate::forms::free_indices(kernel, term, &mut memo)?;
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
+        let names_no_key = named.iter().any(|ix| {
+            *ix < at && usize::try_from(at - 1 - ix).is_ok_and(|place| !chosen.contains(&place))
+        });
+        if names_no_key {
+            return Err(kernel.refuse_at(binder.ty, Why::Chosen));
+        }
+    }
+    Ok(())
+}
+
 /// True when `ty` is a sort, or a function type whose result is one: a type
 /// of types, or of a family of types.
 fn is_family<S: Terms>(

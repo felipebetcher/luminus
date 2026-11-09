@@ -87,18 +87,26 @@ pub(crate) fn write_not_checked_json(out: &mut dyn Write, what: &[NotChecked]) {
     }
 }
 
-/// Writes `1 error` or `N errors`, the last line of a text run that found
-/// any. A run with no error writes nothing.
-pub(crate) fn write_count(err: &mut dyn Write, count: usize) {
-    match count {
-        0 => {}
-        1 => {
-            let _ = writeln!(err, "1 error");
-        }
-        _ => {
-            let _ = writeln!(err, "{count} errors");
-        }
-    }
+/// Writes `1 error`, `N errors`, `N warnings`, or both counts, the last
+/// line of a text run that found any. A run with neither writes nothing.
+pub(crate) fn write_count(err: &mut dyn Write, diags: &[Diagnostic]) {
+    let errors = diags.iter().filter(|diag| diag.is_error()).count();
+    let warnings = diags.len() - errors;
+    let counted = |count: usize, one: &str| match count {
+        1 => format!("1 {one}"),
+        _ => format!("{count} {one}s"),
+    };
+    let line = match (errors, warnings) {
+        (0, 0) => return,
+        (_, 0) => counted(errors, "error"),
+        (0, _) => counted(warnings, "warning"),
+        _ => format!(
+            "{}, {}",
+            counted(errors, "error"),
+            counted(warnings, "warning")
+        ),
+    };
+    let _ = writeln!(err, "{line}");
 }
 
 /// Writes `lus: PATH: REASON`, the one line a file that cannot be read, that
@@ -156,7 +164,7 @@ mod tests {
         }
         let (sources, diags) = made_by_hand();
         write_diagnostics(&mut Closed, &diags, &sources, Format::Text);
-        write_count(&mut Closed, 2);
+        write_count(&mut Closed, &diags);
         io_error(&mut Closed, "a.lus", "not UTF-8");
     }
 }

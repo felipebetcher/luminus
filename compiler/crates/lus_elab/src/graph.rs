@@ -60,6 +60,10 @@ pub fn load(files: &dyn Files, roots: &[(String, String)], inputs: &[String]) ->
         for path in &found {
             if let Some(id) = loader.input_module(path) {
                 loader.visit(id);
+                if let Some(module) = loader.session.module(id) {
+                    let file = module.file;
+                    loader.session.named.insert(file);
+                }
             }
         }
         let hiding = std::mem::take(&mut loader.hiding);

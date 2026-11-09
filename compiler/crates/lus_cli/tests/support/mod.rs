@@ -156,10 +156,14 @@ pub fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
         let (Some(code), Some(file), Some(number)) = (code, file, number) else {
             return Err(format!("a JSON object without a code and a place: {line}"));
         };
+        let code = match value.get("severity").and_then(serde_json::Value::as_str) {
+            Some("warning") => lus_testkit::warning(code),
+            _ => code.to_string(),
+        };
         found.push((
             file.to_string(),
             u32::try_from(number).unwrap_or(u32::MAX),
-            code.to_string(),
+            code,
         ));
     }
     found.sort();

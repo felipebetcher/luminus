@@ -144,14 +144,12 @@ fn a_function_the_checker_runs_calls_another() {
 
 #[test]
 fn a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const() {
-    let errors = own(&lus_testkit::program!(
+    // `n: u64` is read as `n: constant u64`: the call is computed.
+    let (errors, computed) = own(&lus_testkit::program!(
         "a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const"
-    ))
-    .0;
-    assert_eq!(
-        errors,
-        vec!["LUS2033: `half` runs in the checker: write `n: constant u64`".to_string()]
-    );
+    ));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "half(n = 12)"), "6");
     // An erased binder is the checker's already.
     let errors = own(&lus_testkit::program!(
         "a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const_2"

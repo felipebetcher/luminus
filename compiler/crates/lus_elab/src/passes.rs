@@ -667,12 +667,14 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
                     .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
         })
     });
+    // A warning with no edit is not reported (`lang.md` 8).
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
             Refused::Check(error) => diagnostic(run.ctx_mut(), &error, one.at),
             Refused::Fault(error) => core_error(&error, one.at),
         })
+        .filter(|made| made.is_error() || !made.edits.is_empty())
         .collect();
     sort(&mut diags, &run.ctx().session().file_order());
     diags
@@ -781,10 +783,12 @@ fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagno
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
     }
-    // A mark missing is one of two spellings: `ghost function` whose result
-    // erases it already loses the `ghost`, and a binder of a `ghost function`
-    // used once takes one (`lang.md` 1.2).
+    // A mark missing is one of two spellings, a warning: `ghost function`
+    // whose result erases it already loses the `ghost`, and a binder of a
+    // `ghost function` used once takes one, as it is held anyway (`lang.md`
+    // 1.2).
     if error.code == CheckCode::MarkMissing {
+        made = made.as_warning();
         let source = ctx.session().sources.text(loc.file);
         let at = loc.span.start as usize;
         let binder = error.data.iter().any(|(key, _)| *key == "binder");
