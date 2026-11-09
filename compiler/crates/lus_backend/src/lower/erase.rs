@@ -917,8 +917,8 @@ pub fn let_presence(
 /// variables the program holds.
 fn stands_in_code(judge: &mut Judge<'_>, scope: &Scope, value: TermId) -> Result<bool, LowerError> {
     let origin = origin_of(judge, value);
-    if action::is_action_call(judge, scope.cx(), value).at(origin)?
-        || action::runs_code(judge, value).at(origin)?
+    if action::runs_code(judge, value).at(origin)?
+        || runs_below(judge, &mut scope.clone(), value, 0)?
     {
         return Ok(true);
     }
@@ -937,6 +937,96 @@ fn stands_in_code(judge: &mut Judge<'_>, scope: &Scope, value: TermId) -> Result
         }
         _ => false,
     })
+}
+
+/// Whether `term` runs a call that is no term where it stands: itself, or a
+/// part of it that runs, the value or the rest of a binding, a branch of a
+/// `match`, a field of a tuple or of a constructor. A block that binds such a
+/// call gives a new value, as the call does (`lang.md` 2.7): a `loop` whose
+/// first state is bound before it is one. A lambda is not entered: its body
+/// runs where it is called. `scope` takes the binders the walk passes under,
+/// so the kernel reads each part where it stands.
+fn runs_below(
+    judge: &mut Judge<'_>,
+    scope: &mut Scope,
+    term: TermId,
+    rec: u32,
+) -> Result<bool, LowerError> {
+    let origin = origin_of(judge, term);
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    if action::is_action_call(judge, scope.cx(), term).at(origin)? {
+        return Ok(true);
+    }
+    let next = rec.saturating_add(1);
+    match judge.store.term(term) {
+        Some(Term::Let(id)) => {
+            let data = judge
+                .store
+                .let_data(id)
+                .ok_or(internal(origin, "a binding the store does not hold"))?;
+            if runs_below(judge, scope, data.value, next)? {
+                return Ok(true);
+            }
+            let ty = eval(judge, scope.env(), data.ty).at(origin)?;
+            let value = typing::bound_value(judge, scope.cx(), data.value, &ty).at(origin)?;
+            let len = scope.len();
+            scope.define(ty, value, Presence::Erased);
+            let runs = runs_below(judge, scope, data.body, next);
+            scope.truncate(len);
+            runs
+        }
+        Some(Term::Match(id)) => {
+            let data = judge
+                .store
+                .match_data(id)
+                .ok_or(internal(origin, "a match the store does not hold"))?;
+            if runs_below(judge, scope, data.scrutinee, next)? {
+                return Ok(true);
+            }
+            let branches = judge.store.branches(data.branches).to_vec();
+            for branch in &branches {
+                let Some(entered) = scope.enter_branch(judge, &data, branch)? else {
+                    continue;
+                };
+                let runs = runs_below(judge, scope, branch.body, next);
+                scope.leave_branch(entered);
+                if runs? {
+                    return Ok(true);
+                }
+            }
+            match data.default {
+                Some(default) => runs_below(judge, scope, default, next),
+                None => Ok(false),
+            }
+        }
+        Some(Term::Tuple(_, fields)) => {
+            let fields = judge.store.terms(fields).to_vec();
+            any_runs_below(judge, scope, &fields, next)
+        }
+        Some(Term::App(fun, args)) if matches!(judge.store.term(fun), Some(Term::Ctor(..))) => {
+            let args = judge.store.terms(args).to_vec();
+            any_runs_below(judge, scope, &args, next)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether any of `parts`, each standing in `scope`, runs a call that is no
+/// term, as [`runs_below`] reads it.
+fn any_runs_below(
+    judge: &mut Judge<'_>,
+    scope: &mut Scope,
+    parts: &[TermId],
+    rec: u32,
+) -> Result<bool, LowerError> {
+    for &part in parts {
+        if runs_below(judge, scope, part, rec)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Where the value of a path is held (`lang.md` 2.4): a variable where its
