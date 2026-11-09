@@ -3407,14 +3407,19 @@ through such a field is a call of what may not end, and a record given to a
 key of a call that runs is the instance the callee is built for.
 
 A record written in place, a constructor applied or a tuple, is such a
-record too, and so is one written in a field of a record. Only the value of
-a definition of the top level, and a record written in a field of it, holds
-its names as that definition: its name stands for the record. Anywhere else
-what takes the record written there may project it, so the names in its
-fields are mentions: an error in an erased position, and a definition that
-writes one may not end, as `make = function (x: u64) -> Ops { .Ops(forge =
-forge) }` does. A projection of a field of a record whose fields are known
-that holds a record written in place is a mention of that record.
+record too, and so is one written in a field of a record. What may not end
+is followed through the values that hold it. The value of a definition, and
+the result of a function, hold what its body writes in their fields, at any
+depth, the branches of a `match` together, and what a call it gives back
+holds; the name of a definition stands for its value. A projection of a
+field of it reads what that field holds. A definition whose result holds
+what may not end ends itself, so `make = function (x: u64) -> Ops {
+.Ops(forge = forge) }` ends, and `make(x).size` stands where code has to
+end. `make(x).forge` is a mention of `forge`, and so is `make(x)` given
+anywhere but to a type former. Anywhere else what takes a record written
+there may project it, so the names in its fields are mentions. A projection
+of a field of a record whose fields are known that holds a record written
+in place is a mention of that record.
 
 A field of a constructor declared of a function type that runs and takes or
 gives a value used once counts for none of this. A call through it is no

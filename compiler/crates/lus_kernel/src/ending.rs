@@ -481,6 +481,11 @@ struct Facts {
     /// a record there that holds a definition that may not end mentions
     /// nothing of it (`lang.md` 2.8).
     formed: Vec<(GlobalId, Origin)>,
+    /// The callees of the calls whose result the body gives back or projects:
+    /// what the result holds is read through the table of the records that
+    /// hold what may not end, or field by field, so each is a call, and a
+    /// mention of what may not end only by its own entry (`lang.md` 2.8).
+    called: Vec<(GlobalId, Origin)>,
     /// The fields that are globals the body projects off a record whose
     /// fields are known, each at the place of its projection.
     projected: Vec<(GlobalId, Origin)>,
@@ -524,9 +529,16 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
     };
     let mut seen_globals: FxSet<GlobalId> = FxSet::default();
     let mut seen_terms: FxSet<(TermId, bool)> = FxSet::default();
+    // What a function gives back is held as the value of a definition is:
+    // the names in the fields of a record it gives back run nothing there
+    // (`lang.md` 2.8).
+    let results: FxSet<TermId> = lus_term::children::result_leaves(store, body)
+        .into_iter()
+        .collect();
     let mut stack = vec![(body, is_record(store, body))];
     let mut parts = Vec::new();
     while let Some((at, held)) = stack.pop() {
+        let held = held || (results.contains(&at) && is_record(store, at));
         if !seen_terms.insert((at, held)) {
             continue;
         }
@@ -549,13 +561,52 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         // A projection off a record whose fields are known reads one field,
         // and nothing of the rest (`lang.md` 2.8).
         if let Term::Proj(base, field, _) = term
-            && let Some(held) = held_field(store, signature, base, field)
+            && let Some(held) = held_fields(store, signature, base, field)
         {
-            if let Some(Term::Global(id, ..)) = store.term(held) {
-                facts.projected.push((id, origin));
-            } else if is_record(store, held) {
-                facts.projected_records.push((held, origin));
+            for held in held {
+                if let Some(Term::Global(id, ..)) = store.term(held) {
+                    facts.projected.push((id, origin));
+                } else if is_record(store, held) {
+                    facts.projected_records.push((held, origin));
+                }
             }
+            // The arguments of a call are read: they are given to it.
+            if let Some(Term::App(_, args)) = store.term(base) {
+                stack.extend(store.terms(args).iter().rev().map(|arg| (*arg, false)));
+            }
+            continue;
+        }
+        // A projection off a call of a global, `{ _ = make(x); _.size }`,
+        // reads the field of what the call gives back, as one off a record
+        // whose fields are known does: the callee is a mention of what may
+        // not end only by its own entry (`lang.md` 2.8).
+        if let Some((call, field)) = lus_term::children::projected_call(store, at)
+            && let Some(held) = held_fields(store, signature, call, field)
+            && let Some(Term::App(head, args)) = store.term(call)
+            && let Some(Term::Global(id, ..)) = store.term(head)
+        {
+            for held in held {
+                if let Some(Term::Global(other, ..)) = store.term(held) {
+                    facts.projected.push((other, origin));
+                } else if is_record(store, held) {
+                    facts.projected_records.push((held, origin));
+                }
+            }
+            facts.called.push((id, origin));
+            stack.extend(store.terms(args).iter().rev().map(|arg| (*arg, false)));
+            continue;
+        }
+        // A call of a global that stands where the function gives back its
+        // result gives back what that global's result holds, which the
+        // table of the records that hold what may not end reads: the name
+        // is a mention of what may not end only by its own entry
+        // (`lang.md` 2.8).
+        if let Term::App(head, args) = term
+            && results.contains(&at)
+            && let Some(Term::Global(id, ..)) = store.term(head)
+        {
+            facts.called.push((id, origin));
+            stack.extend(store.terms(args).iter().rev().map(|arg| (*arg, false)));
             continue;
         }
         let global = |part: TermId| matches!(store.term(part), Some(Term::Global(..)));
@@ -658,6 +709,50 @@ fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
         .and_then(|fields| fields.get(field))
         .copied()
         .unwrap_or(false)
+}
+
+/// The field `field` of each record a function gives back, when its base is
+/// a call of a global function every result of which is a record written in
+/// place (`lang.md` 2.8): what a projection off the call reads. `None` for
+/// any other base, or a function some result of which is no such record.
+fn result_fields<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<Vec<TermId>> {
+    let Term::App(head, _) = store.term(base)? else {
+        return None;
+    };
+    let Term::Global(id, ..) = store.term(head)? else {
+        return None;
+    };
+    let body = signature.global(id)?.body()?;
+    let leaves = lus_term::children::result_leaves(store, body);
+    if leaves.is_empty() {
+        return None;
+    }
+    leaves
+        .into_iter()
+        .map(|leaf| held_field(store, signature, leaf, field))
+        .collect()
+}
+
+/// What a projection of the field `field` off `base` reads, when the fields
+/// of `base` are known: the one term held there, through the bodies of the
+/// globals `base` is an alias of ([`held_field`]), or, for a call of a
+/// global function, the field of each record it gives back
+/// ([`result_fields`]).
+pub(crate) fn held_fields<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<Vec<TermId>> {
+    match held_field(store, signature, base, field) {
+        Some(held) => Some(vec![held]),
+        None => result_fields(store, signature, base, field),
+    }
 }
 
 /// The term held at the field `field` of `base`, where `base` is, through
@@ -872,19 +967,39 @@ fn check_holds<S: Terms>(
 ) -> Result<(), Refusal> {
     let (store, signature, info) = (kernel.store, kernel.signature, kernel.info);
     let body = signature.global(id).and_then(|decl| decl.body());
-    let record = body.filter(|_| signature.body_is_function(store, id) == Some(false));
     let origin = body
         .and_then(|body| store.origin(body))
         .unwrap_or(Origin::CHECKER);
+    // What the definition holds: its value, or what it gives back when it is
+    // a function (`lang.md` 2.8).
+    let leaves = match (body, signature.body_is_function(store, id)) {
+        (Some(body), Some(false)) => vec![body],
+        (Some(body), Some(true)) => lus_term::children::result_leaves(store, body),
+        _ => Vec::new(),
+    };
     for code_only in [None, Some(info.code_only.as_slice())] {
         let table = holds_table(code_only);
-        let reasons = match record.and_then(|body| store.term(body).map(|term| (body, term))) {
-            Some((_, Term::Global(other, ..))) => vec![Reason::through(table, other, origin)],
-            Some((body, _)) if is_record(store, body) => {
-                record_reasons(store, signature, code_only, body)
+        let mut reasons = Vec::new();
+        for &leaf in &leaves {
+            let at = store.origin(leaf).unwrap_or(origin);
+            match store.term(leaf) {
+                // An alias of a global holds what it holds.
+                Some(Term::Global(other, ..)) => reasons.push(Reason::through(table, other, at)),
+                // A call of a global gives back what its result holds.
+                Some(Term::App(head, _))
+                    if !is_record(store, leaf)
+                        && let Some(Term::Global(other, ..)) = store.term(head) =>
+                {
+                    reasons.push(Reason::through(table, other, at));
+                }
+                _ if is_record(store, leaf) => {
+                    reasons.extend(record_reasons(store, signature, code_only, leaf));
+                }
+                // Anything else holds nothing new: a parameter was a
+                // mention where it was given.
+                _ => {}
             }
-            _ => Vec::new(),
-        };
+        }
         if let Err(broken) = tables::check_least(kernel, cycles, table, id, &reasons) {
             let at = match broken {
                 Broken::Unclosed(at) => at,
@@ -1046,6 +1161,7 @@ impl Cycles {
                 facts
                     .mentions
                     .iter()
+                    .chain(&facts.called)
                     .filter_map(|(id, _)| cycles.position.get(id))
                     .map(|at| u32::try_from(*at).unwrap_or(u32::MAX))
                     .collect()
@@ -1400,24 +1516,54 @@ pub fn projection_in<S: Terms>(
     field: u32,
     at: Origin,
 ) -> Result<bool, Refusal> {
-    let Some(held) = held_field(kernel.store, kernel.signature, base, field) else {
+    let Some(held) = held_fields(kernel.store, kernel.signature, base, field) else {
         return Ok(false);
     };
     if must_end(cx) {
-        if let Some(Term::Global(id, ..)) = kernel.store.term(held)
-            && endless(kernel, id)
-        {
-            return Err(kernel.refuse(at, Why::MayNotEnd(id)));
-        }
-        // A record written in the field is held there, and what takes it
-        // may project it.
-        if is_record(kernel.store, held)
-            && record_endless(kernel, Some(&kernel.info.code_only), held)
-        {
-            return Err(kernel.refuse(at, Why::MayNotEnd(kernel.global)));
+        for held in held {
+            if let Some(Term::Global(id, ..)) = kernel.store.term(held)
+                && endless(kernel, id)
+            {
+                return Err(kernel.refuse(at, Why::MayNotEnd(id)));
+            }
+            // A record written in the field is held there, and what takes it
+            // may project it.
+            if is_record(kernel.store, held)
+                && record_endless(kernel, Some(&kernel.info.code_only), held)
+            {
+                return Err(kernel.refuse(at, Why::MayNotEnd(kernel.global)));
+            }
         }
     }
-    Ok(matches!(kernel.store.term(base), Some(Term::Global(..))))
+    Ok(matches!(
+        kernel.store.term(base),
+        Some(Term::Global(..) | Term::App(..))
+    ))
+}
+
+/// The callee of a call whose field a projection reads, where typing
+/// stands, at `at`: where code has to end it may not be a definition that
+/// may not end (`lang.md` 2.8). What it gives back is read by the
+/// projection, field by field ([`projection_in`]), so the records it holds
+/// are no mention here.
+///
+/// # Cost
+///
+/// One read of the table of what may not end.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`.
+pub fn callee_in<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    id: GlobalId,
+    at: Origin,
+) -> Result<(), Refusal> {
+    if must_end(cx) && entry(&kernel.info.may_not_end, id) {
+        return Err(kernel.refuse(at, Why::MayNotEnd(id)));
+    }
+    Ok(())
 }
 
 /// True when the global given as the argument at `place` of the
@@ -1586,7 +1732,7 @@ fn reasons_of<S: Terms>(
             false => endless(&mut reasons, other, origin),
         }
     }
-    for &(other, origin) in &facts.formed {
+    for &(other, origin) in facts.formed.iter().chain(&facts.called) {
         reasons.push(Reason::through(Table::MayNotEnd, other, origin));
     }
     for &(other, origin) in &facts.projected {

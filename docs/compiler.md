@@ -650,7 +650,7 @@ and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
 `CheckInfo` holds the tables of the passes: the class of each `Let` and of
 each loop state, the kind of each definition, what may not end, which
-definitions are records that hold what may not end, which fields of a
+definitions hold what may not end in their value or in what they give back, which fields of a
 constructor only code that runs calls, and the positive parameters of each
 type former; and the certificates of each definition and of each local
 function and loop (below). The two tables of what may not end are filled

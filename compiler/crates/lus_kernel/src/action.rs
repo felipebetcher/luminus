@@ -867,9 +867,16 @@ pub(crate) fn is_term<S: Terms>(
             }
         }
     }
-    // The head was typed where the call stands, so reading its type again
-    // refuses nothing new.
-    let fun_ty = typing::type_of(kernel, cx, fun)?;
+    // The head was typed where the call stands, so its type is read again
+    // and nothing of it is checked again: a global's name, which a
+    // projection may have read for one field alone (`lang.md` 2.8), is read
+    // by its declared type.
+    let fun_ty = match store.term(fun) {
+        Some(Term::Global(id, written)) => {
+            typing::global_type(kernel, id, written, Origin::CHECKER)?
+        }
+        _ => typing::type_of(kernel, cx, fun)?,
+    };
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, _, _) = fun_ty.kind() else {
         return Ok(true);

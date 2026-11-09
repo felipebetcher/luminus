@@ -467,3 +467,89 @@ fn telescope_children<S: Terms + ?Sized>(
     }
     Ok(at.saturating_sub(under))
 }
+
+/// The terms a function gives back, as the body of a global is written: under
+/// the binders of the function, the body of each `let` and each branch of a
+/// `match`, its catch-all included (`lang.md` 2.8). A body that is no
+/// function gives nothing back this way.
+///
+/// # Cost
+///
+/// One walk down the result positions of the body: linear in the `let`s and
+/// branches on the way, each read once.
+///
+/// # Called by
+///
+/// `lus_kernel::ending`, `lus_kernel::typing::check_global`,
+/// `lus_core::check::ends`.
+pub fn result_leaves<S: Terms + ?Sized>(store: &S, body: TermId) -> Vec<TermId> {
+    let start = match store.term(body) {
+        Some(Term::Lam(_, inner)) => inner,
+        Some(Term::Fix(id)) => match store.fix_data(id) {
+            Some(data) => data.body,
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let mut leaves = Vec::new();
+    let mut seen: crate::ids::IdSet<TermId> = crate::ids::IdSet::default();
+    let mut todo = vec![start];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        match store.term(at) {
+            Some(Term::Let(id)) => match store.let_data(id) {
+                Some(data) => todo.push(data.body),
+                None => leaves.push(at),
+            },
+            Some(Term::Match(id)) => match store.match_data(id) {
+                Some(data) => {
+                    todo.extend(
+                        store
+                            .branches(data.branches)
+                            .iter()
+                            .map(|branch| branch.body),
+                    );
+                    todo.extend(data.default);
+                }
+                None => leaves.push(at),
+            },
+            _ => leaves.push(at),
+        }
+    }
+    leaves
+}
+
+/// The call and the field of a projection off a call of a global, as the
+/// elaborator writes one: the base of a projection is always a path, so
+/// `make(x).size` is `{ _ = make(x); _.size }`, a binding of the call whose
+/// body projects one field of the bound name and uses it no other way.
+/// `None` for any other term.
+///
+/// # Called by
+///
+/// `lus_kernel::ending`, `lus_kernel::typing`, `lus_core::check::ends`.
+pub fn projected_call<S: Terms + ?Sized>(store: &S, term: TermId) -> Option<(TermId, u32)> {
+    let Term::Let(id) = store.term(term)? else {
+        return None;
+    };
+    projected_let(store, &store.let_data(id)?)
+}
+
+/// The same for the data of a `let`.
+pub fn projected_let<S: Terms + ?Sized>(
+    store: &S,
+    data: &crate::term::LetData,
+) -> Option<(TermId, u32)> {
+    let Term::App(head, _) = store.term(data.value)? else {
+        return None;
+    };
+    if !matches!(store.term(head)?, Term::Global(..)) {
+        return None;
+    }
+    let Term::Proj(base, field, _) = store.term(data.body)? else {
+        return None;
+    };
+    matches!(store.term(base)?, Term::Var(crate::ids::Ix(0))).then_some((data.value, field))
+}
