@@ -240,14 +240,18 @@ pub type CaseText = (String, Vec<String>, bool);
 
 /// Every code the marks of the cases expect has a case that keeps its text,
 /// so that what the error of each code shows (`lang.md` section 8) is read
-/// once.
+/// once; a warning and an error of one code are one code.
 pub fn every_code_keeps_its_text(cases: &[CaseText]) -> Result<(), String> {
-    let codes: BTreeSet<&String> = cases.iter().flat_map(|(_, codes, _)| codes).collect();
+    let codes: BTreeSet<&str> = cases
+        .iter()
+        .flat_map(|(_, codes, _)| codes)
+        .map(|code| lus_testkit::code_of(code))
+        .collect();
     let mut message = String::new();
     for code in codes {
         let of_code: Vec<&CaseText> = cases
             .iter()
-            .filter(|(_, codes, _)| codes.contains(code))
+            .filter(|(_, codes, _)| codes.iter().any(|one| lus_testkit::code_of(one) == code))
             .collect();
         if of_code.iter().any(|(_, _, kept)| *kept) {
             continue;

@@ -158,7 +158,7 @@ fn every_code_has_a_case_that_keeps_its_text(dir: &Path) {
         let codes = markers_of(&case)
             .unwrap_or_default()
             .into_iter()
-            .map(|(_, _, code)| lus_testkit::code_of(&code).to_string())
+            .map(|(_, _, code)| code)
             .collect();
         each.push((leaf(&case), codes, text_of(&case).is_file()));
     }

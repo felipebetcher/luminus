@@ -294,7 +294,7 @@ impl LevelGraph {
     ///
     /// # Called by
     ///
-    /// [`crate::instance::mention`], and the cache of [`lus_elab`] where it
+    /// [`crate::instance::mention`], and the cache of the elaborator where it
     /// takes a statement.
     pub fn add_steps(
         &mut self,

@@ -848,7 +848,7 @@ fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
 /// `Natural`, a proposition, and a list of copyable values are erased by their
 /// class, on a parameter and on a binding alike.
 #[test]
-fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
+fn a_zero_mark_on_a_type_of_class_zero_is_a_warning() {
     for name in [
         "zero_on_nat",
         "zero_on_a_proposition",
@@ -858,13 +858,13 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
         let (status, out, _) = check_on_the_library(
             name,
             &lus_testkit::program!(&format!(
-                "a_zero_mark_on_a_type_of_class_zero_is_refused_{name}"
+                "a_zero_mark_on_a_type_of_class_zero_is_a_warning_{name}"
             )),
         );
-        assert_eq!(status, 1, "{name}: {out}");
-        assert!(out.contains("error[LUS2018]"), "{name}: {out}");
+        assert_eq!(status, 0, "{name}: {out}");
+        assert!(out.contains("warning[LUS2018]"), "{name}: {out}");
         assert!(out.contains("the `ghost` says nothing"), "{name}: {out}");
-        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+        assert!(out.ends_with("1 warning\n"), "{name}: {out}");
     }
 }
 
@@ -1248,16 +1248,19 @@ fn a_type_in_a_branch_of_a_field_typed_by_a_match_is_positive_and_recursed_on() 
 // ---- the fixes of the errors of spelling ------------------------------------
 
 #[test]
-fn an_error_of_spelling_shows_its_edit_and_fix_applies_it() {
+fn a_warning_of_spelling_shows_its_edit_and_fix_applies_it() {
     let dir = scratch("check_fix_applies_the_edit");
     lus_testkit::copy_program!(
-        "an_error_of_spelling_shows_its_edit_and_fix_applies_it",
+        "a_warning_of_spelling_shows_its_edit_and_fix_applies_it",
         &dir
     );
     let file = dir.join("main.lus");
     let (status, out, _) = check(&dir, &[]);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("warning[LUS2052]"), "{out}");
+    // A warning fails the run only under `--deny-warnings` (`lang.md` 8).
+    let (status, out, _) = check(&dir, &["--deny-warnings"]);
     assert_eq!(status, 1, "{out}");
-    assert!(out.contains("error[LUS2052]"), "{out}");
     assert!(
         out.contains("= edit: main.lus:10:11: delete `, T = Two`"),
         "{out}"
@@ -1276,7 +1279,7 @@ fn fix_only_leaves_the_errors_of_other_codes() {
     lus_testkit::copy_program!("fix_only_leaves_the_errors_of_other_codes", &dir);
     let file = dir.join("main.lus");
     let before = fs::read_to_string(&file).unwrap_or_default();
-    let (status, out, _) = check(&dir, &["--fix-only", "LUS2054"]);
+    let (status, out, _) = check(&dir, &["--fix-only", "LUS2054", "--deny-warnings"]);
     assert_eq!(status, 1, "{out}");
     assert_eq!(fs::read_to_string(&file).unwrap_or_default(), before);
 }
