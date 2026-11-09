@@ -1046,9 +1046,9 @@ pub fn pairs_read<'r>(
                 at: origin,
                 binder: fact.name().to_string(),
                 otherwise: Diagnostic::new(
-                    codes::CONTENT_SPLIT_TOO_OFTEN,
+                    codes::TERM_TOO_DEEP,
                     loc,
-                    "the facts of the tokens in scope are more than the checker states in front of one statement",
+                    "the facts of the tokens in scope spent the work the checker gives a definition before they were stated",
                 ),
             })));
         }

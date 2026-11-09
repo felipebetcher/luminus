@@ -54,9 +54,6 @@ pub(crate) use scope::{
     keep_fact, keep_fields, kept_fact, kept_fields,
 };
 
-/// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
-pub const MAX_BUILDS: u32 = 8;
-
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
@@ -432,6 +429,9 @@ pub fn settle_call<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
 /// `crate::loops::ends`.
 pub fn settle_statement<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
     settle(ctx, from, true)?;
+    // What waited on an unknown the statement solved is tried again
+    // (`compiler.md` 3.3).
+    ctx.settle_waiting(crate::ctx::Ending::Nothing)?;
     // A proof that a cell is full, left out of a call, is decided once the
     // token the call asks is found (`lang.md` 3.1).
     crate::memory::pending_full(ctx)
@@ -1639,6 +1639,34 @@ pub fn token_at<'r>(
 ///
 /// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
 /// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
+/// The steps from the local at `root` through the fields numbered
+/// `fields`, with the name of each field.
+pub fn steps_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    root: Lvl,
+    fields: &[u32],
+) -> Elab<'r, Vec<(u32, Name)>> {
+    let Some(local) = ctx.local_at(root).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut value = match &local.kind {
+        crate::ctx::LocalKind::Defined(defined) if !fields.is_empty() => *defined,
+        _ => Value::var(root),
+    };
+    let mut ty = local.ty;
+    let mut steps = Vec::with_capacity(fields.len());
+    for number in fields {
+        let forced = ctx.force(&ty)?;
+        let found = crate::path::fields_of(ctx, &forced, &value)?
+            .and_then(|all| all.into_iter().find(|field| field.number == *number))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        value = lus_core::eval::project(ctx.cx(), value, *number, found.name)?;
+        ty = found.ty;
+        steps.push((*number, found.name));
+    }
+    Ok(steps)
+}
+
 pub fn at_path<'r>(
     ctx: &mut Ctx<'_, 'r>,
     root: Lvl,
@@ -1753,6 +1781,9 @@ fn note_use<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: Vec<u32>, at: Loc, by:
     {
         return;
     }
+    // A body read for the tokens it takes of the scope around it notes
+    // each one (`lang.md` 4.8).
+    ctx.note_kept_taken(root, &fields);
     let known = ctx
         .token_uses()
         .iter()
@@ -1981,19 +2012,21 @@ fn everything<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> Elab<'r, Scan
 /// be.
 ///
 /// Every field is read, however deep. A field whose type is the type of a
-/// value above it on the path holds itself, and its fields would have no
-/// end: it is a candidate, and the walk does not go into it. Only a declared
-/// `type` can hold itself: a tuple type is what a term computes, and a term
-/// that computes a type ends, so its fields end too. A `Filled` of a closed
-/// array of `n` cells is a tuple `n` deep.
+/// record above it on the path holds itself, and its fields would say again
+/// what that record's fields said: it is a candidate, and the walk does not
+/// go into it. Only a declared `type` can hold itself: a tuple type is what a
+/// term computes, and a term that computes a type ends, so its fields end
+/// too. A `Filled` of a closed array of `n` cells is a tuple `n` deep. A
+/// `type` that holds itself at indices that never come back is read until
+/// the depth of the checker or the work of the definition is spent
+/// ([`crate::path::Seen`]), and the scan is then cut.
 ///
 /// # Cost
 ///
-/// One forcing of the type, and for a record one [`crate::path::fields_of`]
-/// and a walk of each field. A declared `type` is compared by conversion with
-/// each value above it on the path that is of the same former; a tuple type
-/// is compared with none, so a chain of tuples `n` deep costs `n` steps and
-/// no conversion.
+/// One forcing of the type, and for a record one [`crate::path::Seen::enter`]
+/// (a quote of a declared type and a look-up, and one step of the work), one
+/// [`crate::path::fields_of`] and a walk of each field: linear in the
+/// records read.
 ///
 /// # Called by
 ///
@@ -2003,12 +2036,8 @@ fn walk<'r>(
     node: Candidate<'r>,
     held: Option<Held>,
     out: &mut Scan<'r>,
-    above: &mut Vec<Value<'r>>,
+    seen: &mut crate::path::Seen<'r>,
 ) -> Elab<'r, ()> {
-    if above.len() >= lus_term::error::MAX_DEPTH as usize {
-        out.cut = true;
-        return Ok(());
-    }
     let forced = ctx.force(&node.ty)?;
     let mut node = node;
     node.former = former_of(&forced);
@@ -2024,32 +2053,29 @@ fn walk<'r>(
         }
         return Ok(());
     };
-    if let Value::TypeCon(former, ..) = &forced {
-        for one in above.iter() {
-            let same_former = matches!(one, Value::TypeCon(other, ..) if other == former);
-            if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
-                out.cut = true;
-                return Ok(());
-            }
-        }
-    }
     let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
         return Ok(());
     };
-    above.push(forced);
-    let walked = fields_of_node(ctx, &node, held, (&binders, fields), out, above);
-    above.pop();
+    let key = match seen.enter(ctx, &forced)? {
+        crate::path::Entered::New(key) => key,
+        crate::path::Entered::Again | crate::path::Entered::Spent => {
+            out.cut = true;
+            return Ok(());
+        }
+    };
+    let walked = fields_of_node(ctx, &node, held, (&binders, fields), out, seen);
+    seen.leave(key);
     walked
 }
 
-/// The walk of each field of a record `node`, under `above`.
+/// The walk of each field of a record `node`, under the records `seen`.
 fn fields_of_node<'r>(
     ctx: &mut Ctx<'_, 'r>,
     node: &Candidate<'r>,
     held: Option<Held>,
     (binders, fields): (&[Binder], Vec<crate::path::Field<'r>>),
     out: &mut Scan<'r>,
-    above: &mut Vec<Value<'r>>,
+    seen: &mut crate::path::Seen<'r>,
 ) -> Elab<'r, ()> {
     for (binder, field) in binders.iter().zip(fields) {
         let inner = match held {
@@ -2068,7 +2094,7 @@ fn fields_of_node<'r>(
             used: None,
             former: Former::Other,
         };
-        walk(ctx, next, inner, out, above)?;
+        walk(ctx, next, inner, out, seen)?;
     }
     Ok(())
 }
@@ -3031,7 +3057,7 @@ fn recount<'r>(
     let asked_offset = crate::moves::offset_of(ctx, wanted_at)?;
     let held_offset = crate::moves::offset_of(ctx, at)?;
     if held_offset.is_none() && asked_offset.is_none()
-        || !crate::moves::starts_alike(ctx, wanted_at, at)?
+        || !crate::moves::starts_alike(ctx, wanted_at, at, request.origin)?
     {
         return Ok(None);
     }
@@ -3480,17 +3506,16 @@ fn stopped_trace<'r>(
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(lus_term::term::MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(stopped.1),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
-        invert: None,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;
@@ -3519,17 +3544,16 @@ fn stopped_answers<'r>(
         let store = ctx.cx_mut().store_mut();
         let branches = store.add_branches(&[]);
         let id = store.add_match(lus_term::term::MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con: Some(exited),
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         Ok(Term::Match(id))
     };
@@ -3685,7 +3709,11 @@ fn build<'r>(
         }
         _ => return Ok(Built::No),
     };
-    if request.builds >= MAX_BUILDS {
+    // Each build is charged to the work of the definition (`lang.md` 4.6);
+    // the depth guards the stack of the checker.
+    if request.builds >= lus_term::error::MAX_DEPTH
+        || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+    {
         return Err(built_too_deep(ctx, request));
     }
     let was = ctx.set_builds(request.builds.saturating_add(1));
@@ -4237,7 +4265,7 @@ fn inside_a_token<'r>(
 /// Whether a field of a constructor has the type former a request asks, as
 /// its declaration writes it, or holds a value that has one.
 fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec: u32) -> bool {
-    if rec >= MAX_BUILDS {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
@@ -4296,8 +4324,8 @@ pub fn open<'r>(
     crate::matching::open_token(ctx, (term, &ty, &text), ctor, made.at, expected, body)
 }
 
-/// LUS9006: a request nested in more builds than the checker makes
-/// (`lang.md` 4.6).
+/// LUS9002: a request whose nested builds spent the work the checker gives a
+/// definition (`lang.md` 4.6).
 fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError<'r> {
     let asked = request.ty;
     let ty = asked_text(ctx, &asked);
@@ -4305,15 +4333,14 @@ fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError
     let name = &request.name;
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             loc,
             format!(
-                "`{name}`, a `{ty}`, would be the ninth build nested in one request: write the constructor at the call"
+                "`{name}`, a `{ty}`, is built in so many nested builds that they spent the work the checker gives a definition: write the constructor at the call"
             ),
         )
         .with_data("binder", Data::str(name))
-        .with_data("request", Data::str(ty))
-        .with_data("builds", Data::str(MAX_BUILDS.to_string())),
+        .with_data("request", Data::str(ty)),
     )
 }
 

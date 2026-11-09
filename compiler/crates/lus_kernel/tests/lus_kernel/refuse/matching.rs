@@ -476,10 +476,10 @@ enum Stopped {
     /// The open equation alone.
     Short,
     /// The open equation, the one whose sides have two types, and the one
-    /// after it.
+    /// the K rule dropped.
     Long,
-    /// The open equation and the one after the equation of two types,
-    /// skipping that one alone.
+    /// The open equation and the one the K rule dropped, skipping the one of
+    /// two types.
     Skipping,
 }
 
@@ -487,10 +487,11 @@ enum Stopped {
 /// Natural) { tag(k: Natural): Tag(succ(k)); }`, `Pair = type Pair(n: Natural, t:
 /// Tag(n), j: Natural) { mk(m: Natural): Pair(succ(m), tag(m), 1); }`, and
 /// `function (a: Natural, b: Natural, t: Tag(plus(a, b)), * x: Pair(plus(a, b), t,
-/// zero)) -> Natural { match x { mk(m) => zero } }`. `plus(a, b) = succ(m)` is
+/// 1)) -> Natural { match x { mk(m) => zero } }`. `plus(a, b) = succ(m)` is
 /// open; `t = tag(m)` after it has `Tag(plus(a, b))` on one side and
-/// `Tag(successor(m))` on the other, so it is dropped, and `zero = 1` after it
-/// with it (`lang.md` 2.6). The `match` is at `HERE`.
+/// `Tag(successor(m))` on the other, so it is left and dropped as a
+/// hypothesis, and `1 = 1` after it is dropped by the K rule (`lang.md` 2.6).
+/// The `match` is at `HERE`.
 fn two_types(given: Stopped) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -531,11 +532,14 @@ fn two_types(given: Stopped) -> Case {
     let sum_in_x = fx.call(plus, &[a_in_x, b_in_x]);
     let t_in_x = fx.var(0);
     let zero = fx.ctor(fx.zero);
-    let x_ty = fx.type_app(pair, &[sum_in_x, t_in_x, zero]);
+    let one_in_x = fx.lit(1);
+    let x_ty = fx.type_app(pair, &[sum_in_x, t_in_x, one_in_x]);
     let x = fx.many("x", x_ty);
     let ty = fx.b.pi(&[a, b, t, x], nat);
     let scrutinee = fx.var(0);
     let body = fx.b.match_on(scrutinee, pair, nat, &[(mk, zero)]);
+    let x_ty_here = shift(&mut fx.b, x_ty, 1);
+    let body = fx.traced(body, x_ty_here);
     // The first hypothesis stands under [a, b, t, x, m].
     let a_in_h = fx.var(4);
     let b_in_h = fx.var(3);
@@ -554,8 +558,10 @@ fn two_types(given: Stopped) -> Case {
     let tag_m_later = fx.ctor_app(tag_ctor, &[m_later]);
     let two = fx.eq_of(tag_sum, t_later, tag_m_later);
     let two = fx.erased("two", two);
-    // `zero = 1` holds no variable, so it reads the same at any depth.
-    let last = fx.eq_of(nat, zero, one);
+    // `1 = 1`, dropped by the K rule, holds no variable, so it reads the
+    // same at any depth.
+    let one_again = fx.lit(1);
+    let last = fx.eq_of(nat, one_again, one);
     let last = fx.erased("last", last);
     let list = match given {
         Stopped::Short => vec![open],
@@ -571,7 +577,7 @@ fn two_types(given: Stopped) -> Case {
 }
 
 #[test]
-fn a_branch_whose_equations_stop_before_one_of_two_types_passes() {
+fn a_branch_that_drops_an_equation_of_two_types_passes() {
     two_types(Stopped::Short).accepted();
 }
 
@@ -581,7 +587,7 @@ fn a_branch_that_keeps_an_equation_of_two_types_is_refused() {
 }
 
 #[test]
-fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
+fn a_branch_that_keeps_an_equation_the_k_rule_dropped_is_refused() {
     two_types(Stopped::Skipping).refused(Why::Malformed);
 }
 

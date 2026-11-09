@@ -240,6 +240,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
 | `offset_whole` | fact | `at_offset_0` | `access.v` | same | |
+| `offset_zero_is_retype` | fact | `at_offset_0`, with `retype` the identity on locations | `access.v` | same: the range at 0 is the location, and so is `retype` of it | `within` |
 | `retype` | instruction | `retype_spec` | `std/memory.v` | same | |
 | `retype_same` | fact | `retype_same` | `std/memory.v` | same | `fits` |
 | `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |
@@ -251,6 +252,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `decide_address_equal` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `decide_address_not_equal` | instruction | | | none | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
+| `outer` | instruction | `outer_spec`, with `at_field` | `numbers.v` | the form `Outer` the checker writes: `at` is `at_field l o`, the field at the offset `o` of the record at `l`, as `field` and `is` say, and the result is `l` | `field`, `is` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |

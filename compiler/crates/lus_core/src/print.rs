@@ -937,12 +937,23 @@ impl<'a> Printer<'a> {
             // The proof of the length is erased, and the list is what the
             // source wrote.
             Form::Sized(list, _) => self.term(list, Place::Head, depth),
-            // A view is the address it views; the access is erased.
-            Form::View(at, _) => self.term(at, Place::Head, depth),
+            // A view is the address it views; the access is erased. So is
+            // an address at the full type, with its values.
+            Form::View(at, _) | Form::At(at, _) => self.term(at, Place::Head, depth),
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),
             Form::Cut(part) => self.form_call("cut", &[part], depth),
+            // The proof is erased, and the source writes the two addresses.
+            Form::Outer(at, field, _) => self.form_call("outer", &[at, field], depth),
+            // The constructor is written as the program writes it.
+            Form::Begin(at, access, ctor) => {
+                self.form_call("begin", &[at, access], depth);
+                self.out.pop();
+                self.out.push_str(", .");
+                self.ctor_name(ctor);
+                self.out.push(')');
+            }
             Form::Mend(content, parts) => {
                 let mut all = vec![content];
                 all.extend_from_slice(self.store.terms(parts));

@@ -121,6 +121,22 @@ pub fn check_lambda<'r>(
         return Err(wrong_count(ctx, loc, &list, plain.len()));
     }
 
+    // A kept part left out at the call is the tokens of the scope around
+    // the lambda that its body takes (`lang.md` 4.8): the body is read once
+    // to find them, seeing that scope, and that reading is undone.
+    if tracked && let Some(kept) = open_kept(ctx, &closure, &list)? {
+        let start = ctx.depth();
+        let taken = ctx.probe(|ctx| {
+            let before = ctx.collect_kept(start);
+            let unit = unit_type(ctx, origin);
+            let _ = ctx.unify(origin, &kept, &unit);
+            let _ = in_lambda_body(ctx, (runs, tracked), |ctx| {
+                binders(ctx, &closure, &list, &named, &plain, body, origin)
+            });
+            ctx.collected_kept(before)
+        });
+        kept_of(ctx, &kept, &taken, origin)?;
+    }
     let made = in_lambda_body(ctx, (runs, tracked), |ctx| {
         binders(ctx, &closure, &list, &named, &plain, body, origin)
     });
@@ -461,6 +477,122 @@ fn binders<'r>(
     let term = take_apart(ctx, &opened, (0, first), body, &result, origin)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&made);
     Ok((telescope, term))
+}
+
+/// The type of the left-out binder of a tracked lambda that is an unknown
+/// of `tracked Type`: the kept part that a call of `trade.make` or of
+/// `invariant.create` leaves out (`lang.md` 4.8). `None` where no binder is
+/// such, or more than one is.
+fn open_kept<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    closure: &Closure<'r>,
+    list: &[Binder],
+) -> Elab<'r, Option<Value<'r>>> {
+    let depth = ctx.depth();
+    let mut values: Vec<Value> = Vec::with_capacity(list.len());
+    let mut found = None;
+    for (at, binder) in list.iter().enumerate() {
+        let env = closure
+            .env
+            .extend(ctx.cx().region(), values.iter().cloned());
+        values.push(Value::var(lus_term::ids::Lvl(
+            depth
+                .0
+                .saturating_add(u32::try_from(at).unwrap_or(u32::MAX)),
+        )));
+        if !left_out(binder) {
+            continue;
+        }
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let Value::Flex(meta, _) = ctx.force(&ty)? else {
+            continue;
+        };
+        let of = ctx.cx().metas().ty(meta).cloned();
+        let tracked = match of {
+            Some(of) => matches!(
+                ctx.force(&of)?,
+                Value::Sort(_, lus_term::term::SortClass::Tracked)
+            ),
+            None => false,
+        };
+        if !tracked {
+            continue;
+        }
+        if found.is_some() {
+            return Ok(None);
+        }
+        found = Some(ty);
+    }
+    Ok(found)
+}
+
+/// The tuple type of no field.
+fn unit_type<'r>(ctx: &mut Ctx<'_, 'r>, origin: Origin) -> Value<'r> {
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let term = ctx.add(Term::TupleTy(telescope, None), origin);
+    ctx.eval(term).unwrap_or(Value::var(lus_term::ids::Lvl(0)))
+}
+
+/// Fixes the kept part `kept` as the tuple of the tokens at `taken`, by
+/// their types where the call stands, a field for each, named after the
+/// token (`lang.md` 4.8). The call finds each field among its tokens.
+fn kept_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    kept: &Value<'r>,
+    taken: &[(lus_term::ids::Lvl, Vec<u32>)],
+    origin: Origin,
+) -> Elab<'r, ()> {
+    let here = ctx.locals_len();
+    let mut made_fields = Vec::with_capacity(taken.len());
+    let mut made = Ok(());
+    for (root, fields) in taken {
+        let steps = match crate::tokens::steps_of(ctx, *root, fields) {
+            Ok(steps) => steps,
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        };
+        let (_, _, ty) = match crate::tokens::at_path(ctx, *root, &steps, origin) {
+            Ok(found) => found,
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        };
+        let mut text = ctx
+            .local_at(*root)
+            .map(|local| ctx.text_of(local.name))
+            .unwrap_or_default();
+        for (_, name) in &steps {
+            text.push('_');
+            text.push_str(&ctx.text_of(*name));
+        }
+        // A token that is a local gives the field its name; one at a path
+        // into a local, the names along it.
+        let name = match (steps.is_empty(), ctx.local_at(*root)) {
+            (true, Some(local)) => local.name,
+            _ => ctx.made_name(&text),
+        };
+        let written = match ctx.quote(&ty) {
+            Ok(written) => written,
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        };
+        // Each field is a token the call finds in its scope.
+        let mut field = Binder::new(name, written, lus_term::term::Written::None, false);
+        field.role = Role::Found;
+        made_fields.push(field);
+        ctx.push_bound(None, name, ty, None);
+    }
+    ctx.truncate_locals(here);
+    made?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&made_fields);
+    let term = ctx.add(Term::TupleTy(telescope, None), origin);
+    let tuple = ctx.eval(term)?;
+    ctx.unify(origin, kept, &tuple)
 }
 
 /// Opens the body with every parameter that is a pattern and not a name, the

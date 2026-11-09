@@ -402,9 +402,10 @@ pub fn convert<'r>(
     right: &Value<'r>,
     flex: &mut dyn FlexHandler<'r>,
 ) -> Result<Conv<'r>, CoreError> {
-    cx.with_scope_types(None, at.depth, |cx| {
-        convert_at(cx, levels, at, left, right, flex, 0)
-    })
+    // The types a caller put in place for its scope stay known: a
+    // comparison knows the type of each variable of its scope (`lang.md`
+    // 1.5).
+    convert_at(cx, levels, at, left, right, flex, 0)
 }
 
 /// [`convert`], where `types` gives the type of each variable around the
@@ -516,6 +517,8 @@ fn run_at<'r>(
         flex,
         path: Vec::new(),
         under: Vec::new(),
+        top: at.depth,
+        opened: Vec::new(),
         pending: Vec::new(),
         cumulative,
         reading_bound: false,
@@ -607,6 +610,13 @@ struct Conversion<'a, 'r> {
     /// so a `Different` copies it and its reader knows where the two
     /// sub-values stand.
     under: Vec<Name>,
+    /// The depth the comparison started at: a variable below it is of the
+    /// scope, whose types [`Cx::local_type`] gives, and one at or past it
+    /// is a binder the comparison opened.
+    top: Lvl,
+    /// The type of each binder the comparison opened, from `top` on, where
+    /// it is known (`lang.md` 1.5).
+    opened: Vec<Option<Value<'r>>>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each, or `a <= b`, or two marks of mentions found to be one term.
     /// They reach the graph only through `flush`.
@@ -723,6 +733,8 @@ impl<'r> Conversion<'_, 'r> {
             flex: none,
             path: Vec::new(),
             under: Vec::new(),
+            top: self.top,
+            opened: self.opened.clone(),
             pending: Vec::new(),
             cumulative: false,
             reading_bound,
@@ -899,7 +911,7 @@ impl<'r> Conversion<'_, 'r> {
                 return Ok(None);
             }
             let cx: &Cx<'r> = self.cx;
-            let lookup = |level: Lvl| cx.local_type(level);
+            let lookup = |level: Lvl| self.local_type(level);
             let locals = crate::class::Locals::Lookup(at.depth, &lookup);
             match crate::class::type_of_stuck(cx, locals, value)? {
                 Some(ty) => crate::class::one_value(cx, &ty),
@@ -1006,9 +1018,17 @@ impl<'r> Conversion<'_, 'r> {
         })
     }
 
-    /// `value` read as the branch of the first `match` it waits on that
-    /// [`Conversion::branch_by_its_indices`] takes, with the rest of its
-    /// spine run on that branch; `None` where it waits on no such `match`.
+    /// `value` read as the branch of the first `match` it waits on that is
+    /// taken by its indices, with the rest of its spine run on that branch;
+    /// `None` where it waits on no such `match`. A `match` on a value of a
+    /// type of one constructor, where the value is a proof or the
+    /// constructor has no field, is that constructor's branch once the
+    /// indices of the type the scrutinee was checked at convert with those
+    /// the constructor gives at the projections of the scrutinee (`lang.md`
+    /// 1.5, 2.3). The indices are compared with nothing solved, so one that
+    /// holds an unknown is not the constructor's and the `match` waits. What
+    /// the comparison asked of the universe levels joins this run's, to
+    /// reach the graph only if this run's answer is `Equal`.
     fn taken_by_its_indices(
         &mut self,
         at: At,
@@ -1022,80 +1042,46 @@ impl<'r> Conversion<'_, 'r> {
             _ => return Ok(None),
         };
         let elims = spine.as_slice();
-        if !elims.iter().any(|elim| matches!(elim, Elim::Match(..))) {
-            return Ok(None);
-        }
+        let region = self.cx.region();
         for (place, elim) in elims.iter().enumerate() {
             let Elim::Match(id, env) = elim else {
                 continue;
             };
-            let Some(branch) = self.branch_by_its_indices(at, *id, env)? else {
+            let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
+            if data.of.is_none() {
+                continue;
+            }
+            // The scrutinee is the value up to this `match`, read folded: its
+            // projections are read for their indices only.
+            let before = Spine::of(region, &elims[..place]);
+            let scrutinee = match value {
+                Value::Flex(meta, _) => Value::Flex(*meta, before),
+                Value::Unfold(head, ..) => Value::Rigid(folded(*head), before),
+                Value::Rigid(head, _) => Value::Rigid(*head, before),
+                _ => return Ok(None),
+            };
+            let found = crate::eval::by_indices(self.cx, &data, scrutinee, env, at.rec)?;
+            let Some(found) = found else {
                 continue;
             };
+            let mut all = true;
+            for (written, held) in &found.pairs {
+                if !self.converts(at, written, held)? {
+                    all = false;
+                    break;
+                }
+            }
+            if !all {
+                continue;
+            }
+            let taken = take_branch(self.cx, &data, Some(found.ctor), found.fields, env, at.rec)?;
             let rest = Spine::of(
-                self.cx.region(),
+                region,
                 elims.get(place.saturating_add(1)..).unwrap_or_default(),
             );
-            return apply_spine(self.cx, branch, rest, at.rec).map(Some);
+            return apply_spine(self.cx, taken, rest, at.rec).map(Some);
         }
         Ok(None)
-    }
-
-    /// The branch of the one constructor of the scrutinee's type, in `env`,
-    /// where that constructor has no field and the indices the `match` keeps
-    /// of the type it was checked at are the constructor's (`lang.md` 2.3).
-    /// The indices are compared with nothing solved, so one that holds an
-    /// unknown is not the constructor's and the `match` waits. What the
-    /// comparison asked of the universe levels joins this run's, to reach
-    /// the graph only if this run's answer is `Equal`.
-    fn branch_by_its_indices(
-        &mut self,
-        at: At,
-        id: MatchId,
-        env: &Env<'r>,
-    ) -> Result<Option<Value<'r>>, CoreError> {
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let (Some(invert), Some(type_con)) = (data.invert, data.type_con) else {
-            return Ok(None);
-        };
-        let signature = self.cx.signature();
-        let decl = signature.type_con(type_con).ok_or(CoreError::BadId)?;
-        let [ctor] = decl.ctors.as_slice() else {
-            return Ok(None);
-        };
-        let ctor = *ctor;
-        let params = decl.own_params;
-        let made = *signature.ctor(ctor).ok_or(CoreError::BadId)?;
-        let store = self.cx.store();
-        if store.telescope_len(made.own_fields) != 0 {
-            return Ok(None);
-        }
-        let arity = store.telescope_len(params) as usize;
-        let written: Vec<TermId> = store.terms(invert).to_vec();
-        let wanted: Vec<TermId> = store.terms(made.own_result_indices).to_vec();
-        if written.len() != arity.saturating_add(wanted.len()) {
-            return Ok(None);
-        }
-        let mut args = Vec::with_capacity(written.len());
-        for term in &written {
-            args.push(eval_at(self.cx, env, *term, at.rec)?);
-        }
-        let (given, indices) = args.split_at(arity);
-        let under = Env::empty().extend(self.cx.region(), given.iter().copied());
-        let mut own = Vec::with_capacity(wanted.len());
-        for term in &wanted {
-            own.push(eval_at(self.cx, &under, *term, at.rec)?);
-        }
-        let mut none = NoSolving;
-        let mut run = self.quiet(&mut none, self.reading_bound, IdMap::default());
-        for (index, constructor) in indices.iter().zip(&own) {
-            if !run.values(at, index, constructor)?.is_equal() {
-                return Ok(None);
-            }
-        }
-        let asked = std::mem::take(&mut run.pending);
-        self.pending.extend(asked);
-        take_branch(self.cx, &data, Some(ctor), Vec::new(), env, at.rec).map(Some)
     }
 
     /// `value` read as the constructor of a branch, with the rest of its
@@ -1377,8 +1363,8 @@ impl<'r> Conversion<'_, 'r> {
             .map(Some)
     }
 
-    /// Whether a value is stuck on a cast, or on a `match` on a proof: what
-    /// Cast-Reflexivity may take away (`lang.md` 1.5).
+    /// Whether a value is stuck on a cast, or on a `match` taken by its
+    /// indices: what Cast-Reflexivity may take away (`lang.md` 1.5).
     fn cast_in_the_way(&self, value: &Value<'r>) -> bool {
         let Value::Rigid(head, spine) = value else {
             return false;
@@ -1428,14 +1414,13 @@ impl<'r> Conversion<'_, 'r> {
         self.shapes(at, left, right)
     }
 
-    /// `value` with the first cast or `match` on a proof it is stuck on
-    /// taken away by Cast-Reflexivity, and the rest of its spine run on what is
+    /// `value` with the first cast or `match` taken by its indices it is
+    /// stuck on taken away by Cast-Reflexivity, and the rest of its spine run on what is
     /// left; `None` where that step does not hold.
     fn cast_refl(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let Value::Rigid(head, spine) = value else {
             return Ok(None);
         };
-        let region = self.cx.region();
         if let Head::Cast(cast) = head {
             let (from, to) = (cast.from, cast.to);
             // A cast to a proposition is its value, as any proof is (`lang.md`
@@ -1452,32 +1437,7 @@ impl<'r> Conversion<'_, 'r> {
             }
             return Ok(None);
         }
-        let elims = spine.as_slice();
-        for (place, elim) in elims.iter().enumerate() {
-            let Elim::Match(id, env) = elim else {
-                continue;
-            };
-            let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
-            let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
-                continue;
-            };
-            let scrutinee = Value::Rigid(*head, Spine::of(region, &elims[..place]));
-            let found =
-                crate::eval::proof_indices(self.cx, (of, type_con), scrutinee, env, at.rec)?;
-            let Some(found) = found else {
-                return Ok(None);
-            };
-            for (written, held) in &found.pairs {
-                if !self.converts(at, written, held)? {
-                    return Ok(None);
-                }
-            }
-            let taken =
-                crate::eval::branch_of(self.cx, &data, found.ctor, found.fields, env, at.rec)?;
-            let rest = Spine::of(region, &elims[place.saturating_add(1)..]);
-            return apply_spine(self.cx, taken, rest, at.rec).map(Some);
-        }
-        Ok(None)
+        self.taken_by_its_indices(at, value)
     }
 
     /// A constructor under a cast, pushed through it: the constructor at the
@@ -1580,9 +1540,30 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(false);
         };
         let cx: &Cx<'r> = self.cx;
-        let lookup = |level: Lvl| cx.local_type(level);
+        let lookup = |level: Lvl| self.local_type(level);
         let locals = crate::class::Locals::Lookup(at.depth, &lookup);
         crate::class::all_there_is(cx, locals, &ty)
+    }
+
+    /// Whether one of two values of one type is stuck at a type that is all
+    /// there is of its values, a claim or a token (`lang.md` 1.5). The type
+    /// is read off a stuck value's head and spine.
+    ///
+    /// # Cost
+    ///
+    /// Asked only at a place found different: one type read off a stuck
+    /// value, and one walk of that type.
+    fn one_proof(&self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<bool, CoreError> {
+        let cx: &Cx<'r> = self.cx;
+        let lookup = |level: Lvl| self.local_type(level);
+        for side in [right, left] {
+            let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+            if let Some(ty) = crate::class::type_of_stuck(cx, locals, side)? {
+                let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+                return crate::class::all_there_is(cx, locals, &ty);
+            }
+        }
+        Ok(false)
     }
 
     /// The type the place `place` of a list is declared at, read at the
@@ -1677,7 +1658,7 @@ impl<'r> Conversion<'_, 'r> {
             // A variable of the scope is read by its type, where the caller
             // knows it.
             Value::Rigid(Head::Var(level), _) => {
-                return Ok(match self.cx.local_type(*level) {
+                return Ok(match self.local_type(*level) {
                     Some(ty) => Declared::Callee(ty),
                     None => Declared::Nothing,
                 });
@@ -2263,9 +2244,15 @@ impl<'r> Conversion<'_, 'r> {
             at.rec,
         )?;
         let names = self.telescope_names(left_data.telescope);
-        let result = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count), &left_result, &right_result)
+        let types: Vec<Value<'r>> = open_telescope(self.cx, &left_closure, &fresh, at.rec)?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect();
+        let result = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count), &left_result, &right_result)
+                })
             })
         })?;
         if let Some(settled) = places.add(result) {
@@ -2282,9 +2269,20 @@ impl<'r> Conversion<'_, 'r> {
         // so its name comes last.
         let mut names = names;
         names.push(left_data.name);
-        let body = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+        // The function itself is of its own type: its binders to its result.
+        let mut types = types;
+        types.push(Value::Pi(
+            Closure {
+                body: left_data.result,
+                ..left_closure
+            },
+            lus_term::term::PiClass::Computed,
+        ));
+        let body = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+                })
             })
         })?;
         Ok(places.add(body).unwrap_or_else(|| places.done()))
@@ -2844,6 +2842,7 @@ impl<'r> Conversion<'_, 'r> {
             (FormValue::Arm(_, mine, one), FormValue::Arm(_, theirs, other)) => {
                 mine == theirs && one == other
             }
+            (FormValue::Begin(.., mine), FormValue::Begin(.., theirs)) => mine == theirs,
             (FormValue::Cell(_), FormValue::Cell(_))
             | (FormValue::Frame(_), FormValue::Frame(_))
             | (FormValue::End(..), FormValue::End(..))
@@ -2881,11 +2880,17 @@ impl<'r> Conversion<'_, 'r> {
         let count = self.cx.store().telescope_len(left.telescope);
         let names = self.telescope_names(left.telescope);
         let fresh = fresh_values(self.cx.region(), at.depth, count);
+        let types: Vec<Value<'r>> = open_telescope(self.cx, left, &fresh, at.rec)?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect();
         let left_under = close_body(self.cx, left, &fresh, at.rec)?;
         let right_under = close_body(self.cx, right, &fresh, at.rec)?;
-        let under = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count), &left_under, &right_under)
+        let under = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count), &left_under, &right_under)
+                })
             })
         })?;
         Ok(places.add(under).unwrap_or_else(|| places.done()))
@@ -2916,10 +2921,14 @@ impl<'r> Conversion<'_, 'r> {
         // again when the telescope is done.
         let mark = self.under.len();
         let mut settled = None;
+        let types: Vec<Value<'r>> = left.iter().map(|binder| binder.ty).collect();
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
-            let answer = self.step(Step::Binder(place), |run| {
-                run.binder(at.under(place), here, left, right)
+            let before = types.get(..place as usize).unwrap_or_default();
+            let answer = self.typed(at.depth, before, |run| {
+                run.step(Step::Binder(place), |run| {
+                    run.binder(at.under(place), here, left, right)
+                })
             })?;
             if let Some(found) = places.add(answer) {
                 settled = Some(found);
@@ -3011,7 +3020,17 @@ impl<'r> Conversion<'_, 'r> {
                 return Err(CoreError::BadId);
             };
             let (left, right) = (*left, *right);
-            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            let mark = self.mark();
+            let mut answer =
+                self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            // Two closures of one body capture values of one type at each
+            // place: where it is all there is of its values, a proof, the two
+            // are one value (`lang.md` 1.5). A body unfolded from a call
+            // holds the proof the call was given.
+            if matches!(answer, Conv::Different { .. }) && self.one_proof(at, &left, &right)? {
+                self.take_back(mark);
+                answer = Conv::Equal;
+            }
             if let Some(settled) = places.add(answer) {
                 return Ok(settled);
             }
@@ -3080,9 +3099,18 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(None);
         };
         let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
-        let Some(of) = data.of else {
+        let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
             return Ok(None);
         };
+        if !self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .ok_or(CoreError::BadId)?
+            .claim
+        {
+            return Ok(None);
+        }
         let claim = eval_at(self.cx, env, of, at.rec)?;
         Ok(Some((*id, *env, claim)))
     }
@@ -3158,8 +3186,13 @@ impl<'r> Conversion<'_, 'r> {
                 }
             };
             for (left, right) in pairs {
-                let answer =
+                let mark = self.mark();
+                let mut answer =
                     self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+                if matches!(answer, Conv::Different { .. }) && self.one_proof(at, &left, &right)? {
+                    self.take_back(mark);
+                    answer = Conv::Equal;
+                }
                 if let Some(settled) = places.add(answer) {
                     return Ok(settled);
                 }
@@ -3361,6 +3394,33 @@ impl<'r> Conversion<'_, 'r> {
     /// Runs `work` under `names`, the binders it goes beneath. They are taken
     /// back afterwards, as a step is; a `Different` made inside has copied
     /// them already.
+    /// Runs `work` with the binders from level `from` on known at `types`,
+    /// one for each, and forgets them after (`lang.md` 1.5).
+    fn typed<T>(&mut self, from: Lvl, types: &[Value<'r>], work: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(start) = from.0.checked_sub(self.top.0) else {
+            return work(self);
+        };
+        let start = start as usize;
+        let mark = self.opened.len();
+        if self.opened.len() < start {
+            self.opened.resize(start, None);
+        }
+        self.opened.truncate(start);
+        self.opened.extend(types.iter().copied().map(Some));
+        let answer = work(self);
+        self.opened.truncate(start.min(mark));
+        answer
+    }
+
+    /// The type of the variable at `level`, where the comparison knows it:
+    /// of the scope, as the caller gave it, or of a binder it opened.
+    fn local_type(&self, level: Lvl) -> Option<Value<'r>> {
+        match level.0.checked_sub(self.top.0) {
+            None => self.cx.local_type(level),
+            Some(place) => self.opened.get(place as usize).copied().flatten(),
+        }
+    }
+
     fn beneath<T>(&mut self, names: &[Name], work: impl FnOnce(&mut Self) -> T) -> T {
         let mark = self.under.len();
         self.under.extend_from_slice(names);
@@ -3532,6 +3592,16 @@ fn nameless(count: u32) -> Vec<Name> {
 /// two heads shows.
 fn bare<'r>(head: &Head<'r>) -> Value<'r> {
     Value::Rigid(*head, Spine::new())
+}
+
+/// The head an unfolding value stands on, read folded: the global, the
+/// local function or the binding it would unfold.
+fn folded<'r>(head: UnfoldHead<'r>) -> Head<'r> {
+    match head {
+        UnfoldHead::Global(id, levels) => Head::Global(id, levels),
+        UnfoldHead::Fix(id, env) => Head::Fix(id, env),
+        UnfoldHead::Local(level) => Head::Var(level),
+    }
 }
 
 /// `count` fresh variables, the first one at `depth`.

@@ -329,8 +329,15 @@ impl Scope {
             (None, ValueKind::TupleTy(..)) => None,
             _ => return Err(internal(origin, "a branch of no constructor of its type")),
         };
+        // The trace is written at the instance, where the checker's may no
+        // longer hold (`trace.rs`).
+        let trace = match taking {
+            Some((ctor, _)) => super::trace::written(judge, &self.cx, &ty, ctor).at(origin)?,
+            None => Vec::new(),
+        };
         let Some(entered) =
-            matching::enter_branch(judge, &self.cx, data, &ty, taking, origin).at(origin)?
+            matching::enter_branch(judge, &self.cx, data, &ty, (taking, &trace), origin)
+                .at(origin)?
         else {
             return Ok(None);
         };
@@ -1200,12 +1207,13 @@ pub fn match_kind(
     // (`lang.md` 1.3 rule 5): its fields are read from its block. The tag is
     // judged as the layout judges it (`leaves.rs`).
     let in_program = !tracked && !erased && sized;
-    if in_program && !size::untagged(judge, scope.depth(), &forced).at(origin)? {
+    if in_program && !size::untagged(judge, &forced).at(origin)? {
         return Ok(MatchKind::Switch);
     }
     let mut fitting = Vec::new();
     for ctor in ctors {
-        if let Fit::Fits(_) = matching::fits(judge, scope.cx(), &forced, ctor).at(origin)? {
+        let trace = super::trace::written(judge, scope.cx(), &forced, ctor).at(origin)?;
+        if let Fit::Fits(_) = matching::fits(judge, scope.cx(), &forced, ctor, &trace).at(origin)? {
             fitting.push(ctor);
         }
     }

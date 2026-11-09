@@ -8,6 +8,6 @@
 
 use = ghost function (view: View, make: function (n: u64) -> In(view)) -> u64 { 0 };
 
-again = ghost function (v: View = _, seen: In(v)) -> u64 {
+again = ghost function (v: View = _, seen: In(v) = _) -> u64 {
     use(v, function (n) { seen })   //~ ERROR LUS4028
 };

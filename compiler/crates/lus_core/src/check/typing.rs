@@ -38,7 +38,6 @@ use crate::eval::{apply, project_at, see_through_local};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
-use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
 use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 use lus_term::error::{CoreError, MAX_DEPTH};
@@ -2260,8 +2259,8 @@ enum Taken<'r> {
     /// Every index equation held: the constructor applied to the parameters
     /// and the fields, or the tuple of the fields.
     Whole(Value<'r>),
-    /// An equation stayed open: the branch keeps it, and the ones after it,
-    /// as its hypotheses (`lang.md` 2.6).
+    /// An equation no rule decides stayed open: the branch's hypotheses
+    /// hold the ones left (`lang.md` 2.6).
     Open,
 }
 
@@ -2412,174 +2411,29 @@ fn ctor_branch<'r>(
         });
     }
     let depth = locals.depth();
-    // The equations go one at a time, and two applications of one
-    // constructor, or two tuples, are split into their fields here, so that
-    // what the equations before an open one solved stays in force for the
-    // branch, as the kernel keeps it (`lang.md` 2.6).
-    let mut steps: u32 = rec;
-    while let Some(equation) = queue.pop_front() {
-        steps = steps.saturating_add(1);
-        if steps >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        if let Some(pairs) = split(cx, &equation, rec)? {
-            for pair in pairs.into_iter().rev() {
-                queue.push_front(pair);
-            }
-            continue;
-        }
-        let one = [crate::index_unify::Equation {
-            left: equation.ctor,
-            right: equation.scrutinee,
-            ty: Some(equation.scrutinee_ty),
-        }];
-        match unify_indices_at(cx, levels, depth, subject.origin, &one, rec)? {
-            Indices::Yes(_) => {}
-            // An equation no rule decides stops the unification: it and the
-            // ones after it are what the branch's hypotheses hold, up to the
-            // first whose two sides have two types (`lang.md` 2.6).
-            Indices::Open { .. } => return Ok(Taken::Open),
-            // The body was checked with the constructor fitting. Only a copy
-            // of it with values for its keys (`lang.md` 2.15) can rule the
-            // constructor out, and there the branch is never reached.
-            Indices::No { .. } => return Err(CoreError::Unreachable),
-        }
+    let equations: Vec<crate::index_unify::Equation> = queue
+        .iter()
+        .map(|equation| crate::index_unify::Equation {
+            left: equation.scrutinee,
+            right: equation.ctor,
+            types: Some((equation.scrutinee_ty, equation.ctor_ty)),
+        })
+        .collect();
+    match unify_indices_at(cx, levels, depth, subject.origin, &equations, rec)? {
+        // An equation no rule decides is passed over, and the ones left are
+        // what the branch's hypotheses hold, each whose two sides have one
+        // type (`lang.md` 2.6).
+        Indices::Yes { open, .. } if !open.is_empty() => return Ok(Taken::Open),
+        Indices::Yes { .. } => {}
+        // The body was checked with the constructor fitting. Only a copy
+        // of it with values for its keys (`lang.md` 2.15) can rule the
+        // constructor out, and there the branch is never reached.
+        Indices::No { .. } => return Err(CoreError::Unreachable),
     }
 
     let mut whole = params;
     whole.extend(fields);
     Ok(Taken::Whole(Value::Ctor(ctor, cx.region().run(whole), *at)))
-}
-
-/// The equations of the fields when both sides of `equation` are one
-/// constructor applied to all its fields, or two tuples of one length, each
-/// side typed by its own telescope; a closed number counts as `successor` against
-/// that constructor (`lang.md` 2.6). `None` for anything else, which the
-/// unifier then reads whole.
-fn split<'r>(
-    cx: &Cx<'r>,
-    equation: &Equation<'r>,
-    rec: u32,
-) -> Result<Option<Vec<Equation<'r>>>, CoreError> {
-    let scrutinee = force_at(cx, equation.scrutinee, rec)?;
-    let other = force_at(cx, equation.ctor, rec)?;
-    let builtins = *cx.signature().builtins();
-    match (&scrutinee, &other) {
-        (Value::Ctor(one, mine, mine_levels), Value::Ctor(two, theirs, their_levels))
-            if one == two =>
-        {
-            let Some(decl) = cx.signature().ctor(*one) else {
-                return Ok(None);
-            };
-            let Some(owner) = cx.signature().type_con(decl.type_con) else {
-                return Ok(None);
-            };
-            let params = cx.store().telescope_len(owner.own_params) as usize;
-            let Some(binders) = cx
-                .store()
-                .telescope(decl.own_fields)
-                .map(<[Binder]>::to_vec)
-            else {
-                return Ok(None);
-            };
-            let whole = params.saturating_add(binders.len());
-            let (Some(left_fields), Some(right_fields)) =
-                (mine.get(params..), theirs.get(params..))
-            else {
-                return Ok(None);
-            };
-            if mine.len() != whole || theirs.len() != whole {
-                return Ok(None);
-            }
-            // Each side's fields stand under its own parameters.
-            let envs = (
-                crate::eval::former_env(cx, decl.type_con, *mine_levels)
-                    .extend(cx.region(), mine.iter().take(params).cloned()),
-                crate::eval::former_env(cx, decl.type_con, *their_levels)
-                    .extend(cx.region(), theirs.iter().take(params).cloned()),
-            );
-            let binders = (binders.as_slice(), binders.as_slice());
-            Ok(Some(pairs_of(
-                cx,
-                envs,
-                binders,
-                (left_fields, right_fields),
-                rec,
-            )?))
-        }
-        (Value::Tuple(_, mine), Value::Tuple(_, theirs)) if mine.len() == theirs.len() => {
-            let left_ty = force_at(cx, equation.scrutinee_ty, rec)?;
-            let right_ty = force_at(cx, equation.ctor_ty, rec)?;
-            let (Value::TupleTy(left, _), Value::TupleTy(right, _)) = (&left_ty, &right_ty) else {
-                return Ok(None);
-            };
-            let (Some(left_binders), Some(right_binders)) = (
-                cx.store().telescope(left.telescope),
-                cx.store().telescope(right.telescope),
-            ) else {
-                return Ok(None);
-            };
-            if left_binders.len() != mine.len() || right_binders.len() != theirs.len() {
-                return Ok(None);
-            }
-            let envs = (left.env, right.env);
-            let binders = (left_binders.to_vec(), right_binders.to_vec());
-            let binders = (binders.0.as_slice(), binders.1.as_slice());
-            Ok(Some(pairs_of(cx, envs, binders, (mine, theirs), rec)?))
-        }
-        (Value::Nat(number), Value::Ctor(id, args, ..))
-        | (Value::Ctor(id, args, ..), Value::Nat(number))
-            if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
-        {
-            let (Some(before), Some(nat), [inner]) = (
-                nat::pred(number),
-                builtins.type_con(Known::PreludeNatural),
-                args.as_ref(),
-            ) else {
-                return Ok(None);
-            };
-            let before = Value::Nat(cx.region().nat(before));
-            let (left, right) = if matches!(scrutinee, Value::Nat(_)) {
-                (before, *inner)
-            } else {
-                (*inner, before)
-            };
-            let ty = crate::make::type_con_value(cx, nat, cx.region().run(Vec::new()));
-            Ok(Some(vec![Equation {
-                scrutinee: left,
-                scrutinee_ty: ty,
-                ctor: right,
-                ctor_ty: ty,
-            }]))
-        }
-        _ => Ok(None),
-    }
-}
-
-/// One equation for each pair of fields, each side typed by its own
-/// telescope under its own fields before it.
-fn pairs_of<'r>(
-    cx: &Cx<'r>,
-    (mut left_env, mut right_env): (Env<'r>, Env<'r>),
-    (left_binders, right_binders): (&[Binder], &[Binder]),
-    (mine, theirs): (&[Value<'r>], &[Value<'r>]),
-    rec: u32,
-) -> Result<Vec<Equation<'r>>, CoreError> {
-    let mut pairs = Vec::with_capacity(mine.len());
-    let binders = left_binders.iter().zip(right_binders);
-    for ((left_binder, right_binder), (left, right)) in binders.zip(mine.iter().zip(theirs)) {
-        let scrutinee_ty = eval_at(cx, &left_env, left_binder.ty, rec)?;
-        let ctor_ty = eval_at(cx, &right_env, right_binder.ty, rec)?;
-        left_env = left_env.push(cx.region(), *left);
-        right_env = right_env.push(cx.region(), *right);
-        pairs.push(Equation {
-            scrutinee: *left,
-            scrutinee_ty,
-            ctor: *right,
-            ctor_ty,
-        });
-    }
-    Ok(pairs)
 }
 
 /// The one branch of a tuple: every field comes into scope, and the scrutinee

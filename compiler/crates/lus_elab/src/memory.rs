@@ -505,6 +505,14 @@ pub struct State<'r> {
     /// The moves written in front of the statement being elaborated, in
     /// the order they were written (`lang.md` 4.6).
     pub(crate) written: Vec<crate::moves::Done<'r>>,
+    /// The proofs of a record whose mend waits on the statement after it,
+    /// which the mend decides once that statement is elaborated
+    /// (`lang.md` 2.10).
+    pub(crate) postponed: Vec<crate::moves::Postponed<'r>>,
+    /// Whether the moves being written are those of the end of a scope,
+    /// which stand after every statement of it: a mend there has no
+    /// statement after it to wait on (`lang.md` 2.10).
+    pub(crate) at_scope_end: bool,
 }
 
 /// A content of a cell brought to `.Initialized` of a value (`lang.md` 4.6): the
@@ -833,6 +841,194 @@ pub fn in_frame<'r>(
     made
 }
 
+/// `outer(at, field, is)` of `memory.lus`, C's `container_of` (`lang.md`
+/// 2.10): the form `Outer`. `at` runs; `field` is read where nothing runs
+/// and its normal form is the address of a field of a record, `Field` or
+/// `Arm`, whatever term wrote it; `is`, found by 3.2 where it is left out,
+/// says `at` is that address. It is a `Pointer` of the record, and is the
+/// record's address.
+pub fn outer_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    args: lus_syntax::ast::Range<lus_syntax::ast::Arg>,
+    expected: Option<&Value<'r>>,
+    origin: Origin,
+) -> Elab<'r, (TermId, Value<'r>)> {
+    let loc = ctx.loc(origin);
+    let given = ctx.args(args);
+    let named = |ctx: &Ctx<'_, 'r>, name: &str| {
+        given
+            .iter()
+            .find(|arg| arg.name.is_some_and(|one| ctx.text(one.sym) == name))
+            .map(|arg| arg.value)
+    };
+    let (Some(at), Some(field)) = (named(ctx, "at"), named(ctx, "field")) else {
+        return Err(ElabError::of(Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            "`outer` takes `at`, the address of the field, and `field`, the address of that field of the record: `outer(at = link, field = node.link.pointer)`".to_string(),
+        )));
+    };
+    let (at_term, at_ty) = infer(ctx, at)?;
+    // The field is read where nothing runs, and its normal form names it.
+    let was = ctx.set_erased(ErasedAs::Binding);
+    let field_term = check(ctx, field, &at_ty);
+    ctx.set_position(was);
+    let field_term = field_term?;
+    let field_value = ctx.eval(field_term)?;
+    let normal = ctx.force(&field_value)?;
+    let is_field = matches!(
+        normal,
+        Value::Rigid(Head::Form(form), _)
+            if matches!(*form, FormValue::Field(..) | FormValue::Arm(..))
+    );
+    if !is_field {
+        let names = ctx.names();
+        let shown = ctx.show(&field_value, &names);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NO_SUCH_FIELD,
+                ctx.expr_loc(field),
+                format!(
+                    "`{shown}` is no address of a field of a record: `outer` gives the record whose field is at `at`, and `field` names that field, as `node.link.pointer`"
+                ),
+            )
+            .with_data("field", Data::str(shown)),
+        ));
+    }
+    let field_term = ctx.quote(&normal)?;
+    let equal = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let at_value = ctx.eval(at_term)?;
+    let claim = lus_core::make::type_con_value(
+        ctx.cx(),
+        equal,
+        ctx.cx().region().run(vec![at_ty, at_value, normal]),
+    );
+    let proof = match named(ctx, "is") {
+        Some(is) => {
+            let was = ctx.set_erased(ErasedAs::Binding);
+            let proof = check(ctx, is, &claim);
+            ctx.set_position(was);
+            proof?
+        }
+        None => match ctx.ask(&claim, origin)? {
+            Asked::Proved(proof) => proof,
+            _ => {
+                let names = ctx.names();
+                let shown = ctx.show(&claim, &names);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::EQUALITY_HOLE_FAILS,
+                        loc,
+                        format!("`outer` asks `{shown}`, and nothing in scope says so"),
+                    )
+                    .with_data("goal", Data::str(shown)),
+                ));
+            }
+        },
+    };
+    let form = Form::Outer(at_term, field_term, proof);
+    let ty = match form_judged(ctx, form)? {
+        Ok(ty) => ty,
+        Err(_) => return Err(ElabError::Core(CoreError::Malformed)),
+    };
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let term = ctx.add(Term::Form(form), origin);
+    match expected {
+        Some(expected) => {
+            let term = crate::expr::check_against(ctx, term, &ty, expected, origin)?;
+            Ok((term, *expected))
+        }
+        None => Ok((term, ty)),
+    }
+}
+
+/// `name: T = .C(...)`, where the constructor leaves fields
+/// `.Uninitialized` (`lang.md` 2.10): the local is a cell from the start,
+/// made empty, and the constructor is started in it as a write of the
+/// whole cell does. The name stands for the cell, as for any local with an
+/// address, and the cell ends in front of each expression that gives the
+/// value of `scope`, around what `body` makes.
+pub fn start_local<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (sym, declared, value): (Symbol, ExprId, ExprId),
+    (scope, origin): (ExprId, Origin),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
+    let (ty_term, written) = crate::function::binding_type(ctx, declared)?;
+    let ty = ctx.eval(ty_term)?;
+    if written == Written::Ghost
+        || !addresses_are_values(ctx)
+        || ctx.position() != Position::Runtime
+        || ctx.stands_erased()
+    {
+        return Err(empty_field_where_nothing_runs(ctx, value));
+    }
+    let form = Form::Cell(ty_term);
+    let cell_ty = form_type(ctx, form)?;
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let cell_term = ctx.add(Term::Form(form), origin);
+    let cell_ty_term = ctx.quote(&cell_ty)?;
+    let name = ctx.name(sym);
+    let leaves = scope_leaves(ctx, scope);
+    let here = ctx.locals_len();
+    let known = ctx.memory_now().cells.len();
+    let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
+        let cell = ctx.push_bound(Some(sym), name, cell_ty, None);
+        let site = ctx.loc(origin);
+        ctx.memory().cells.push(CellLocal {
+            name,
+            value: cell,
+            cell,
+            ty,
+            leaves: Rc::clone(&leaves),
+            site,
+            in_frame: false,
+        });
+        let at_term = cell_field(ctx, cell, CELL_AT, origin)?;
+        let start = Write {
+            at: ctx.eval(at_term)?,
+            at_term,
+            at_ty: ref_of(ctx, ty)?,
+            cell: ty,
+            index: None,
+            depth: ctx.depth(),
+            value,
+            text: ctx.text_of(name),
+            origin,
+        };
+        let inner = start.start(ctx, expected, body)?;
+        Ok(binding(
+            ctx,
+            name,
+            cell_ty_term,
+            Written::None,
+            cell_term,
+            inner,
+            origin,
+        ))
+    })(ctx);
+    ctx.memory().cells.truncate(known);
+    ctx.truncate_locals(here);
+    made
+}
+
+/// A local held at `ghost`, or one where nothing runs, has no cell: no field
+/// of it is left `.Uninitialized` (`lang.md` 2.10).
+fn empty_field_where_nothing_runs<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> ElabError<'r> {
+    ElabError::of(Diagnostic::new(
+        codes::ERASED_DEFINITION_USED_AT_RUNTIME,
+        ctx.expr_loc(value),
+        "a field is left `.Uninitialized` in a cell, and a local held where nothing runs has none"
+            .to_string(),
+    ))
+}
+
 /// What a field of the cell of a local is written as in a message, when
 /// the local at that level is what a cell gave.
 pub fn cell_field_text<'r>(ctx: &Ctx<'_, 'r>, root: Lvl, field: u32) -> Option<&'static str> {
@@ -921,6 +1117,10 @@ pub(crate) fn applied<'r>(
 }
 
 /// The arguments of a type that is this former applied to as many.
+/// How many arguments `Shell` of `memory.lus` takes: the four of an
+/// `Access`, then `taken` and `kept` (`lang.md` 2.10).
+pub(crate) const SHELL_ARITY: usize = 6;
+
 pub(crate) fn arguments_of<'r>(
     ctx: &Ctx<'_, 'r>,
     ty: &Value<'r>,
@@ -2236,10 +2436,10 @@ fn through_shell<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     for token in crate::tokens::unused(ctx)? {
-        let Some(args) = arguments_of(ctx, &token.ty, shell, 5)? else {
+        let Some(args) = arguments_of(ctx, &token.ty, shell, SHELL_ARITY)? else {
             continue;
         };
-        let [_, address, content, _, _] = args.as_slice() else {
+        let [_, address, content, ..] = args.as_slice() else {
             continue;
         };
         if !crate::call::converts_as_is(ctx, address, at)? {
@@ -2316,15 +2516,16 @@ fn through_shell<'r>(
 
 /// The constructor of a variant that the token in scope at `at` states, with
 /// nothing taken: the access to the cell, or the shell its cut left, whose
-/// content is `.Initialized` of a constructor applied (`lang.md` 2.10).
+/// content is `.Initialized` of a constructor applied, or which keeps one
+/// beside an empty content (`lang.md` 2.10).
 pub(crate) fn stated_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &Value<'r>,
     variant: &Value<'r>,
 ) -> Elab<'r, Option<lus_term::ids::CtorId>> {
     let builtins = *ctx.cx().signature().builtins();
-    // An access has four arguments, and a shell five.
-    for (known, arity) in [(Known::MemoryAccess, 4), (Known::MemoryShell, 5)] {
+    // An access has four arguments, and a shell six.
+    for (known, arity) in [(Known::MemoryAccess, 4), (Known::MemoryShell, SHELL_ARITY)] {
         let Some(former) = builtins.global(known) else {
             continue;
         };
@@ -2338,8 +2539,14 @@ pub(crate) fn stated_constructor<'r>(
         let Some(content) = args.get(2) else {
             continue;
         };
+        // A shell made by a write that left fields empty keeps its
+        // constructor beside `.Uninitialized` (`lang.md` 2.10).
+        let kept = match args.get(5) {
+            Some(kept) => lus_core::check::tokens::kept_arm(ctx.cx(), variant, kept, 0)?,
+            None => None,
+        };
         if let Some(Some(ctor)) =
-            lus_core::check::tokens::stated_arm(ctx.cx(), variant, content, 0)?
+            lus_core::check::tokens::stated_arm(ctx.cx(), variant, (content, kept), 0)?
         {
             return Ok(Some(ctor));
         }
@@ -2749,23 +2956,23 @@ pub(crate) fn with_tuple<'r>(
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
         let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: None,
             names,
             hypotheses,
             body: rest,
         }]);
         let id = ctx.cx_mut().store_mut().add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con: None,
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         let taken = ctx.add(Term::Match(id), origin);
         Ok(binding(
@@ -2987,7 +3194,7 @@ fn known_at_index<'r>(
     // The value read is the value the steps found, as they wrote it: the
     // pattern below teaches the same, and would write it unfolded.
     if ctx.cx().def(got).is_none() {
-        ctx.cx_mut().push_def(got, known.value);
+        ctx.cx_mut().push_def_ahead(got, known.value);
     }
     let body = knowing(ctx, level, "", origin, expected, rest);
     ctx.cx_mut().truncate_defs(defs);
@@ -3697,15 +3904,15 @@ fn split_too_often<'r>(
         let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
         indices.push(format!("{left} = {right}"));
     }
-    let most = lus_decide::contents::MAX_SPLITS;
     let last = indices.last().cloned().unwrap_or_default();
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             ctx.loc(origin),
             format!(
-                "the read needs more than {most} splits on two indices: I do not know whether \
-                 `{last}`; a lemma or a test that decides it removes a split"
+                "the splits of this read on two indices spent the work the checker gives a \
+                 definition: I do not know whether `{last}`; a lemma or a test that decides it \
+                 removes a split"
             ),
         )
         .with_data("goal", Data::str(goal))
@@ -3845,8 +4052,10 @@ fn facts_of<'r>(
         return Ok(());
     }
     let forced = ctx.force(ty)?;
-    if depth >= crate::hypotheses::MAX_FIELDS {
-        return Ok(());
+    // A tuple type nests as deep as it is written, so the walk ends; the
+    // checker's depth is the only bound.
+    if depth >= lus_term::error::MAX_DEPTH {
+        return Err(CoreError::TooDeep.into());
     }
     let names: Vec<Name> = match &forced {
         Value::TupleTy(closure, _) => ctx
@@ -3978,17 +4187,28 @@ pub fn write_statement<'r>(
                 let loc = ctx.expr_loc(target);
                 return Err(cannot_die(ctx, loc, &place.text, &place.cell, "dropped"));
             }
+            // A constructor with fields left `.Uninitialized` is started in
+            // the empty cell and its other fields written in place
+            // (`lang.md` 2.10).
+            let starts = leaves_cells_empty(ctx, value);
             if empty {
-                return write.write(ctx, rest);
+                return match starts {
+                    true => write.start(ctx, expected, rest),
+                    false => write.write(ctx, rest),
+                };
             }
             let forget = builtins.global(Known::MemoryForget);
             let entries = [write.at_entry(ctx)?];
             let name = (origin, "forget", write.text.as_str());
-            return bound_call(ctx, forget, &entries, name, &mut |ctx| {
-                write.write(ctx, rest)
+            return bound_call(ctx, forget, &entries, name, &mut |ctx| match starts {
+                true => write.start(ctx, expected, &mut *rest),
+                false => write.write(ctx, &mut *rest),
             })
             .map(|(term, _)| term);
         };
+        if leaves_cells_empty(ctx, value) {
+            return Err(empty_field_at_an_index(ctx, value, &write.text));
+        }
         let nat_i = index_nat(ctx, index, &builtins)?;
         let held = match &content {
             Some(content) => held_at_index(ctx, &place.cell, content, &nat_i)?,
@@ -4006,6 +4226,142 @@ pub fn write_statement<'r>(
         write.forget_at_then_write_at(ctx, &builtins, nat_i, rest)
     })
     .map(Some)
+}
+
+/// The fields a write that leaves fields `.Uninitialized` gives values to,
+/// after `Begin` (`lang.md` 2.10): by their number among the fields of
+/// `ctor`, with their names and what is written.
+struct Field<'w, 'r> {
+    /// The write of the whole cell.
+    write: &'w Write<'r>,
+    /// The constructor started.
+    ctor: lus_term::ids::CtorId,
+    /// Whether the cell is a variant, whose fields are those of `ctor`.
+    variant: bool,
+    /// The fields written, in the order of the source.
+    given: &'w [(u32, Name, ExprId)],
+}
+
+impl<'r> Field<'_, 'r> {
+    /// Writes the field `at` of `given` and the ones after it, each bound
+    /// around the next, then what `rest` makes.
+    fn fill(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        at: usize,
+        expected: &Value<'r>,
+        rest: Rest<'_, 'r>,
+    ) -> Elab<'r, TermId> {
+        let Some((number, name, value)) = self.given.get(at).copied() else {
+            return rest(ctx);
+        };
+        let write = self.write;
+        let base = write.here(ctx, write.at_term)?;
+        let form = match self.variant {
+            true => Form::Arm(base, self.ctor, number),
+            false => Form::Field(base, number, name),
+        };
+        let form = ctx.cx_mut().store_mut().add_form(form);
+        let field_at = ctx.add(Term::Form(form), write.origin);
+        let field_value = ctx.eval(field_at)?;
+        let access = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .global(Known::MemoryAccess)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let held =
+            crate::tokens::token_at(ctx, Former::Global(access), &field_value, write.origin)?;
+        let Some(cell) = held
+            .map(|held| arguments_of(ctx, &held, access, 4))
+            .transpose()?
+            .flatten()
+            .and_then(|args| args.first().copied())
+        else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let field = Write {
+            at: field_value,
+            at_term: field_at,
+            at_ty: ref_of(ctx, cell)?,
+            cell,
+            index: None,
+            depth: ctx.depth(),
+            value,
+            text: format!("{}.{}", write.text, ctx.text_of(name)),
+            origin: write.origin,
+        };
+        let mut next =
+            |ctx: &mut Ctx<'_, 'r>| self.fill(ctx, at.saturating_add(1), expected, &mut *rest);
+        match leaves_cells_empty(ctx, value) {
+            true => field.start(ctx, expected, &mut next),
+            false => field.write(ctx, &mut next),
+        }
+    }
+}
+
+/// Whether `value` writes a constructor with a field `.Uninitialized`, at
+/// any depth of the constructors written: a write that leaves those cells
+/// empty (`lang.md` 2.10).
+pub(crate) fn leaves_cells_empty<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> bool {
+    let Expr::Call { head, args } = ctx.expr(value) else {
+        return false;
+    };
+    if !matches!(ctx.expr(head), Expr::Ctor(_)) {
+        return false;
+    }
+    ctx.args(args)
+        .iter()
+        .any(|arg| is_uninit_expr(ctx, arg.value) || leaves_cells_empty(ctx, arg.value))
+}
+
+/// Whether an expression is `.Uninitialized` alone.
+fn is_uninit_expr<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> bool {
+    matches!(ctx.expr(value), Expr::Ctor(name) if ctx.text(name.sym) == "Uninitialized")
+}
+
+/// Why a constructor is not started in a cell: the error of the refusal of
+/// `Begin` (`lang.md` 2.10).
+fn not_started<'r>(
+    refused: lus_core::check::tokens::Refused,
+    text: &str,
+    loc: Loc,
+) -> ElabError<'r> {
+    use lus_core::check::tokens::Refused;
+    let (code, why) = match refused {
+        Refused::NotWhole => (
+            codes::ACCESS_NOT_WHOLE,
+            format!(
+                "a write that leaves fields `.Uninitialized` asks the whole access to `{text}`, part 1"
+            ),
+        ),
+        Refused::NotVisible => (
+            codes::OPENED_OUTSIDE_ITS_MODULE,
+            format!(
+                "the constructor written into `{text}` is not visible here, so its fields are not reached"
+            ),
+        ),
+        _ => (
+            codes::NO_ACCESS_HERE,
+            format!(
+                "the constructor written into `{text}` is not started in its cell: {}",
+                refused.text()
+            ),
+        ),
+    };
+    ElabError::of(Diagnostic::new(code, loc, why))
+}
+
+/// A write at an index stores a whole value: a field `.Uninitialized` stands
+/// in a write of a cell a path names (`lang.md` 2.10).
+fn empty_field_at_an_index<'r>(ctx: &Ctx<'_, 'r>, value: ExprId, text: &str) -> ElabError<'r> {
+    ElabError::of(Diagnostic::new(
+        codes::ERASED_DEFINITION_USED_AT_RUNTIME,
+        ctx.expr_loc(value),
+        format!(
+            "`{text}` is a cell of an array, written whole: a field is left `.Uninitialized` in a write of a cell that a path names"
+        ),
+    ))
 }
 
 /// A write the checker writes for `mutable path = e;`. The address and the
@@ -4082,6 +4438,167 @@ impl<'r> Write<'r> {
         let entries = [self.at_entry(ctx)?, self.value_entry(ctx)?];
         let name = (self.origin, "write", self.text.as_str());
         bound_call(ctx, write, &entries, name, rest).map(|(term, _)| term)
+    }
+
+    /// The write of a constructor with fields left `.Uninitialized` into the
+    /// empty cell (`lang.md` 2.10): `Begin` at the address, which stores the
+    /// tag and gives an empty access to the cell of each field in the
+    /// program and the shell, which keeps the constructor; then a write of
+    /// each field given a value, in the order written, bound around what
+    /// `rest` makes. A field that is itself such a constructor is started
+    /// in its cell the same way. An erased or a `tracked` field has no cell:
+    /// the mend finds it, so it is left out here.
+    fn start(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        expected: &Value<'r>,
+        rest: Rest<'_, 'r>,
+    ) -> Elab<'r, TermId> {
+        let Expr::Call { head, args } = ctx.expr(self.value) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let Expr::Ctor(name) = ctx.expr(head) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let Some(ctor) = crate::names::constructor_of(ctx, &self.cell, name.sym)? else {
+            return Err(crate::names::no_constructor(ctx, name, &self.cell));
+        };
+        let origin = self.origin;
+        let loc = ctx.loc(origin);
+        let access = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .global(Known::MemoryAccess)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        // The whole access to the empty cell, which the write checked is
+        // in scope.
+        let mut found = None;
+        for token in crate::tokens::unused(ctx)? {
+            let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+                continue;
+            };
+            let Some(address) = args.get(1) else {
+                continue;
+            };
+            if crate::call::converts_as_is(ctx, address, &self.at)? {
+                found = Some(token);
+                break;
+            }
+        }
+        let Some(token) = found else {
+            return Err(ElabError::of(Diagnostic::new(
+                codes::NO_ACCESS_HERE,
+                loc,
+                format!(
+                    "a write of `{}` asks the access to its cell, and none is here",
+                    self.text
+                ),
+            )));
+        };
+        let (path, _, access_ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+        let at_term = self.here(ctx, self.at_term)?;
+        let form = Form::Begin(at_term, path, ctor);
+        let begun_ty = match form_judged(ctx, form)? {
+            Ok(ty) => ty,
+            Err(refused) => return Err(not_started(refused, &self.text, loc)),
+        };
+        // Which fields have a cell, by their number among the fields of the
+        // constructor.
+        let kept = Some(ctor)
+            .filter(|_| lus_core::check::tokens::variant(ctx.cx(), &self.cell, 0).unwrap_or(false));
+        let pieces = {
+            let mut locals = ctx.scope_locals();
+            let (cx, levels) = ctx.core_mut();
+            let empty = lus_core::check::tokens::cut_pieces(
+                cx,
+                levels,
+                &mut locals,
+                &access_ty,
+                (None, kept),
+                0,
+            )?;
+            match empty {
+                Ok(pieces) => pieces,
+                Err(refused) => return Err(not_started(refused, &self.text, loc)),
+            }
+        };
+        let fields = ctx
+            .cx()
+            .signature()
+            .ctor(ctor)
+            .map(|decl| decl.own_fields)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let binders = ctx
+            .cx()
+            .store()
+            .telescope(fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let mut given: Vec<(u32, Name, ExprId)> = Vec::new();
+        for arg in ctx.args(args) {
+            let Some(field) = arg.name else {
+                return Err(ElabError::of(Diagnostic::new(
+                    codes::NO_SUCH_FIELD,
+                    ctx.expr_loc(arg.value),
+                    "a constructor that leaves fields `.Uninitialized` names each field it writes"
+                        .to_string(),
+                )));
+            };
+            let text = ctx.text(field.sym).to_string();
+            let Some(number) = binders
+                .iter()
+                .position(|binder| ctx.text_of(binder.name) == text)
+            else {
+                return Err(crate::names::no_constructor(ctx, name, &self.cell));
+            };
+            let number = u32::try_from(number).map_err(|_| CoreError::Malformed)?;
+            if !pieces.iter().any(|one| one.field == number && one.cell) {
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::ERASED_DEFINITION_USED_AT_RUNTIME,
+                        ctx.expr_loc(arg.value),
+                        format!(
+                            "`{text}` has no cell: a write that leaves fields `.Uninitialized` writes the fields with a cell, and the mend finds `{text}`; leave it out"
+                        ),
+                    )
+                    .with_data("field", Data::str(text)),
+                ));
+            }
+            if is_uninit_expr(ctx, arg.value) {
+                continue;
+            }
+            let binder_name = binders
+                .get(number as usize)
+                .map(|binder| binder.name)
+                .ok_or(ElabError::Core(CoreError::BadId))?;
+            given.push((number, binder_name, arg.value));
+        }
+        crate::tokens::used_by(ctx, path, loc, crate::moves::BEGIN);
+        let variant = kept.is_some();
+        let form = ctx.cx_mut().store_mut().add_form(form);
+        let value = ctx.add(Term::Form(form), origin);
+        let tuple_name = ctx.made_name(&format!("{}.begin", self.text));
+        let mut labels: Vec<String> = pieces
+            .iter()
+            .map(|one| format!("{}.{}", self.text, ctx.text_of(one.name)))
+            .collect();
+        labels.push(format!("the shell of {}", self.text));
+        let start = Field {
+            write: self,
+            ctor,
+            variant,
+            given: &given,
+        };
+        with_tuple(
+            ctx,
+            (value, begun_ty),
+            tuple_name,
+            origin,
+            expected,
+            Some(&labels),
+            &mut |ctx, _| start.fill(ctx, 0, expected, &mut *rest),
+        )
     }
 
     /// `write_at`, bound around what `body` makes of the call and the local
@@ -6009,7 +6526,7 @@ pub fn content_trouble<'r>(
         // field: it is cut, and mended to `.Uninitialized` (`lang.md` 2.10, 4.6).
         if lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
             && matches!(
-                lus_core::check::tokens::stated_arm(ctx.cx(), cell, held, 0)?,
+                lus_core::check::tokens::stated_arm(ctx.cx(), cell, (held, None), 0)?,
                 Some(Some(_))
             )
         {
@@ -6425,7 +6942,7 @@ pub fn pieces<'r>(
     for token in held {
         let Some(found) = crate::moves::at_record(ctx, &token.ty)? else {
             if let Some(shell) = builtins.global(Known::MemoryShell)
-                && let Some(found) = arguments_of(ctx, &token.ty, shell, 5)?
+                && let Some(found) = arguments_of(ctx, &token.ty, shell, SHELL_ARITY)?
                 && let Some(address) = found.get(1)
             {
                 shells.push((ctx.force(address)?, token));
@@ -6472,10 +6989,13 @@ pub fn pieces<'r>(
                         true => (Some(content), Vec::new()),
                         false => (None, params_asked(ctx, &record.cell, &content)?),
                     };
+                    let spelled =
+                        asked.is_none() && crate::moves::spells_a_constructor(ctx, &content)?;
                     return stop(crate::moves::Kind::Mend(crate::moves::Mended::Access {
                         shell: crate::moves::Token::of(token),
                         asked,
                         params,
+                        spelled,
                     }));
                 }
             }
@@ -6895,9 +7415,18 @@ pub fn view<'r>(
     // Where it stands erased, in a type, the address is at the full type the
     // type names: a token says which values the cell has, and the address is
     // one number at each (`lang.md` 2.10).
-    if ctx.position() == crate::ctx::Position::Erased && full_fits(ctx, &pointed, &wanted, origin)?
-    {
-        return Ok(Some(term));
+    if ctx.position() == crate::ctx::Position::Erased {
+        match full_values(ctx, &pointed, &wanted, origin)? {
+            Fits::Values(values) => {
+                let values = ctx.cx_mut().store_mut().add_terms(&values);
+                let form = ctx.cx_mut().store_mut().add_form(Form::At(term, values));
+                return Ok(Some(ctx.add(Term::Form(form), origin)));
+            }
+            // A value no conversion fixes is written by no term yet: the
+            // address stands as it is, and its type names the values.
+            Fits::Open => return Ok(Some(term)),
+            Fits::No => {}
+        }
     }
     // An empty cell is taken at the full type asked first, and the address
     // is viewed at it then (`lang.md` 2.10).
@@ -7036,9 +7565,9 @@ fn stated_view<'r>(
             | Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _)
                 if *id == access || *id == shell =>
             {
-                // An access has four arguments, and a shell five.
+                // An access has four arguments, and a shell six.
                 match spine.as_slice() {
-                    [Elim::App(args)] if args.len() == 4 || args.len() == 5 => *args,
+                    [Elim::App(args)] if args.len() == 4 || args.len() == SHELL_ARITY => *args,
                     _ => continue,
                 }
             }
@@ -7197,16 +7726,28 @@ fn full_params<'r>(
 }
 
 /// Whether the value of a some-type has the type `full` at some values of
-/// what it leaves out: unification under fresh unknowns succeeds, whether or
-/// not it fixes them. Nothing it solved stays.
-fn full_fits<'r>(
+/// what it leaves out, found by unification under fresh unknowns.
+enum Fits {
+    /// It has, at these values, as terms.
+    Values(Vec<TermId>),
+    /// It has, and unification leaves a value open.
+    Open,
+    /// It has not.
+    No,
+}
+
+/// The values of what a some-type leaves out at which its value has the
+/// type `full` (`lang.md` 2.10). The address at the full type is written
+/// with them, so whoever checks it finds none. Nothing unification solved
+/// stays but the terms.
+fn full_values<'r>(
     ctx: &mut Ctx<'_, 'r>,
     some: &Value<'r>,
     full: &Value<'r>,
     origin: Origin,
-) -> Elab<'r, bool> {
+) -> Elab<'r, Fits> {
     let Value::TupleTy(closure, None) = ctx.force(some)? else {
-        return Ok(false);
+        return Ok(Fits::No);
     };
     let Some(binders) = ctx
         .cx()
@@ -7214,22 +7755,39 @@ fn full_fits<'r>(
         .telescope(closure.telescope)
         .map(<[_]>::to_vec)
     else {
-        return Ok(false);
+        return Ok(Fits::No);
     };
     let Some((last, left)) = binders.split_last() else {
-        return Ok(false);
+        return Ok(Fits::No);
     };
     let checkpoint = ctx.checkpoint();
-    let mut env = closure.env;
-    for binder in left {
-        let ty = ctx.eval_in(&env, binder.ty)?;
-        let (_, value) = ctx.fresh_meta(&ty, origin)?;
-        env = env.push(ctx.cx().region(), value);
-    }
-    let value_ty = ctx.eval_in(&env, last.ty)?;
-    let fits = ctx.unify(origin, &value_ty, full).is_ok();
+    let found: Elab<_> = (|ctx: &mut Ctx<'_, 'r>| {
+        let mut env = closure.env;
+        let mut unknowns = Vec::with_capacity(left.len());
+        for binder in left {
+            let ty = ctx.eval_in(&env, binder.ty)?;
+            let (_, value) = ctx.fresh_meta(&ty, origin)?;
+            env = env.push(ctx.cx().region(), value);
+            unknowns.push(value);
+        }
+        let value_ty = ctx.eval_in(&env, last.ty)?;
+        if ctx.unify(origin, &value_ty, full).is_err() {
+            return Ok(Fits::No);
+        }
+        let mut values = Vec::with_capacity(unknowns.len());
+        for unknown in &unknowns {
+            let term = ctx.quote(unknown)?;
+            if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
+                return Ok(Fits::Open);
+            }
+            values.push(term);
+        }
+        Ok(Fits::Values(values))
+    })(ctx);
+    // The terms of the values stay; the solutions are taken back.
+    ctx.note_kept_terms();
     ctx.rewind(checkpoint);
-    Ok(fits)
+    found
 }
 
 /// Whether a type is a some-type: a tuple type whose last field is the

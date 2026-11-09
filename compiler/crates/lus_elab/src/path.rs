@@ -32,6 +32,198 @@ use crate::opened;
 /// stops far below this, so nothing real reaches it.
 pub(crate) const MAX_PATH: u32 = 512;
 
+/// The records a walk down the fields of a value went through, by their
+/// types: at the type of a record above it a record says again what that one
+/// said, and the walk does not go into it (`lang.md` 3.1 and 4.6).
+///
+/// The types are filed by a hash of their shape, the formers and numbers
+/// a few arguments deep with no levels, and a type is compared by
+/// conversion only with the types above it of the same shape. A type that
+/// holds itself at indices that grow has a new shape at each record, so
+/// the walk is linear in the records it reads, and it ends at the depth of
+/// the checker or at the work of the definition, each record charged to
+/// that work.
+#[derive(Default)]
+pub(crate) struct Seen<'r> {
+    /// The types of the records on the path, by their shape.
+    types: lus_term::ids::IdMap<u64, Vec<Value<'r>>>,
+    /// The records on the path, of a `type` or not.
+    depth: usize,
+    /// The types of the facts the walk found, by their shape: a fact of a
+    /// type found before says nothing new.
+    facts: lus_term::ids::IdMap<u64, Vec<Value<'r>>>,
+}
+
+/// What [`Seen::enter`] answers of one record.
+pub(crate) enum Entered {
+    /// The walk goes into it, with the shape it was filed under.
+    New(Option<u64>),
+    /// A record above is of its very type: nothing new is under it.
+    Again,
+    /// The depth of the checker or the work of the definition is spent: the
+    /// walk stops there, and what is under it was not read.
+    Spent,
+}
+
+impl<'r> Seen<'r> {
+    /// Enters a record of the type `forced`: a declared `type` is compared
+    /// with the types above it of its shape, and every record is charged one
+    /// step of the work of the definition.
+    ///
+    /// # Cost
+    ///
+    /// A hash of the type a few arguments deep, and one conversion with each
+    /// type above it of the same shape; constant otherwise.
+    pub(crate) fn enter(&mut self, ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Elab<'r, Entered> {
+        if self.depth >= lus_term::error::MAX_DEPTH as usize
+            || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+        {
+            return Ok(Entered::Spent);
+        }
+        let key = match forced {
+            Value::TypeCon(..) => {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                shape(ctx, forced, SHAPE_DEPTH, &mut hasher);
+                Some(std::hash::Hasher::finish(&hasher))
+            }
+            _ => None,
+        };
+        if let Some(key) = key {
+            let above: Vec<Value<'r>> = self.types.get(&key).cloned().unwrap_or_default();
+            for one in &above {
+                if crate::call::converts_as_is(ctx, one, forced)? {
+                    return Ok(Entered::Again);
+                }
+            }
+            self.types.entry(key).or_default().push(*forced);
+        }
+        self.depth += 1;
+        Ok(Entered::New(key))
+    }
+
+    /// Whether a fact of the type `ty` is new to the walk, which files it
+    /// when it is: one whose type converts with one found before adds
+    /// nothing, wherever it stands.
+    ///
+    /// # Cost
+    ///
+    /// One forcing of the type, a hash of it a few arguments deep, and one
+    /// conversion that unfolds nothing with each type found before of the
+    /// same shape.
+    pub(crate) fn new_fact(&mut self, ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+        // A fact is read at the form its type computes to: `Says(k, n)` at
+        // every depth is one `k == 3`.
+        let forced = ctx.force(ty)?;
+        let ty = &forced;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        shape(ctx, ty, SHAPE_DEPTH, &mut hasher);
+        let key = std::hash::Hasher::finish(&hasher);
+        let found: Vec<Value<'r>> = self.facts.get(&key).cloned().unwrap_or_default();
+        // Compared as they stand, with nothing unfolded: a fact missed here
+        // is only read again.
+        let at = lus_core::conv::ConvAt {
+            depth: ctx.depth(),
+            mode: lus_core::conv::ConvMode::Rigid,
+            origin: lus_term::ids::Origin::CHECKER,
+        };
+        for one in &found {
+            let (cx, levels) = ctx.core_mut();
+            let same =
+                lus_core::conv::convert(cx, levels, at, one, ty, &mut lus_core::conv::NoSolving)?;
+            if same.is_equal() {
+                return Ok(false);
+            }
+        }
+        self.facts.entry(key).or_default().push(*ty);
+        Ok(true)
+    }
+
+    /// How many records the path went through.
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// Leaves the record [`Seen::enter`] went into.
+    pub(crate) fn leave(&mut self, key: Option<u64>) {
+        if let Some(key) = key
+            && let Some(list) = self.types.get_mut(&key)
+        {
+            list.pop();
+            if list.is_empty() {
+                self.types.remove(&key);
+            }
+        }
+        self.depth = self.depth.saturating_sub(1);
+    }
+}
+
+/// How many arguments deep [`shape`] reads a type.
+const SHAPE_DEPTH: u32 = 4;
+
+/// Feeds the shape of a value to `hasher`: its head and, `depth` levels
+/// down, its arguments, with no levels of a mention, as they stand. Two
+/// values written alike have one shape; one that computes may have
+/// another, which only costs a conversion missed and a walk that goes on.
+fn shape<'r>(
+    ctx: &Ctx<'_, 'r>,
+    value: &Value<'r>,
+    depth: u32,
+    hasher: &mut std::collections::hash_map::DefaultHasher,
+) {
+    use std::hash::Hash;
+    // The value is read as it stands, with nothing forced: forcing each
+    // argument costs unfoldings on every record of every walk, and a type
+    // written otherwise than one above it only costs a conversion missed.
+    match *value {
+        Value::TypeCon(id, args, _) => {
+            1u8.hash(hasher);
+            id.hash(hasher);
+            shape_args(ctx, args.as_ref(), depth, hasher);
+        }
+        Value::Ctor(id, args, _) => {
+            2u8.hash(hasher);
+            id.hash(hasher);
+            shape_args(ctx, args.as_ref(), depth, hasher);
+        }
+        Value::Nat(number) => {
+            3u8.hash(hasher);
+            number.hash(hasher);
+        }
+        Value::Integer(ty, bits) => {
+            4u8.hash(hasher);
+            ty.hash(hasher);
+            bits.hash(hasher);
+        }
+        Value::Rigid(lus_core::value::Head::Var(level), spine) => {
+            5u8.hash(hasher);
+            level.hash(hasher);
+            spine.len().hash(hasher);
+        }
+        Value::Rigid(lus_core::value::Head::Global(id, _), spine) => {
+            6u8.hash(hasher);
+            id.hash(hasher);
+            spine.len().hash(hasher);
+        }
+        other => std::mem::discriminant(&other).hash(hasher),
+    }
+}
+
+/// The shape of each argument, one level down.
+fn shape_args<'r>(
+    ctx: &Ctx<'_, 'r>,
+    args: &[Value<'r>],
+    depth: u32,
+    hasher: &mut std::collections::hash_map::DefaultHasher,
+) {
+    std::hash::Hash::hash(&args.len(), hasher);
+    let Some(below) = depth.checked_sub(1) else {
+        return;
+    };
+    for arg in args {
+        shape(ctx, arg, below, hasher);
+    }
+}
+
 /// The field a path reaches: its number, its name and its type.
 #[derive(Clone)]
 pub struct Field<'r> {

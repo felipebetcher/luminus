@@ -14,5 +14,5 @@ wrap = function (
     above: Below(1, bound),
     mask: Mask(thread, bound),
 ) -> (state, mask, made: Option(arc.Arc(value))) {
-    arc.new(value, above = above)
+    arc.new(value)
 };

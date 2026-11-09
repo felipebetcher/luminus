@@ -40,8 +40,6 @@ Each keeps a failing case; the reproduction is the case.
 - **`holes/ok`**: five fixtures report "no hole", three of them with no `_`.
 - **Seen once**: a check of the points program gave LUS9003 with a cache
   folder another run was using; not reproduced with a fresh one.
-- **The Rocq model** of `read_modify_write` at `.Or` and `.And` was written
-  where no Rocq was installed: build `model/` once.
 
 ## Findings of the review not carried out
 

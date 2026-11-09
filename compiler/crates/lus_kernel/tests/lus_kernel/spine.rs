@@ -1442,7 +1442,10 @@ fn a_constructor_whose_result_index_has_the_wrong_type_is_refused() {
     let info = CheckInfo::default();
     let mut k = Kernel::new(&b.store, &b.signature, &info);
     assert_eq!(check_ctor(&mut k, nil), Ok(()));
-    assert_eq!(check_type_con(&mut k, vec), Ok(()));
+    // With two constructors whose results are no index, the table of which
+    // constructors may meet cannot be made, and the type former has none
+    // (`lang.md` 3.3).
+    assert_eq!(why(check_type_con(&mut k, vec)), Some(Why::Malformed));
     assert_eq!(why(check_ctor(&mut k, odd)), Some(Why::Mismatch));
     assert_eq!(why(check_ctor(&mut k, short)), Some(Why::Malformed));
 }

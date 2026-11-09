@@ -1,0 +1,25 @@
+// A local bound to a constructor with a field left `.Uninitialized` is a
+// cell from the start: the tag is stored, a callee fills the field where it
+// lies, and the name reads the whole cell once it is full (lang.md 2.10).
+
+(Event, Host, puts) = std.effects;
+(Pointer, Access) = std.memory;
+
+Message = type { Small(code: u64), Page(bytes: Array(u8, 64)) };
+
+fill = function (at: Pointer(Array(u8, 64)), access: Access(at, .Uninitialized) = _)
+    -> (bytes: ghost Array(u8, 64) = _, access: Access(at, bytes) = _, full: Filled(bytes) = _) {
+    mutable at.dereference = [7; 64];
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    m: Message = .Page(bytes = .Uninitialized);
+    p = m.pointer;
+    fill(at = p.bytes.pointer);
+    .Page(bytes = all) = m else { .Small { } };
+    byte = all[0];
+    match byte == 7 {
+        .Yes { puts(text = "the page starts with 7"); }
+        .No { puts(text = "the page starts with another byte"); }
+    };
+};

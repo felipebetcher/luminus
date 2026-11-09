@@ -988,6 +988,61 @@ fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
+/// A cell a call filled with valid bytes, `from_bytes(valid)` at a type that
+/// holds an array, is read whole (`lang.md` 3.5): the content is full by
+/// `valid.filled`, which the checker writes as the proof of `Filled`, and
+/// `from_bytes` in the content is taken at `Pair` and not at `Content(Pair)`
+/// (2.10).
+#[test]
+fn a_cell_filled_with_valid_bytes_is_read_whole() {
+    accepted(&lus_testkit::program!(
+        "a_cell_filled_with_valid_bytes_is_read_whole"
+    ));
+}
+
+// ---- A narrower cell ------------------------------------------------------------
+
+/// `retype(U = u32, at)` of a cell of `u64` is the cell of `u32` over its
+/// first four bytes (`lang.md` 2.10): the cell is taken as its bytes, the
+/// first four are cut off and read as a `u32`, and the way back gives the
+/// cell its value again.
+#[test]
+fn a_narrower_cell_is_read_through_the_first_bytes_of_its_cell() {
+    accepted(&lus_testkit::program!(
+        "a_narrower_cell_is_read_through_the_first_bytes_of_its_cell"
+    ));
+}
+
+/// The same through any part of the access: `Kept` holds of bytes that are
+/// the value's exactly.
+#[test]
+fn a_narrower_cell_is_read_at_any_part() {
+    accepted(&lus_testkit::program!(
+        "a_narrower_cell_is_read_at_any_part"
+    ));
+}
+
+/// The moves are of `bytes.lus`: a program that does not bring it into
+/// scope is told so (LUS4018).
+#[test]
+fn a_narrower_cell_asks_the_bytes_module() {
+    let out = run(&lus_testkit::program!(
+        "a_narrower_cell_asks_the_bytes_module"
+    ));
+    assert_eq!(out.codes, vec!["LUS4018".to_string()], "{}", out.text);
+    assert!(out.text.contains("bytes = std.bytes"), "{}", out.text);
+}
+
+/// The first bytes of a `Pointer` are pieces of an address, no bytes of an
+/// integer: `Valid` at `u32` fails (LUS3005), as CompCert gives `Vundef`.
+#[test]
+fn a_narrower_cell_of_an_address_is_no_integer() {
+    let out = run(&lus_testkit::program!(
+        "a_narrower_cell_of_an_address_is_no_integer"
+    ));
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+}
+
 // ---- `to_bytes` of a value whose type has a tag -------------------------------
 
 /// Where the value computes to a constructor, the tag is the bytes of its

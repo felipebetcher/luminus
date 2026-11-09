@@ -49,6 +49,24 @@ pub struct CheckInfo {
     /// binder of one set such a type is refused. A definition the table does
     /// not reach has none.
     pub held: Vec<Vec<Held>>,
+    /// The rows of the `match`es of each global, by `GlobalId`, that are
+    /// reached on two paths: the copies of one body, which the backend
+    /// lowers as one block (`lang.md` 2.6). A global the table does not
+    /// reach has none, and lowering each copy in place is correct too.
+    pub joins: Vec<Vec<Join>>,
+}
+
+/// The copies of the body of one row of a `match` reached on two paths
+/// (`lang.md` 2.6). Each copy is `Let`s of the names the row binds, in
+/// order, around the body, whose variables of the scope outside the
+/// `match` are moved past the locals of its leaf.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Join {
+    /// The outermost `Let` of each copy, in the order of the tree: terms of
+    /// the body of the global.
+    pub copies: Vec<TermId>,
+    /// How many `Let`s of each copy are the names of the row.
+    pub params: u32,
 }
 
 /// A set of `Type` binders of a definition that, all given types of class

@@ -1,0 +1,11 @@
+// The row before `_` is `.Successor(.Successor(.Zero))`: the `_` row knows
+// the scrutinee is not 2, and nothing says it is not 1.
+f = function (n: Natural) -> Natural {
+    match n {
+        .Successor(.Successor(.Zero)) { .Zero }
+        _ {
+            other: n != 1 = _;
+            n
+        }
+    }
+};

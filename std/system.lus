@@ -479,6 +479,46 @@ public read_bytes = function (
     }
 };
 
+// Reads from a file or a socket into the buffer at `buffer`, whatever its
+// cells hold: the first cells get the bytes that came, and the others keep
+// what they held. So an empty buffer, a field left `.Uninitialized` in its
+// cell among them, is filled in place with no zeros written first (lang.md
+// 2.10). `read_bytes` is this read on a full buffer, which stays full.
+public read_into = function (
+    done: List(Event) = _,
+    host: Host(done) = _,
+    file: Descriptor,
+    waits: Waits = _,
+    open: Open(file, waits) = _,
+    may: May(waits) = _,
+    n: Natural = _,
+    buffer: Pointer(Array(u8, n)),
+    before: ghost Array(u8, n) = _,
+    access: Access(buffer, before) = _,
+    size: u64,
+    whole: size == n = _,
+) -> (
+    host: Host(append(_, done)) = _,
+    open = _,
+    may = _,
+    fresh: List(u8),
+    within: length(fresh) <= n = _,
+    access: Access(buffer, append(contents(fresh), drop(length(fresh), before))) = _,
+    result: Result(Came(fresh), Error),
+) {
+    (got, fresh = fresh, told = told) = read(descriptor = file.number, at = buffer, size);
+    match checked_convert(sign = .Unsigned, width = .Bits64, x = got) {
+        .Some(value = (to, same = same)) {
+            came: Came(fresh) = .Came(count = to, long = told(to, same));
+            (fresh, result = .Ok(value = came))
+        }
+        .None {
+            (error) = last_os_error();
+            (fresh, result = .Error(reason = error))
+        }
+    }
+};
+
 // Writes the first `count` cells of the buffer at `buffer` to a file or a
 // socket. C may write fewer: `written` says how many.
 public write_bytes = function (

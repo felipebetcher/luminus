@@ -452,6 +452,21 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             .telescope(telescope)
             .is_some_and(|binders| binders.iter().any(|binder| !ends_in_sort(ctx, binder.ty)))
     };
+    // A call that does not reduce, of a function declared `-> proposition
+    // Type` that takes a value, is stated of values as its result would be.
+    // A goal form of section 3 is decided there, before any hypothesis is
+    // asked (`lang.md` 2.3), so it is no proposition of a call by this rule.
+    if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_none()
+        && let Some(id) = lus_core::class::stuck_proposition_call(ctx.cx(), ty)?
+    {
+        let declared = ctx.cx().signature().global(id).map(|decl| decl.ty);
+        return Ok(declared.is_some_and(|declared| {
+            matches!(
+                ctx.cx().store().term(declared),
+                Some(Term::Pi(telescope, _, _)) if takes_a_value(telescope)
+            )
+        }));
+    }
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, ..) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
             decl.ctors.is_empty()

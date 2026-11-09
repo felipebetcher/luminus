@@ -1051,10 +1051,10 @@ fn a_hole_with_every_hypothesis_read_has_no_note() {
 
 #[test]
 fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
-    // A path is read three fields deep (`lang.md` 3.1), so a proof under a
-    // fourth field is no hypothesis. The limit may have cut what decides
-    // the goal, so the hole is LUS9002 with no counterexample, and the note
-    // says which fields were left out.
+    // A path goes as deep as the checker goes (`lang.md` 3.1), and `Tower`
+    // holds itself at every depth, so the walk stops with a record past it.
+    // The limit may have cut what decides the goal, so the hole is LUS9002
+    // with no counterexample, and the note says which fields were left out.
     let out = run(&lus_testkit::program!(
         "a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided"
     ));
@@ -1068,7 +1068,9 @@ fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
         out.only().data
     );
     assert!(
-        out.notes().iter().any(|note| note.contains("fields deep")),
+        out.notes()
+            .iter()
+            .any(|note| note.contains("records were not read")),
         "{:?}",
         out.notes()
     );
@@ -1267,20 +1269,18 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
 }
 
 #[test]
-fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
-    // `c` against `.Zero` comes after the stuck equation and its two sides
-    // are two `Natural`: it is kept, in order (`lang.md` 2.6).
+fn a_later_index_after_a_stuck_one_is_solved() {
+    // `c` against `.Zero` comes after the stuck equation, and unification goes
+    // on past it: `c` is solved, and the branch keeps the stuck one alone
+    // (`lang.md` 2.6).
     let out = run(&lus_testkit::program!(
-        "a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too"
+        "a_later_index_after_a_stuck_one_is_solved"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec![
-            "the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)".to_string(),
-            "the hypothesis of the branch `.Mk(k)` at line 6: c == 0".to_string(),
-        ]
+        vec!["the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)".to_string()]
     );
 }
 

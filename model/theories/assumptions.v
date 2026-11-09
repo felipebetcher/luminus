@@ -152,6 +152,7 @@ Print Assumptions machine.in_block_offset.
 Print Assumptions machine.in_block_number.
 Print Assumptions numbers.address_spec.
 Print Assumptions numbers.with_address_spec.
+Print Assumptions numbers.outer_spec.
 Print Assumptions numbers.with_address_address.
 Print Assumptions numbers.with_address_with_address.
 Print Assumptions lang.nopro_lang.base_step_mem_expr.

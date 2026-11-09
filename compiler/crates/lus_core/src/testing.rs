@@ -22,7 +22,7 @@ use lus_term::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDe
 use lus_term::store::TermStore;
 use lus_term::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, Form, LetData, MatchData, PiClass, Range,
-    SortClass, Term, Unfold, Written,
+    SortClass, Step, Term, Unfold, Written,
 };
 
 /// The map of ids of one run into itself: each id stands for itself.
@@ -519,6 +519,7 @@ impl Builder {
             .map(|arm| {
                 let names: Vec<Name> = arm.names.iter().map(|text| self.name(text)).collect();
                 BranchData {
+                    trace: lus_term::term::Range::empty(),
                     ctor: arm.ctor,
                     names: self.store.add_names(&names),
                     hypotheses: self.store.add_telescope(&[]),
@@ -528,34 +529,35 @@ impl Builder {
             .collect();
         let range = self.store.add_branches(&branches);
         let id = self.store.add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con,
             motive_name,
             motive,
             branches: range,
             default,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         self.add(Term::Match(id))
     }
 
-    /// The same `match` keeping `args` as the arguments of the type its
-    /// scrutinee was checked at, as the elaborator keeps them for a type of
-    /// one constructor with no field (`lang.md` 2.3). A term that is not a
+    /// The same `match` keeping `of` as the type its scrutinee was checked
+    /// at, as the elaborator keeps it for a claim and for a type of one
+    /// constructor with no field (`lang.md` 1.5, 2.3). A term that is not a
     /// `match` comes back as it was.
-    pub fn with_invert(&mut self, term: TermId, args: &[TermId]) -> TermId {
+    pub fn with_of(&mut self, term: TermId, of: TermId) -> TermId {
         let Some(Term::Match(id)) = self.store.term(term) else {
             return term;
         };
         let Some(data) = self.store.match_data(id) else {
             return term;
         };
-        let invert = Some(self.store.add_terms(args));
-        let made = self.store.add_match(MatchData { invert, ..data });
+        let made = self.store.add_match(MatchData {
+            of: Some(of),
+            ..data
+        });
         self.add(Term::Match(made))
     }
 
@@ -581,6 +583,44 @@ impl Builder {
             branches: range,
             ..data
         });
+        self.add(Term::Match(made))
+    }
+
+    /// The same `match` with the trace of index unification of its branch at
+    /// `branch` replaced by `steps` (`lang.md` 2.6), which the kernel
+    /// replays.
+    pub fn with_trace(&mut self, term: TermId, branch: usize, steps: &[Step]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let mut branches = self.store.branches(data.branches).to_vec();
+        let trace = self.store.add_steps(steps);
+        match branches.get_mut(branch) {
+            Some(found) => found.trace = trace,
+            None => return term,
+        }
+        let range = self.store.add_branches(&branches);
+        let made = self.store.add_match(MatchData {
+            branches: range,
+            ..data
+        });
+        self.add(Term::Match(made))
+    }
+
+    /// The same `match` with the run of its omitted constructors replaced by
+    /// `steps`: `Step::Omits` and the trace of each (`lang.md` 2.6).
+    pub fn with_omitted(&mut self, term: TermId, steps: &[Step]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let omitted = self.store.add_steps(steps);
+        let made = self.store.add_match(MatchData { omitted, ..data });
         self.add(Term::Match(made))
     }
 
@@ -717,6 +757,39 @@ impl Builder {
         self.declare("natural", ty)
     }
 
+    /// The bound of a `u64` as a lemma, after [`Builder::nat_of_integers`]:
+    /// `external unsigned_value_is_below_power_of_two: function (width:
+    /// Width, x: FixedInteger(.Unsigned, width)) -> NaturalLessOrEqual(natural(width,
+    /// x), 2^64 - 1)`, with `le` the order. The bound is that of 64 bits at
+    /// every width, which a test that reads only `u64` does not tell apart.
+    /// The builtin that names it is left to the caller.
+    pub fn unsigned_bound_of_integers(&mut self, nat: GlobalId, le: GlobalId) -> GlobalId {
+        let builtins = *self.signature.builtins();
+        let (Some(integer), Some(unsigned), Some(width)) = (
+            builtins.global(Known::FixedIntegersFixedInteger),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.type_con(Known::FixedIntegersWidth),
+        ) else {
+            panic!("the bound is declared after the integers");
+        };
+        let width_ty = self.type_con(width);
+        let width_of = self.written(Written::None, "width", width_ty);
+        let head = self.global(integer);
+        let unsigned = self.ctor(unsigned);
+        let width_var = self.var(0);
+        let integer_ty = self.app(head, &[unsigned, width_var]);
+        let x = self.binder(Mark::Many, "x", integer_ty);
+        let natural = self.global(nat);
+        let width_var = self.var(1);
+        let x_var = self.var(0);
+        let value = self.app(natural, &[width_var, x_var]);
+        let top = self.nat_lit(u64::MAX);
+        let order = self.global(le);
+        let said = self.app(order, &[value, top]);
+        let ty = self.pi(&[width_of, x], said);
+        self.declare("unsigned_value_is_below_power_of_two", ty)
+    }
+
     /// `natural(.Bits64, x)`: the call of `natural` of `fixed_integers.lus` on a `u64`.
     pub fn nat_of(&mut self, nat: GlobalId, x: TermId) -> TermId {
         let Some(w64) = self
@@ -822,6 +895,7 @@ impl Builder {
         let indices = self.telescope(indices);
         let level = self.level();
         self.signature.add_type_con(TypeConDecl {
+            tags: Vec::new(),
             name,
             own_params: params,
             own_indices: indices,
@@ -845,7 +919,8 @@ impl Builder {
         let name = self.name(name);
         let fields = self.telescope(fields);
         let result_indices = self.store.add_terms(result_indices);
-        self.signature
+        let ctor = self
+            .signature
             .add_ctor(CtorDecl {
                 name,
                 type_con,
@@ -854,7 +929,26 @@ impl Builder {
                 number: 0,
                 visible: lus_term::signature::Visible::Everywhere,
             })
-            .unwrap_or(CtorId::new(0))
+            .unwrap_or(CtorId::new(0));
+        self.fill_tags(type_con);
+        ctor
+    }
+
+    /// Fills the table of the pairs of constructors of `type_con` as the
+    /// checker does at a declaration (`lang.md` 3.3), so that a type built
+    /// by hand reads as one the checker made. A table it cannot find is
+    /// left empty, which the kernel refuses.
+    pub fn fill_tags(&mut self, type_con: TypeConId) {
+        let region = Region::new();
+        let mut levels = self.level_graph();
+        let mut cx = self.take_cx(&region);
+        let found =
+            crate::index_unify::pair_traces(&mut cx, &mut levels, lus_term::ids::Lvl(0), type_con);
+        self.store = std::mem::take(cx.store_mut());
+        self.signature = std::mem::take(cx.signature_mut());
+        if let Ok(tags) = found {
+            let _ = self.signature.set_type_con_tags(type_con, tags);
+        }
     }
 
     // ---- evaluation --------------------------------------------------------
@@ -1562,8 +1656,13 @@ pub struct Cells {
     /// `external Access: function (T: Type, at: Pointer(T), content: Content(T),
     /// part: Part) -> tracked Type`.
     pub access: GlobalId,
-    /// `external Shell`, of the type of `Access` and `taken: List(Piece)`.
+    /// `external Shell`, of the type of `Access`, `taken: List(Piece)` and
+    /// `kept: Option(Natural)`.
     pub shell: GlobalId,
+    /// `Natural`.
+    pub nat: TypeConId,
+    /// `.None` of `Option`.
+    pub option_none: CtorId,
     /// `List = ghost type (T: Type) { Nil, Prepend(head: T, tail: List(T)) }`.
     pub list: TypeConId,
     /// `.Nil` of `List`.
@@ -1727,6 +1826,21 @@ impl Cells {
             builtins.set(Known::PreludeNaturalZero, Found::Ctor(nat_zero));
             builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(nat_succ));
         }
+        // Option = type (T: Type) { None, Some(value: T) }, which writes the
+        // constructor a shell keeps (`lang.md` 2.10).
+        let sort = b.sort();
+        let item = b.erased("T", sort);
+        let option = b.declare_type("Option", &[item], &[]);
+        let option_none = b.declare_ctor(option, "None", &[], &[]);
+        let value_ty = b.var(0);
+        let value = b.written(Written::None, "value", value_ty);
+        let option_some = b.declare_ctor(option, "Some", &[value], &[]);
+        {
+            let builtins = b.signature.builtins_mut();
+            builtins.set(Known::PreludeOption, Found::Type(option));
+            builtins.set(Known::PreludeOptionNone, Found::Ctor(option_none));
+            builtins.set(Known::PreludeOptionSome, Found::Ctor(option_some));
+        }
         let part = b.parts(nat_ty);
         let part_ty = b.type_con(part);
         let p = b.written(Written::None, "p", part_ty);
@@ -1773,6 +1887,12 @@ impl Cells {
                 b.app(head, &[piece])
             };
             t.bind(&mut b, "taken", pieces);
+            let kept = {
+                let head = b.type_con(option);
+                let nat = b.type_con(nat);
+                b.app(head, &[nat])
+            };
+            t.bind(&mut b, "kept", kept);
             let tracked = b.sort_of(SortClass::Tracked);
             let ty = b.pi(&t.binders, tracked);
             b.declare("Shell", ty)
@@ -2014,6 +2134,8 @@ impl Cells {
             part_of,
             access,
             shell,
+            nat,
+            option_none,
             list,
             nil,
             cons,
@@ -2065,7 +2187,8 @@ impl Cells {
         self.call(self.access, &[ty, at, content, part])
     }
 
-    /// `Shell(ty, at, content, part)`.
+    /// `Shell(ty, at, content, part, taken)`, keeping no constructor beside
+    /// its content.
     pub fn shell_of(
         &mut self,
         ty: TermId,
@@ -2074,7 +2197,10 @@ impl Cells {
         part: TermId,
         taken: TermId,
     ) -> TermId {
-        self.call(self.shell, &[ty, at, content, part, taken])
+        let none = self.b.ctor(self.option_none);
+        let nat = self.b.type_con(self.nat);
+        let kept = self.b.app(none, &[nat]);
+        self.call(self.shell, &[ty, at, content, part, taken, kept])
     }
 
     /// `taken` of a shell: the `List` of `.Piece(T, token)` for each pair, in

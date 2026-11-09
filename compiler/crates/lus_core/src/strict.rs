@@ -1315,6 +1315,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
                     self.end_of_let(&vars, data.value)?;
+                    self.begin_of_let(&vars, data.value)?;
                     let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
                         cell
                     } else if !self.acts(data.value) && self.waits(data.written, data.ty, &vars)? {
@@ -1449,6 +1450,31 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let frame = self.lazy(vars, frame)?;
         let frame = self.whnf(frame)?;
         self.end_frame(&frame)
+    }
+
+    /// The start of a constructor in an empty cell, when the value of a
+    /// binding is one: the cell comes to hold the constructor with every
+    /// field empty, in the checker's memory (`lang.md` 2.10 and 2.15), a
+    /// step. The binding itself is taken as any other: its pieces are
+    /// tokens, which hold nothing here.
+    #[inline(never)]
+    fn begin_of_let(&mut self, vars: &Vars<'r>, value: TermId) -> Result<(), Stop> {
+        let Some(Term::Form(form)) = self.cx.store().term(value) else {
+            return Ok(());
+        };
+        let Some(lus_term::term::Form::Begin(at, _, ctor)) = self.cx.store().form(form) else {
+            return Ok(());
+        };
+        self.step()?;
+        let write = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::MemoryWrite)
+            .ok_or(CoreError::BadId)?;
+        let at = self.lazy(vars, at)?;
+        let at = self.whnf(at)?;
+        self.start_place(write, &at, ctor)
     }
 
     /// `[a, b]` that runs: the list of its elements, each one run.

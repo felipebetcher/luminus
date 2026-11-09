@@ -36,7 +36,7 @@ under = function (
     mask: Mask(thread, bound),
 ) -> (stake = _, seen = _, mask = _) {
     (saw = start) = atomic.in_none();
-    invariant.open(handle = shared, above = above, runs = runs);
+    invariant.open(handle = shared, runs = runs);
     (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
     copy: u64 = first;
     spot = copy.pointer;
@@ -59,7 +59,7 @@ after = function (
     mask: Mask(thread, bound),
 ) -> (stake = _, seen = _, mask = _) {
     (saw = start) = atomic.in_none();
-    invariant.open(handle = shared, above = above, runs = runs);
+    invariant.open(handle = shared, runs = runs);
     (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
     invariant.close(handle = shared, objective = objective);
     atomic.at_elimination(saw = here);

@@ -1169,7 +1169,7 @@ impl Leaves {
         // alone, and its bytes tell no constructor (`lang.md` 5): it is held
         // whole.
         if opened.len() >= 2 {
-            let tagged = !size::untagged(ask.judge, cx.depth(), forced)?;
+            let tagged = !size::untagged(ask.judge, forced)?;
             return Ok(Shape::Variant {
                 former: id,
                 args: type_args,

@@ -1,0 +1,9 @@
+error[LUS3001]: an arithmetic hole fails: the field `below` of `at` does not hold where the record is asked whole: this hole has to prove `4 < n`, and these numbers break it
+  --> main.lus:15:5
+   |
+15 |     whole(at);
+   |     ^^^^^^^^^
+   = goal: 4 < n
+   = hypotheses: c
+   = counterexample: natural(n) = 4
+   = field: below

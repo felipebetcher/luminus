@@ -444,6 +444,7 @@ fn hash_block(
             .of(&decl.class)
             .u8(u8::from(decl.claim))
             .of(&decl.tagged)
+            .text(&format!("{:?}", decl.tags))
             .u64(decl.ctors.len() as u64);
         for &ctor in &decl.ctors {
             let found = signature.ctor(ctor).ok_or(CoreError::BadId)?;

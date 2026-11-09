@@ -17,7 +17,7 @@ use lus_term::signature::{GlobalKind, Signature};
 use lus_term::term::{Binder, SortClass, Term};
 
 use crate::eval::{self, binders, eval, fresh, open, whnf};
-use crate::matching::{self, Unified};
+use crate::matching;
 use crate::typing::{Context, Local};
 use crate::value::Few;
 use crate::value::few;
@@ -97,117 +97,114 @@ pub fn is_erased<S: Terms>(
 /// # Called by
 ///
 /// `crate::marks::Walk::count_match`.
-pub fn untagged<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    ty: &Value,
-) -> Result<bool, Refusal> {
+pub fn untagged<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     let ValueKind::TypeCon(id, args, ..) = ty.kind() else {
         return Ok(false);
     };
-    let Some((params, ctors)) = constructors(kernel, *id, args)? else {
+    let Some((_, ctors)) = constructors(kernel, *id, args)? else {
         return Ok(false);
     };
     if ctors.len() < 2 {
         return Ok(false);
     }
-    for (at, &first) in ctors.iter().enumerate() {
-        for &second in ctors.iter().skip(at + 1) {
-            if may_unify(kernel, depth, &params, first, second)? {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
+    // Read off the declaration, whose table the kernel checked with the
+    // type former (`lang.md` 3.3).
+    Ok(!kernel
+        .signature
+        .type_con(*id)
+        .is_some_and(lus_term::signature::TypeConDecl::needs_tag))
 }
 
-/// Whether the result types of two constructors unify, as `lang.md` 2.6 asks
-/// it, with the fields of both as the only variables. An equation left open
-/// counts as "may unify".
+/// Checks the table of the pairs of constructors of the former `id`
+/// (`lang.md` 3.3) both ways, since a tag is in the ABI: for each pair, the
+/// trace replays on the unification of their result indices, with the
+/// parameters and the fields of both as variables; one that ends in a clash
+/// says they are apart, and of any other each equation left is one no rule
+/// fits. A type with no index has no table.
 ///
 /// # Cost
 ///
-/// One [`unified`].
+/// One replay for each pair of constructors, and for a pair that may meet a
+/// test of every rule on each equation left: quadratic in the constructors,
+/// once for the type former.
 ///
 /// # Mirrors
 ///
-/// `lus_core::class::Walk::may_unify`, whether the result indices of two
-/// constructors unify, as `lang.md` 2.6 asks. The core reads equality on
-/// constructors, numbers and variables only, and leaves any other equation
-/// open. This one takes the weak head normal form of each side and converts, so
-/// a side that computes to a constructor can clash here and stay open there.
+/// `lus_core::index_unify::pair_traces`, which wrote the table.
 ///
 /// # Called by
 ///
-/// [`untagged`], `crate::class::Walk::needs_tag`.
-pub(crate) fn may_unify<S: Terms>(
+/// `crate::typing::check_type_con_parts`.
+pub(crate) fn check_tags<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    params: &[Value],
-    first: CtorId,
-    second: CtorId,
-) -> Result<bool, Refusal> {
-    Ok(matches!(
-        unified(kernel, depth, params, first, second)?.0,
-        Unified::Solved(_)
-    ))
-}
-
-/// The unification of the result types of two constructors, as `lang.md` 2.6
-/// asks it, with the fields of both as the only variables, and the levels the
-/// fields stand at: from the first to before the second.
-///
-/// # Cost
-///
-/// Two [`ctor_fields`], which copy the fields of each constructor, one
-/// [`crate::matching::result_indices`] for each of the two, and one
-/// [`crate::matching::unify`] of one equation for each result index.
-/// Unification substitutes the solution so far into both sides of each
-/// equation, takes the weak head normal form of each side and converts them, so
-/// it walks the whole value of each index once for each equation before it. The
-/// number of its steps is bounded by `MAX_STEPS`, past which it refuses with
-/// [`Why::Limit`].
-///
-/// # Invariants
-///
-/// Takes fresh placeholders for the fields of both constructors, which no other
-/// value names.
-///
-/// # Called by
-///
-/// [`may_unify`], [`meeting`].
-fn unified<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    params: &[Value],
-    first: CtorId,
-    second: CtorId,
-) -> Result<(Unified, Lvl, Lvl), Refusal> {
-    let one = ctor_fields(kernel, first)?.len();
-    let two = ctor_fields(kernel, second)?.len();
-    let total = u32::try_from(one + two).unwrap_or(u32::MAX);
-    let start = eval::placeholders(kernel, total, Origin::CHECKER)?;
-    let vars = fresh(start, one + two);
-    let (first_fields, second_fields) = vars.split_at(one);
-    // Two constructors of one former at one set of parameters are compared at
-    // one instance of it, the one a value with none stands at (`lang.md` 1.4).
-    let former = kernel
-        .signature
-        .ctor(first)
-        .map(|decl| decl.type_con)
-        .ok_or_else(|| kernel.refuse(Origin::CHECKER, Why::Malformed))?;
-    let instance = eval::former_standing(kernel, former, &None);
-    let left = matching::result_indices(kernel, first, &instance, params, first_fields)?;
-    let right = matching::result_indices(kernel, second, &instance, params, second_fields)?;
-    if left.len() != right.len() {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    id: TypeConId,
+) -> Result<(), Refusal> {
+    let refused = |kernel: &Kernel<'_, S>| kernel.refuse(Origin::CHECKER, Why::Malformed);
+    let Some(decl) = kernel.signature.type_con(id).cloned() else {
+        return Err(refused(kernel));
+    };
+    let store = kernel.store;
+    let params = store.telescope_len(decl.own_params) as usize;
+    let count = decl.ctors.len();
+    if store.telescope_len(decl.own_indices) == 0 {
+        return match decl.tags.is_empty() {
+            true => Ok(()),
+            false => Err(refused(kernel)),
+        };
     }
-    let end = Lvl(start.0.saturating_add(total));
-    let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end.0;
-    let equations = left.into_iter().zip(right).collect();
-    let found = matching::unify(kernel, depth, equations, &solvable)?;
-    Ok((found, start, end))
+    if decl.tags.len() != count * count.saturating_sub(1) / 2 {
+        return Err(refused(kernel));
+    }
+    for i in 0..count {
+        for j in i + 1..count {
+            let (first, second) = (decl.ctors[i], decl.ctors[j]);
+            let one = ctor_fields(kernel, first)?.len();
+            let two = ctor_fields(kernel, second)?.len();
+            // The type former is closed: its parameters and the fields of the
+            // two constructors are the only variables, from level 0.
+            let total = u32::try_from(params + one + two).unwrap_or(u32::MAX);
+            let start = Lvl(0);
+            let vars = fresh(start, params + one + two);
+            let (given, rest) = vars.split_at(params);
+            let (first_fields, second_fields) = rest.split_at(one);
+            // Two constructors of one former are compared at one instance of
+            // it, the one a value with none stands at (`lang.md` 1.4).
+            let instance = eval::former_standing(kernel, id, &None);
+            let left = matching::result_indices(kernel, first, &instance, given, first_fields)?;
+            let right = matching::result_indices(kernel, second, &instance, given, second_fields)?;
+            let left_types = matching::index_types(kernel, id, given, &left)?;
+            let right_types = matching::index_types(kernel, id, given, &right)?;
+            if left.len() != right.len() || left_types.len() != left.len() {
+                return Err(refused(kernel));
+            }
+            let equations = left
+                .into_iter()
+                .zip(right)
+                .zip(left_types.into_iter().zip(right_types))
+                .map(|((left, right), types)| matching::Equation {
+                    left,
+                    right,
+                    types: Some(types),
+                })
+                .collect();
+            let end = Lvl(start.0.saturating_add(total));
+            let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end.0;
+            let trace = decl.pair(i, j).unwrap_or(&[]).to_vec();
+            let why = (Origin::CHECKER, Why::Malformed);
+            match matching::replay_steps(kernel, end, equations, &solvable, &trace, why)? {
+                matching::Replayed::Omitted => {}
+                matching::Replayed::Solved(solution) => {
+                    for equation in &solution.open {
+                        if !matching::fits_no_rule(kernel, end, equation, &solvable)? {
+                            return Err(refused(kernel));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The fields of a constructor.
@@ -1481,25 +1478,15 @@ struct Decided {
 /// [`several`].
 fn decided<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
     params: &[Value],
     ctors: &[CtorId],
 ) -> Result<Option<Decided>, Refusal> {
-    let (mut needs_tag, mut stuck) = (false, false);
-    for (at, &first) in ctors.iter().enumerate() {
-        for &second in ctors.iter().skip(at + 1) {
-            match meeting(kernel, depth, params, first, second)? {
-                Meeting::Apart => {}
-                Meeting::Meet => needs_tag = true,
-                Meeting::Stuck => stuck = true,
-            }
-        }
-    }
-    // A pair that meets whatever the variables asks a tag whatever the
-    // others say.
-    if stuck && !needs_tag {
-        return Ok(None);
-    }
+    // The tag is the declaration's, whatever the variables (`lang.md` 3.3).
+    let needs_tag = ctors
+        .first()
+        .and_then(|first| kernel.signature.ctor(*first))
+        .and_then(|ctor| kernel.signature.type_con(ctor.type_con))
+        .is_none_or(lus_term::signature::TypeConDecl::needs_tag);
     let (mut made, mut waiting) = (Vec::new(), false);
     for (place, &ctor) in ctors.iter().enumerate() {
         match built(kernel, params, ctor)? {
@@ -1517,56 +1504,6 @@ fn decided<S: Terms>(
         _ => None,
     };
     Ok(Some(Decided { needs_tag, alone }))
-}
-
-/// What the unification of the result types of two constructors says,
-/// whatever the variables of the parameters.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Meeting {
-    /// They never unify: the two need no tag between them.
-    Apart,
-    /// They may unify, at every value of the variables: a tag.
-    Meet,
-    /// A value of a variable may decide it either way.
-    Stuck,
-}
-
-/// What the unification of the result types of `first` and `second` says
-/// whatever the variables the parameters name (`lang.md` 2.10). It clashes,
-/// or it ends with no equation left open, or it stops at an equation that,
-/// with what it solved put in, names no variable but the fields: each is the
-/// same at every value of the variables. An equation that names another
-/// variable, as `n` against `ghost`, is stuck.
-///
-/// # Cost
-///
-/// One [`unified`], then one [`names_only`] of each side of the equation it
-/// stops at.
-///
-/// # Called by
-///
-/// [`decided`].
-fn meeting<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    params: &[Value],
-    first: CtorId,
-    second: CtorId,
-) -> Result<Meeting, Refusal> {
-    let (found, start, end) = unified(kernel, depth, params, first, second)?;
-    let Unified::Solved(solution) = found else {
-        return Ok(Meeting::Apart);
-    };
-    let Some(stopped) = solution.open.first() else {
-        return Ok(Meeting::Meet);
-    };
-    if names_only(kernel, &stopped.left, start, end)?
-        && names_only(kernel, &stopped.right, start, end)?
-    {
-        Ok(Meeting::Meet)
-    } else {
-        Ok(Meeting::Stuck)
-    }
 }
 
 /// Whether the constructor `ctor` at the parameters `params` is built,
@@ -1748,7 +1685,7 @@ fn several<S: Terms>(
     for param in params {
         above = above.max(param.reach().context_end());
     }
-    let Some(Decided { needs_tag, alone }) = decided(kernel, above, params, ctors)? else {
+    let Some(Decided { needs_tag, alone }) = decided(kernel, params, ctors)? else {
         return Ok(None);
     };
     let mut records = Vec::with_capacity(ctors.len());

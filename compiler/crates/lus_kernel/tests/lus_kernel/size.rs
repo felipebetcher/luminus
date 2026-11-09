@@ -5,7 +5,6 @@ use crate::fixture;
 use crate::tokens;
 use fixture::Fx;
 use lus_decide::omega::{Decision, decide};
-use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
 use lus_kernel::size::{Laid, Layout, closed_laid, laid, niche, no_byte};
 use lus_kernel::typing::{Context, Local};
@@ -665,27 +664,25 @@ impl Machine {
         found.unwrap_or_else(|refusal| panic!("the layout refused with {refusal:?}"))
     }
 
-    /// The problem the kernel reads `Equal(Natural, measured, number)` as, under
-    /// locals of the types `scope`.
+    /// The problem `Equal(Natural, measured, number)` reads as, under locals of
+    /// the types `scope`: the fold of the checker's reading, which is what
+    /// the kernel checks a certificate against (`compiler.md` 3.5).
     fn reads(&mut self, scope: &[TermId], measured: TermId, number: u64) -> Problem {
         let nat = self.fx.nat_ty();
         let number = self.fx.lit(number);
         let goal = self.fx.eq_of(nat, measured, number);
-        let info = self.fx.info();
-        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
-        let mut cx = Context::new();
-        for &local in scope {
-            let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
-            cx = cx.push(Local {
-                ty,
-                definition: None,
-            });
-        }
-        let goal = eval(&mut kernel, cx.env(), goal).unwrap_or_else(|no| panic!("{no:?}"));
-        match problem_of(&mut kernel, &cx, &goal, &[]) {
-            Ok(Some(problem)) => problem,
-            Ok(None) => panic!("the kernel does not read the goal as arithmetic"),
-            Err(refusal) => panic!("the kernel refuses the goal: {refusal:?}"),
+        let binders: Vec<_> = scope
+            .iter()
+            .enumerate()
+            .map(|(at, ty)| self.fx.erased(&format!("x{at}"), *ty))
+            .collect();
+        let closed = match binders.is_empty() {
+            true => goal,
+            false => self.fx.b.pi(&binders, goal),
+        };
+        match crate::fixture::checker_problem(&mut self.fx.b, closed) {
+            Some(problem) => problem,
+            None => panic!("the goal is not read as arithmetic"),
         }
     }
 }
@@ -1629,14 +1626,19 @@ fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
     let problem = m.reads(&scope, measured, 8);
     assert_eq!(problem.unknowns, 1);
     assert!(problem.guarded.is_empty());
-    // Of an element whose size is not closed it is one unknown over the size
-    // of the element: with `n` above zero the array is at least one element
-    // long.
+    // Of an element whose size is not closed it is the product of the
+    // length and the size of the element.
     let counted = m.fx.b.array(t, n);
     let measured = m.fx.call(m.size, &[counted]);
     let problem = m.reads(&scope, measured, 8);
-    assert_eq!(problem.unknowns, 3);
-    assert_eq!(problem.guarded.len(), 2);
+    assert!(problem.guarded.is_empty());
+    assert_eq!(
+        problem
+            .products
+            .first()
+            .map(|product| product.factors.len()),
+        Some(2)
+    );
 }
 
 #[test]
@@ -1672,10 +1674,12 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let a = m.fx.erased("a", nat);
     let b = m.fx.erased("b", nat);
     let nat_nat = m.fx.b.pi(&[a, b], nat);
-    let [add, rem] = ["natural_sum", "rem"]
+    // A remainder is made with its quotient, which the reading names.
+    let [add, quotient, rem] = ["natural_sum", "quotient", "rem"]
         .map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
     builtins.set(Known::PreludeNaturalSum, Found::Global(add));
+    builtins.set(Known::PreludeNaturalTotalQuotient, Found::Global(quotient));
     builtins.set(Known::PreludeNaturalTotalRemainder, Found::Global(rem));
     let mul = m.mul;
     (m, [add, mul, rem])
@@ -1683,10 +1687,10 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
-    // Under `x: Natural`, `natural_total_remainder(x, align(u64))` is `natural_total_remainder(x, 8)`: `x` less eight
-    // times one quotient, with the two facts of the quotient, and no atom
-    // (`lang.md` 3.1). The problem is the one of the literal, unknown for
-    // unknown and fact for fact.
+    // Under `x: Natural`, `natural_total_remainder(x, align(u64))` is `natural_total_remainder(x, 8)`: a made
+    // unknown, `x` less eight times its quotient, another made unknown with
+    // two facts (`lang.md` 3.1). The problem is the one of the literal,
+    // unknown for unknown and fact for fact.
     let (mut m, [_, _, rem]) = with_arithmetic();
     let nat = m.fx.nat_ty();
     let word = m.unsigned(3);
@@ -1697,8 +1701,8 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
     let eight = m.fx.lit(8);
     let literal = m.fx.call(rem, &[x, eight]);
     let by_literal = m.reads(&[nat], literal, 0);
-    assert_eq!(by_align.unknowns, 2);
-    assert_eq!(by_align.facts.len(), 2);
+    assert_eq!(by_align.unknowns, 3);
+    assert_eq!(by_align.facts.len(), 4);
     assert_eq!(by_align, by_literal);
     // So is a remainder by the size.
     let by = m.fx.call(m.size, &[word]);
@@ -1707,9 +1711,10 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
 }
 
 #[test]
-fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
-    // Under `T: free Type` and `x: Natural`, `natural_total_remainder(x, align(T))` is one unknown
-    // with no fact, and what stands inside it is not read.
+fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_one_by_a_term() {
+    // Under `T: free Type` and `x: Natural`, `natural_total_remainder(x, align(T))` is a remainder
+    // by a term that is not a literal: the atom of `align(T)`, the quotient
+    // and its product with the divisor, and the remainder (`lang.md` 3.1).
     let (mut m, [_, _, rem]) = with_arithmetic();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1718,8 +1723,8 @@ fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
     let by = m.fx.call(m.align, &[t]);
     let measured = m.fx.call(rem, &[x, by]);
     let problem = m.reads(&[many, nat], measured, 0);
-    assert_eq!(problem.unknowns, 1);
-    assert_eq!(problem.facts.len(), 0);
+    assert_eq!(problem.guarded.len(), 2);
+    assert!(!problem.products.is_empty());
 }
 
 #[test]
@@ -1737,7 +1742,7 @@ fn a_size_is_a_literal_where_a_rule_asks_for_one() {
     let product = m.fx.call(mul, &[x, size]);
     let measured = m.fx.call(rem, &[product, align]);
     let problem = m.reads(&[nat], measured, 0);
-    assert_eq!(problem.unknowns, 2);
+    assert_eq!(problem.unknowns, 3);
     assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
     let three = m.fx.lit(3);
     let moved = m.fx.call(add, &[product, three]);
@@ -1837,10 +1842,11 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
 }
 
 #[test]
-fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
+fn a_tag_is_decided_at_the_declaration_for_every_instance() {
     // `Two = type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64):
-    // Self(n, 0) }`, with `k` an index: the result types meet at `n`
-    // against `ghost`, which a value of `n` decides either way.
+    // Self(n, 0) }`, with `k` an index: with the parameters as variables the
+    // result types meet where `n` is `0`, so the type has a tag at every `n`
+    // (`lang.md` 3.3).
     let mut m = Machine::new();
     let nat = m.fx.nat_ty();
     let n = m.fx.erased("n", nat);
@@ -1855,29 +1861,20 @@ fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
     let y = m.fx.many("y", word);
     let zero = m.fx.lit(0);
     let _ = m.fx.b.declare_ctor(two, "B", &[y], &[zero]);
-    // Under `n: Natural`, `Two(n, n)` has no layout, in conversion or under the
-    // local.
     let nat = m.fx.nat_ty();
     let scope = [nat];
     let n = m.fx.var(0);
     let open = m.fx.type_app(two, &[n, n]);
-    assert!(m.closed_under(&scope, open).is_none());
-    assert_eq!(m.laid_under(&scope, open), None);
-    // At `n = 0` the two meet and take a tag; at `n = 1` they clash.
-    let zero = m.fx.lit(0);
-    let at_zero = m.fx.type_app(two, &[zero, zero]);
-    assert_eq!(
-        m.closed_under(&[], at_zero).as_ref().map(numbers),
-        Some((16, 8))
-    );
-    assert_eq!(m.laid(at_zero), Some((16, 8)));
-    let one = m.fx.lit(1);
-    let at_one = m.fx.type_app(two, &[one, one]);
-    assert_eq!(
-        m.closed_under(&[], at_one).as_ref().map(numbers),
-        Some((8, 8))
-    );
-    assert_eq!(m.laid(at_one), Some((8, 8)));
+    assert_eq!(m.laid_under(&scope, open), Some((16, 8)));
+    for value in [0, 1] {
+        let at = m.fx.lit(value);
+        let closed = m.fx.type_app(two, &[at, at]);
+        assert_eq!(
+            m.closed_under(&[], closed).as_ref().map(numbers),
+            Some((16, 8))
+        );
+        assert_eq!(m.laid(closed), Some((16, 8)));
+    }
 }
 
 #[test]
@@ -2428,6 +2425,7 @@ fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId
     let empty = fx.b.telescope(&[]);
     let level = fx.b.level();
     let ty = fx.b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: empty,
         own_indices: empty,

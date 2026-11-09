@@ -246,6 +246,13 @@ fn call<'r>(
             (fun, ty, Vec::new())
         }
     };
+    // `outer` of `memory.lus` is the form `Outer`, which the checker writes
+    // (`lang.md` 2.10).
+    if let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
+        && ctx.cx().signature().builtins().global(Known::MemoryOuter) == Some(global)
+    {
+        return crate::memory::outer_call(ctx, args, expected, origin);
+    }
     // The name of an async function is its machine, and a call of it builds
     // its future: a call of `name#future`. A call that names only keys is
     // the machine at those keys (`lang.md` 2.5).
@@ -886,9 +893,6 @@ fn match_with<'r>(
     // The requests for a token that this call makes are asked where it ends
     // (`lang.md` 4.6).
     let asked_before = ctx.requests_len();
-    // A lambda among the entries that waits for its type is asked again at
-    // the end (`crate::numbers::lambdas_again`).
-    let lambdas_before = ctx.lambdas_len();
     let mut plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
     // An entry that leaving it out gives as well is the error that says to
     // leave it out (`lang.md` 2.3). It is asked once for each call the
@@ -1364,7 +1368,6 @@ fn match_with<'r>(
         let found = (list.as_slice(), asked_missing.as_slice(), metas.as_slice());
         written_at_call(ctx, diagnostic, found, origin, args.is_empty())?;
     }
-    crate::numbers::lambdas_again(ctx, lambdas_before)?;
     Ok(Matched {
         terms,
         values,
@@ -2152,6 +2155,13 @@ pub(crate) fn is_proposition<'r>(
     }
     if !crate::roles::states_a_fact(ctx, ty, 0)? {
         return Ok(false);
+    }
+    // A call of a function declared `-> proposition Type` is a proposition
+    // whatever it waits on, so it is of class `ghost` before it reduces.
+    if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_none()
+        && lus_core::class::stuck_proposition_call(ctx.cx(), ty)?.is_some()
+    {
+        return Ok(true);
     }
     Ok(crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero)
 }

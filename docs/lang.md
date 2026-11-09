@@ -840,7 +840,11 @@ items of a list of propositions: it reads the declared type, of a former, a
 constructor, a global or a variable of the scope, and never asks which terms
 are proofs. Two `match`es on proofs of one proposition, `match p { }` and
 `match q { }` among them, are compared by their motives and branches, and
-not by the two proofs: a `match` on a proof holds the proposition it is on. A comparison knows the type of each variable of the scope it is
+not by the two proofs: a `match` on a proof holds the proposition it is on.
+Two closures of one body, such as the `match` a call unfolds to, are
+compared by the values they capture, place by place, and two captured values
+are skipped where one of them is a variable or a stuck value whose type is a
+proposition. A comparison knows the type of each variable of the scope it is
 made in, and of each binder it goes under: a parameter of a function or of
 a function type, a field of a tuple type, the fields of a branch at the type
 of the scrutinee where it is known, and a local function itself.
@@ -996,12 +1000,10 @@ projections of `v` is at the indices it fixes at them, which are equal to the
 indices of `v` and in general not convertible with them.
 
 A `match` on a proof reads no constructor: a proof says nothing by its
-value. Where the proposition has one constructor, the `match` takes its branch
-where the indices of the type of the scrutinee convert with the ones that
-constructor fixes at the fields of the proof, whatever the proof is: a call
-of a lemma, a variable, a function. That is Cast-Reflexivity at the indices. So
-`cast(Family, value, equal)` is `value` wherever its two sides are convertible,
-whatever `equal` is.
+value. Where the proposition has one constructor, the `match` takes its
+branch by the indices of the type of the scrutinee alone (section 2.3).
+That is Cast-Reflexivity at the indices. So `cast(Family, value, equal)` is
+`value` wherever its two sides are convertible, whatever `equal` is.
 
 **Arithmetic.** Two numbers of `Natural`, or two of `Integer`, are
 convertible where they are one linear form. A number reads as a constant
@@ -1112,6 +1114,7 @@ ctor    ::= [public] Ctor [ ( binder, ... ) ] [ : expr ]
 state   ::= name [ : expr ] [ = expr ]
 branch  ::= pattern block
 pattern ::= . Ctor [ ( field, ... ) ] | ( field, ... ) | name | _
+          | pattern | pattern                         an or-pattern
           | pattern as name
 operation      ::= * | / | % | + | - | < | <= | > | >= | == | !=
 ```
@@ -1239,7 +1242,8 @@ one, "found `t`, expected ...". These have their own:
 
 Things that do not exist: `?`, `return`, `if`, `while`, `for`, `break`,
 `continue`, a mark of mutability on a binder, shadowing, `:=`, operator
-overloading, operators of bits (`&`, `|`, `^`, `<<`, `>>`: section 2.12),
+overloading, operators of bits (`&`, `^`, `<<`, `>>`, and `|` outside a
+pattern: section 2.12),
 `!`, `&&` and `||` (a test is a `match`, and tests chain by bindings with
 exits: section 2.12), implicit destructors, implicit copies, unwinding, type
 classes with instance search.
@@ -1248,10 +1252,11 @@ classes with instance search.
 it is ASCII. White space only separates tokens.
 
 - The punctuation is `(` `)` `{` `}` `[` `]` `,` `:` `;` `.` `=` `==` `->`
-  `=>` `*` `/` `%` `+` `-` `<` `<=` `>` `>=` `!=`. The longest token wins.
+  `=>` `*` `/` `%` `+` `-` `<` `<=` `>` `>=` `!=` `|`. The longest token wins.
   `=>` is read as one token and no rule takes it, so it is always a syntax
-  error. `&`, `^`, `|` and `!` alone start no token, `<<` is two `<`, and
-  `>>` two `>`.
+  error. `|` stands between the patterns of an or-pattern only: there is no
+  operator of bits, and `||` is two `|`. `&`, `^` and `!` alone start no
+  token, `<<` is two `<`, and `>>` two `>`.
 - A comment runs from `//` to the end of the line. There is no block
   comment.
 - A name is a letter or `_`, followed by letters, digits and `_`. Names are
@@ -1719,7 +1724,10 @@ call** when three things hold. Each is read off the signature:
   as `Empty`; or a function type to one of these, as a `Not`. A type that
   takes no value, `Natural`, `List(T)` or `MemoryOrder`, is data: which value is given
   says something, and it is never searched. A call that computes to a type
-  is read as that type, and one that is stuck is no proposition.
+  is read as that type. One that is stuck is read by its callee: a call of
+  a function declared `-> proposition Type` that takes a value is stated of
+  values, as `Below(level, bound)` is where `bound` is a variable, and a
+  call of any other is no proposition.
 - Nothing else in the signature mentions the binder: not the type or the
   default of another binder and not the result type, under any function.
   For a constructor the result is its indices, and a field of a tuple is
@@ -1961,16 +1969,19 @@ compared. With `set_wait_flag_is_held(state: Pieces)` a `match` on `state.book`,
 are the same while `rest.book` is unknown: the branches read `state.book`
 only, and it is `rest.book` in both.
 
-A `match` on a value of a type with one constructor and no field, `Eq` and
-`Unit` among them, is the same as that constructor's branch once the
-indices of the value's type are the same as the constructor's: the
-constructor is then the one value the type can hold, so nothing is read of
-the value. With `p: Eq(a, a)`, `match p { .Refl { v } }` is `v`, and so
-`cast(v, p)` is `v`, whatever proof `p` is. With `p: Eq(a, b)` and `a` and
-`b` not the same, the `match` waits on `p` as any other does. The indices
-are those of the type the `match` was checked at, and comparing them solves
-no unknown: indices that hold one wait. A type whose one constructor has a
-field is not covered, `Acc` among them.
+A `match` on a value of a type with one constructor, where the value is a
+proof or the constructor has no field, is the same as that constructor's
+branch once the indices of the value's type are the same as those the
+constructor fixes at the fields of the value: the constructor is then the
+one value the type can hold, or which proof stands is never read, so
+nothing is read of the value. The fields of a proof are its projections.
+With `p: Eq(a, a)`, `match p { .Refl { v } }` is `v`, and so `cast(v, p)` is
+`v`, whatever proof `p` is: a call of a lemma, a variable, a function. With
+`p: Eq(a, b)` and `a` and `b` not the same, the `match` waits on `p` as any
+other does. The indices are those of the type the `match` was checked at,
+and comparing them solves no unknown: indices that hold one wait. A type
+that is no proposition and whose one constructor has a field is not
+covered.
 
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a
@@ -2016,8 +2027,12 @@ Erased unknowns get one more step: two applications of the same defined
 function that do not reduce are unified argument by argument, so
 `append(left, right)` against `append(take(n, items), rest)` gives both
 lists. The step may choose one solution among several; the solution is
-checked like any term. It is taken last and in one way, so that two
-checkers agree. When nothing else can move, the checker takes the first
+checked like any term. It is taken in one way, so that two checkers agree.
+Where such an equation would wait, it is tried at once: when every pair of
+arguments is equal, solving what it meets, the equation holds by those
+solutions, so `?k <= ?k` against `a <= a` gives `?k` as `a` before a later
+argument can fix `?k` another way. Where a pair is not equal, nothing it
+solved is kept, the equation waits, and the step is taken last. When nothing else can move, the checker takes the first
 waiting equation, in the order of the source, whose two sides are stuck
 calls of the same defined function, that mentions an unknown, and whose
 unknowns are all erased. It replaces it by one equation for each pair of
@@ -2822,34 +2837,46 @@ cannot unify is omitted, and a `match` with no branches is allowed when no
 constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
 is an error (LUS2042): one is only given back (section 4.2).
 
-Unifying the indices goes equation by equation, left to right, with six
-rules. An equation whose type has one value, a claim, a token, a constructor
-of a type with no other and no field, or a tuple of those, never fails: two
-values of such a type are one value (1.5). Where the rules below solve no
-variable by it, it is dropped, so `.Left(.Unit)` against `.Right(.Unit)` of
-the claim `Or(Unit, Unit)` is no clash and leaves no hypothesis. A variable against a term that does not mention it is solved, on
-either side. Two applications of one constructor give an equation for each
-pair of fields, and so do two tuples of one tuple type. The field equations
-are solved left to right, so a field whose type depends on the fields before
-it is unified once they are. Two different constructors do not unify. A variable against
-a term that has it under a constructor does not unify. An equation between
-two terms that are already equal is dropped, which is the K rule. A closed
-`Natural` counts as `.Zero` or `.Successor`. Unification reads a term up to
-conversion: a proof that 3.1 decided is read by its goal, so a local that
-only its hypotheses read is not in it. The same procedure answers rule 5 of 1.3
-and the question of 3.3.
+Unifying the indices works on a list of equations, one for each index,
+left to right. Each step takes the first equation of the list that a rule
+fits, and applies the rule. A side is read in weak head normal form (1.5).
+The rules, in the order a step tries them on one equation:
+- An equation whose two sides convert is dropped. This is the K rule.
+- A variable against a term that does not mention it, both of one type, is
+  solved, on either side: a field of the constructor, or a local of the
+  scope that has no definition. The solution is applied to the other
+  equations and to the whole context. Of two variables, the one bound later
+  is solved.
+- An equation whose type has one value, a claim, a token, a constructor of a
+  type with no other and no field, or a tuple of those, is dropped: two
+  values of such a type are one value (1.5). So `.Left(.Unit)` against
+  `.Right(.Unit)` of the claim `Or(Unit, Unit)` is no clash and leaves no
+  hypothesis.
+- A variable against a term that has it under constructors only does not
+  unify.
+- Two applications of one constructor, or two tuples of one tuple type,
+  become an equation for each pair of fields, in order, at the end of the
+  list. A closed `Natural` counts as `.Zero` or `.Successor`.
+- Two different constructors of one type do not unify. Two constructors of
+  two types fit no rule.
 
-An equation that no rule fits, such as `natural_sum(a, b)` against `.Successor(n)`,
-stops the unification. The equations solved before it are applied as usual.
-That equation and every one after it are hypotheses of the branch, with no
-name: `Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values of one
-type, so a later equation whose two sides have different types, because
-its type mentions an index still open, is dropped, and so is every one
-after it. The branch is required, its fields are bound, and the scrutinee
-is not refined to the constructor there. So coverage depends on unification
-alone: a constructor whose indices do not unify is omitted, and one whose
-indices unify or stop has a branch (LUS2014). A branch that can never be
-taken is an error (LUS2003).
+An equation that does not unify omits the constructor, whatever was left
+open before it. Unification reads a term up to conversion: a proof that 3.1
+decided is read by its goal, so a local that only its hypotheses read is
+not in it. The same procedure answers rule 5 of 1.3 and the question of
+3.3.
+
+Unification ends when no rule fits any equation left. The equations left,
+such as `natural_sum(a, b)` against `.Successor(n)`, are hypotheses of the
+branch, with no name, in the order of the list:
+`Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values
+of one type, so an equation left whose two sides have different types,
+because its type mentions an index still open, is dropped. A branch with an
+equation left is required, its fields are bound, and the scrutinee is not
+refined to the constructor there. So coverage depends on unification alone:
+a constructor whose indices do not unify is omitted, and one whose indices
+unify or leave an equation has a branch (LUS2014). A branch that can never
+be taken is an error (LUS2003).
 
 A branch that its hypotheses refute closes with `absurd()`. `absurd` is
 the prelude's `function (T: Type, e: Empty) -> T`. `e` is erased and left
@@ -2880,9 +2907,9 @@ refined in the whole context. Any other expression `e` is first a binding
 with no name. Its occurrences in the expected type are read as that
 binding and refined, where the abstracted type still checks; where it does
 not, the expected type keeps `e`, and a type mismatch names what stayed
-unrefined. The types in scope keep `e`: the hypothesis below covers them.
-Inside the branch the binding is not unfolded: its value there is the
-constructor.
+unrefined. The binding is refined as a name is: in each branch `e` is the
+constructor wherever it stands, below. Inside the branch the binding is not
+unfolded: its value there is the constructor.
 
 A name bound to a value is that value (section 2.7), so in a branch on the
 name the value it was bound to is the constructor too. After `B = n;` the
@@ -2890,8 +2917,11 @@ branch `.Successor(b1)` of `match B` has `B` and `n` as `.Successor(b1)`, and af
 = pair(n).bottom;` it has `B` and `pair(n).bottom` so. This holds in the
 whole context: a type that named `B` before the `match` reads the
 constructor in the branch, and `P(B)` and `P(pair(n).bottom)` are one type
-there. The binding with no name of any other expression is no such name:
-the types in scope keep `e`, as above.
+there. The binding with no name of any other expression is refined the same
+way: in a branch of `match rule(state)`, a type that names `rule(state)`
+reads the constructor. A call that is no term (rule 6 of 1.3) stands in no
+type, so there is nothing to refine. A hole reads the binding as its value,
+the call, with the hypothesis that says which constructor it is (3.1).
 
 **A pattern on a value that is known.** A binding is its value (section
 2.7). Where the scrutinee is a binding, a name bound to a value or the
@@ -2970,8 +3000,11 @@ LUS4001.
 **A `match` on an address.** A `match` whose scrutinee is an address,
 `match p { ... }` with `p: Pointer(T)`, takes apart the value in the cell at
 `p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
-`T` is a `type` whose constructors refine no index: a variant, or a record
-(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+`T` is a `type` with constructors, indexed or not (section 2.10). Any
+other `T` is LUS2013. The branches are those whose indices may unify with
+`T`, as for a value. Where `T` keeps a tag (3.3) the `match` reads it;
+where it keeps none, the indices leave one constructor, which is taken as
+for a value. The `match` reads the tag of the
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Initialized(v)` (section 2.10); a
 content that no step brings to `.Initialized` is opened first (section 4.6). With
@@ -3091,12 +3124,34 @@ a path, and 3.2 reads it there. A fact that the search reads, a `Frozen`, an
 when it is left out (section 2.7). A fact outside all of these is used by
 name, through a lemma.
 
-Patterns may nest, `.Some(value = (got, same = found_eq))`: the core sees
-one level and the surface expands nesting into chained matches. A
-constructor still has one branch. The nested pattern becomes a `match` of
-its own inside that branch, so it covers its type alone: `.Successor(.Successor(k))`
-beside `.Zero` leaves `.Successor(.Zero)` with no branch, and the program writes
-the inner `match`.
+**Rows.** The branches of a `match` are rows read in order: a value takes
+the first row whose pattern it matches. Patterns nest at any depth,
+`.Some(value = (got, same = found_eq))`, and `p | q` is a pattern of two
+patterns that bind the same names: a value either takes. Both sides bind
+each name at one type, or the `match` is LUS2056. The core sees one level:
+the checker writes a tree of one-level `match`es. It tests where the first
+row still possible has a constructor, at the first such place in reading
+order, and each constructor a row names there has a branch, whose fields
+are tested in turn; the constructors no row names share the catch-all.
+`.Successor(.Successor(k))`, then `_`, tests the scrutinee, then the field
+of `.Successor`. A row that no value reaches is LUS2003. A value that no row
+takes is LUS2014, and the error writes it as a pattern: "`.Successor(.Zero)`
+fits here and has no branch".
+
+A row reached on two paths has one body. It is checked once, against the
+type of the `match` at the scrutinee as it is, with each name of the row in
+scope as a variable of its type there; that type names nothing a path has of
+its own but the names before it (LUS2056). Each path runs the body with its
+names bound to its fields, and it runs as one block: the paths jump to it
+(section 5). A row reached on one path is checked on that path, refined
+there as any branch is. A row reached on two paths has, for each earlier row
+whose pattern may take a value it takes and has no name and no `_`, a
+pattern of constructors only, the hypothesis with no name that the
+scrutinee is not that value: after `.Successor(.Zero)`, a `_` reached on two
+paths has `Not(n == 1)`, which 3.1 reads. To prove it on each path, the
+tree gives each constructor that fits a branch of its own there, and no
+catch-all. A hypothesis that a path does not prove, as on a type with
+indices, is not there.
 
 **A `match` on a quotient.** A `match` on a value of `Quotient(T, Related)`
 has one branch, `.Class(value = x)`, and owes that the branch gives one value
@@ -3713,9 +3768,13 @@ public Content = ghost type (T: Type) { public Uninitialized, public Initialized
 
 A `T` where a `Content(T)` is expected is its `.Initialized`, and so is a constructor
 `.C(...)` of `T` there: `Access(at, .Node(item, next))` reads
-`.Initialized(.Node(item, next))`. The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
-is a value of `Content(T)` and nothing else: it stands in types and in
-`[.Uninitialized; n]`, never as a value in the program (section 2.11). A content is
+`.Initialized(.Node(item, next))`. So is a call whose type nothing but that
+place fixes: it is taken at `T`, and `Access(at, from_bytes(_, bytes = b))`
+reads `.Initialized(from_bytes(T = T, ...))`, since a `Content(T)` has no bytes
+(section 3.5). The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
+is a value of `Content(T)` and nothing else: it stands in types, in
+`[.Uninitialized; n]` and for a field of a constructor written into a cell
+(below), never as a value in the program (section 2.11). A content is
 **full** when it is `.Initialized(v)` and `v` has no empty cell in it: an array in
 `v` is the list of the contents of its cells (below), and each of them is
 full, at any depth. `Full(content)` of the prelude says so, and the checker
@@ -4098,16 +4157,18 @@ and the fields. The checker does both, where a field or the whole is asked
   a token at that cell, `Access(at.slot.frame.state.pointer, .Initialized(s), T =
   F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
-- `Shell(at, content, part, taken)` is what is left of the access to the
+- `Shell(at, content, part, taken, kept)` is what is left of the access to the
   record at `at` when its fields are taken: its erased fields and its
   padding. `content` is the content the record had where it was cut, and
   `taken` the `tracked` fields that came out of the cut whose type is not
   all there is of them (below), in the order of the declaration, each with
   its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
   erased, and `.Nil`, the default, where none came out, as from an empty
-  cell. It is a token of `memory.lus`, of
-  class `tracked`. Only the cut makes one and only the mend takes one, and
-  both are built in.
+  cell. `kept` is `.None`, the default, where `content` states the
+  constructor, and `.Some(n)` where a write started the constructor
+  numbered `n` in its declaration, from 0, in the empty cell (below). It is
+  a token of `memory.lus`, of class `tracked`. Only the cut and the start
+  make one and only the mend takes one, and all three are built in.
 - The cut gives what it gives for each field in the order of the
   declaration, and the shell last, whose `taken` names the tokens it gave
   before it. A token that comes out of a cut is new, as each value a pattern
@@ -4152,6 +4213,15 @@ and the fields. The checker does both, where a field or the whole is asked
   tried. Where it is not, the first is tried first. A content asked as
   `.Initialized(v)` with an unknown anywhere in `v` is not known: the statement
   fixes the unknown only where it runs, after the mend.
+- One case waits for that statement: the content asked is `.Initialized` of
+  the constructor written out with an unknown in it, the whole is asked,
+  every field is in the program, and the first mend is not the one. An
+  erased field the shell keeps and that nothing in the mend fixes is what the
+  statement fixes, and the field of the shell where the statement fixes
+  nothing, or where the statement needs it before it fixes it. A proof whose
+  type names such a field is decided once the statement is checked, and the
+  mend is checked in one go there. A mend at the end of a scope has no
+  statement after it, and does not wait.
 - So below part 1 mending gives back the content of the shell and no other:
   the erased fields of a shared record are not chosen again, and each
   `tracked` field is the one the shell names, or the mend is LUS4019, "the
@@ -4194,8 +4264,12 @@ and the fields. The checker does both, where a field or the whole is asked
   cast along its proof (sections 1.5 and 3.4). Where it does not hold, that
   is the error of the hole there: "`p` is asked whole, and its constructor
   fixes another index than its cell has". The equation of the index of a
-  value is no hypothesis (section 3.1): where the fields the index reads are
-  those of a content that no binding took apart, the program states it.
+  value is no hypothesis (section 3.1). Where the fields the index reads are
+  those of the content of the shell, a local that no binding took apart, the
+  checker proves it by cases: a local function of the indices and of a value
+  at them, a `match` with one case on that value, in whose branch index
+  unification defines each index (section 2.6), applied to the indices of
+  the cell and to the local.
 
 ```lus
 (Pointer, Access) = std.memory;
@@ -4308,8 +4382,33 @@ its constructor, `.Initialized(.C(fields))`, the cell is the record of `.C`:
   class `free`, as every write does: the mend of the fields of `.C`, emptied
   or of class `free` and forgotten. So a field of `.C` that is moved out and
   not put back, or whose access went to a callee, keeps the tag from being
-  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
-  tag says `.D` and whose fields hold nothing is no content.
+  written: LUS4006 or LUS4018.
+- In that write a field of `.D` may be `.Uninitialized`, at any depth of the
+  constructors written: `mutable p.dereference = .Page(bytes = .Uninitialized);`.
+  The write **starts** `.D` in the cell: it stores the tag of `.D` where the
+  layout keeps one (section 5), and nothing at the niche shape, whose niche
+  is a field, nor for a record. It leaves the cell cut at `.D`: the shell,
+  which **keeps** `.D` beside the content `.Uninitialized`, and an empty
+  access to the cell of each field in the program. Then each field given a
+  value is written in its cell, in the order written, and a field that is
+  itself a constructor with a field `.Uninitialized` is started in its cell
+  the same way. The program fills the empty cells in place, itself or
+  through a callee given the field's access, and the cell is mended where
+  the whole is asked, as a record built in its cell is: at part 1 it gives
+  `.D` of what the cells hold, or `.Uninitialized` where every cell is still
+  empty, and a cell empty beside a full one is no record (LUS4005). A record
+  is started the same way, and keeps no constructor: its one is its type's.
+  A local is bound the same way, `m: Message = .Page(bytes = .Uninitialized);`:
+  it is a cell from the start, empty, the constructor is started in it, and
+  its name reads the whole cell, which is full once its fields are.
+- Only a field with a cell is written there. An erased field and a `tracked`
+  field have none: they are left out, and the mend finds or decides them at
+  the fields as they are then, as for a record built in its cell (LUS4002
+  where one is written). Each field is written by its name. A cell of an
+  array is written whole (LUS4002).
+- A `match` on the address before the mend finds the shell with no
+  `.Initialized` content, so it reads no tag (below): the program knows the
+  constructor there, and reads the fields by their paths.
 - The shell keeps the tag, so a `match` on the address reads it through
   `Shell(p, .Initialized(v))`, at any part, where no access at `p` is in scope.
   The shell is only mentioned, as the access is (section 2.6), and stands
@@ -4383,19 +4482,19 @@ the position holds the value at, and the mark of a binder says which.
 
 A value in hand is a name held in the program, a field in the program of one,
 and the value a call that is no term gave. A call that is a term is in hand too
-where its callee is a global name applied directly, a definition or an
-`external`, that is a function that runs, not a `ghost` or a `tracked` function;
-its result is declared held in the program, at `linear` or `free`; and each argument
+where its callee is in hand or a global name, and the type of the callee is
+a function that runs, not a `ghost` or a `tracked` function: a definition, an
+`external`, a local function, a function value or a field of a key; its
+result is declared held in the program, at `linear` or `free`; and each argument
 for a binder held in the program is a value in hand or of an integer type.
 An argument for a binder held at `ghost` is not looked at: what runs cannot read
 it. A function that runs, given values, gives values, and a field in the
 program of such a call is in hand as a field of a name is. So `length_field_counts_items =
 counted_of(count = n);`, with `counted_of` an `external` or a definition, names
 a value in hand, and `length_field_counts_items.items[i]` reads a full cell. `id(cells)`, with
-`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a local
-function, of a function value or of a field of a key, a call stuck on a
-variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a
+function held at `ghost`, whose value runs nowhere, nor `absurd` or `cast`,
+whose results are declared of a class not known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
 its fields in the program is a value in hand, of an integer type, or a
 function: a record built of names in hand is in hand, whether a call wrote
 it or computing the call did. A binding is its value, so a name
@@ -4710,17 +4809,10 @@ A type of several constructors asks three questions of its parameters, and
 it is laid out where each has the same answer whatever the variables they
 name:
 
-- whether it needs a tag (section 3.3). The result types of each pair of
-  its constructors are unified as 3.3 asks, with the fields of both as the
-  only unknowns: a variable of the parameters stands as it is. A pair is
-  decided where the unification clashes, where it ends with no equation
-  left open, and where the equation it stops at, with what it solved put
-  in, names no variable but the fields. An equation that names a variable
-  of the parameters and that no rule decides, as `n` against `0`, leaves the
-  pair waiting: a value of the variable may decide it either way. The type
-  needs a tag where one pair is decided to unify, whatever the pairs that
-  wait, and needs none where every pair is decided to clash. Where no pair
-  unifies and one waits, the type is stuck;
+- whether it needs a tag (section 3.3). It is decided at the declaration,
+  with the parameters as variables, so it has the same answer at every
+  instance: `type (n, k) { A: Self(n, n), B: Self(n, 0) }` needs one, since
+  its two constructors meet where `n` is `0`;
 - the layout of every field of every constructor, as for a record;
 - which constructor it is laid out as alone, if one (section 5). A
   constructor is not built where one of its fields is of a `type` of no
@@ -4735,24 +4827,20 @@ name:
   the constructors that wait. Where fewer are built and one waits, the type
   is stuck.
 
-In the first and the third question a value names a variable in every part
-of it, the indices of a `type` among them: a value of the variable may make
-two indices equal, and the unification go on past them. A function, a
-function type and a tuple type name what they were made under.
+In the third question a value names a variable in every part of it, the
+indices of a `type` among them. A function, a function type and a tuple
+type name what they were made under.
 
-Each question is answered for the whole type. A pair or a constructor
-whose answer waits on a variable leaves the type stuck only where the
-answer of the type waits on it: `type (n: Natural, k: Natural) { A(x: u64):
-Self(n, n), B(y: u64): Self(n, n), C(z: u64): Self(n, 0) }` needs a tag
-whatever `n` is, since `A` and `B` unify, and `type (T: Type) { A(x: ghost
-T, never: Empty), B(n: u64) }` is `B` alone whatever `T` is.
+Each question is answered for the whole type. A constructor whose answer
+waits on a variable leaves the type stuck only where the answer of the type
+waits on it: `type (T: Type) { A(x: ghost T, never: Empty), B(n: u64) }` is
+`B` alone whatever `T` is.
 
 `Option(Pointer(T))` is one word for every `T`, and `Result(Pointer(T), E)` of an
 `E` that is laid out is laid out for every `T`: the result types of their
 constructors are the same, and each field is known.
 `type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`
-is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
-none. So is `type (T: Type) { A(x: ghost T), B(n: u64) }`: at a `T` of no
+has a tag at every `n`, as 3.3 decides it once. `type (T: Type) { A(x: ghost T), B(n: u64) }` is stuck where `T` is a variable: at a `T` of no
 constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
 variable each answer is decided, and the type is laid out. A field in the
 program whose layout a variable gives, as `value: T` of a `type` over `T:
@@ -5204,8 +5292,11 @@ functions read a rational as a fraction in lowest terms, the numerator
 | `rational_inverse(x)`, `rational_quotient(x, y)` | `1 / x` and `x / y`; both are `0` where the divisor is zero, as `natural_total_quotient` is |
 | `RationalLessOrEqual(x, y)`, `RationalLess(x, y)` | the orders, of class `ghost`, by cross products over `Integer` |
 
-A hole does not decide an equation or an order between rationals: 3.1 has no
-sort for them. A proof names the laws of `rationals.lus`: `rational_fraction` reads
+A hole decides an order between rationals, and an equation that
+congruence (3.2) does not prove, by 3.1, in its rational sort: what is
+linear in the rationals, their sums, differences, negations and products
+by a literal (section 3.1). What is outside it is proved by the laws of
+`rationals.lus`: `rational_fraction` reads
 only the ratio of its two numbers (`equal_cross_products_give_equal_fractions`, `rational_fraction_ignores_common_factor`),
 each function and order reads a fraction as the rational it is
 (`rational_sum_of_fractions_is_cross_sum`, `rational_product_of_fractions_multiplies_parts`, `cross_less_or_equal_gives_fraction_less_or_equal` and its converse),
@@ -5241,12 +5332,35 @@ Three laws are declared with it, and nothing else is known of it:
 | `retype_retype` | `retype(U = V, at = retype(U, at))` is `retype(U = V, at)` |
 | `address_retype` | `address(at = retype(U, at))` is `address(at)` |
 
+`offset_zero_is_retype`, a law of `at_offset` below, says that the first `k`
+cells of an array are `retype` of the array to `Array(T, k)`.
+
 `at_cell` is `retype` of a range of one cell, and `bytes_of` and `value_at` of
 `bytes.lus` are `retype` (below). The address of a field (`p.f.pointer`) is no
 `retype` of the address of its record: no law relates the two, even where the
 field is at offset 0 and the two numbers are one. So they are two addresses
 for the checker, and an access at one is never taken for an access at the
 other (section 3.5).
+
+**The record of a field.** `outer` of `memory.lus` goes from the address of a
+field to the address of its record, C's `container_of`:
+
+```
+public external outer: function (F: Type = _, at: Pointer(F), field: ghost Pointer(F), is: Equal(at, field) = _) -> Pointer(F);
+```
+
+`field` is read where nothing runs, and its normal form is the address of a
+field of a record, `node.link.pointer`: a field of a record or of a
+constructor of a variant in a cell, whatever term writes it (LUS2011 where
+it is none). `is` says that `at` is that address, found by 3.2 where it is
+left out. The checker writes the call as a form of its own: its type is a
+`Pointer` of the record, it is the record's address by conversion, and what
+runs is `at` less the offset of the field, one subtraction. So an intrusive
+list keeps the address of a link, the ghost state names the node that holds
+it, and `outer(at = link, field = node.link.pointer)` gives back the node's
+address, at which its access is found. No law relates the addresses
+themselves: `outer` gives the record's own address, and its offset is the
+layout's (section 5).
 
 **The number of an address.** Four functions of `memory.lus` go between an
 address and its number:
@@ -5405,6 +5519,25 @@ byte of an address.
   (section 3.5). Bytes that are all
   `.Uninitialized` are an access to the cell with the content `.Uninitialized` again, and owe
   no `Valid`.
+- A **narrower cell**: `retype(U, at)`, with `at: Pointer(T)` and `U` no
+  larger than `T`, is the cell of `U` over the first `size(U)` bytes of the
+  cell at `at`. `prefix_is_retype` of `bytes.lus` says it: `value_at(U,
+  at_offset(bytes_of(at), 0, count = size(U)))` is `retype(U, at)`, from
+  `offset_zero_is_retype` and `retype_retype`. So the access to the cell at
+  `at` gives an access at `retype(U, at)` as the bytes give a cell: the cell
+  is taken as its bytes, the first `size(U)` of them are cut off, and they
+  are an access to a cell of `U` when `Valid(U, bytes)` and `Kept(U, bytes,
+  part)` hold, at any part. `Aligned(U, ...)` holds where it holds of `at`:
+  the first bytes are at the address of the cell
+  (`address_of_prefix_is_address`). This is how C reads the low `u32` of a
+  `u64` through a union or `memcpy`. The bytes of the narrower cell, back,
+  are those first bytes (`bytes_of_retype_is_prefix`), and where it holds the
+  value it was read as they are the bytes it was read from
+  (`bytes_of_valid_value`, at a type that leaves no byte free), so the cell
+  of `T` is mended from them and the rest as it was. A narrower cell of a
+  `T` with a `Pointer` inside, or with padding, owes the `Valid` that its
+  bytes have: a piece of an address is no byte of an integer, and padding
+  is `.Uninitialized`.
 - `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`: the
   lemmas `value_at_of_bytes_is_itself` and `bytes_of_value_at_is_itself`, from `retype_retype` and
   `retype_same`. Neither function takes a token, so each is a function of its
@@ -5468,7 +5601,8 @@ program, in the order they are declared. Everything else of this section is an
 
 A decimal literal is typed by the expected type: `Natural`, `Integer`, an integer type
 whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
-fit its integer type is an error (LUS2015). No integer type is the default:
+fit its integer type is an error (LUS2015), except where no value reaches
+(below). No integer type is the default:
 in code that runs, a literal that nothing gives a type is LUS2002, "cannot
 infer", since the width matters there. A literal whose type is an unknown
 where it stands waits for the end of its definition, as any unknown does
@@ -5491,6 +5625,13 @@ key: it stands as a `match` on the key, which each copy decides, so each copy
 holds one immediate. It has to fit each integer type the keys can give, or it
 is LUS2015 at the first it does not fit: `0` fits `FixedInteger(sign, width)`, and
 `300` does not fit `FixedInteger(.Unsigned, width)`, since `width` can be `.Bits8`.
+
+A literal that does not fit its integer type where the hypotheses in scope
+refute themselves is never reached, and is no error: it stands as the
+`match` with no branch on a proof of `Empty` from them (section 3). So with
+`fits: 300 < power_of_two(bits(width))` in scope, `300` at
+`FixedInteger(.Unsigned, width)` checks: the copy at `.Bits8` holds `300 <
+256`, and the others hold the immediate.
 
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Integer` or a value of a signed type. Where an
@@ -5754,8 +5895,10 @@ the checker what `[0; 4]` does.
 
 **`.Uninitialized`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
-`[.Uninitialized; n]`, never as a value in the program, so `x = .Uninitialized;` is an error,
-a value of an erased type in a position that runs (LUS4002).
+`[.Uninitialized; n]`, and for a field of a constructor written into a cell
+(section 2.10), never as a value in the program: a value is never half built.
+So `x = .Uninitialized;` is an error, and so is `.Uninitialized` for a field of
+a value that is no write of a cell (LUS2024).
 
 **`Natural`.** `Natural` is declared in the prelude with `Zero` and `Successor`, and the
 checker keeps closed `Natural` values in binary. `3` and
@@ -5819,7 +5962,7 @@ kept in binary too. Its functions are definitions of the prelude:
 | `integer_sum(x, y)`, `integer_difference(x, y)`, `integer_product(x, y)` | the sum, the difference, which is not truncated, and the product |
 | `integer_total_quotient(x, y)`, `integer_total_remainder(x, y)` | the quotient rounded towards zero, and the remainder that goes with it, which has the sign of `x`: what the division of the machine gives |
 | `floored_quotient(x, m)`, `modulo(x, m)` | with `m: Natural`, the quotient rounded down, an `Integer`, and the remainder that goes with it, a `Natural` that is never below zero: `-1` and `m` give `-1` and `m - 1`. They say what a shift right of a signed integer gives, and what its bits are |
-| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. Each takes its two arguments apart, so where one is not closed it is an atom of 3.1 |
+| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. 3.1 reads each where its call stands, as it reads `natural_minimum` and `natural_maximum` |
 | `IntegerLessOrEqual(x, y)`, `IntegerLess(x, y)` | the orders, of class `ghost` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
@@ -7288,7 +7431,9 @@ section with no variable of the program in scope, and section 2.2 states them.
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
   `slice` run in the checker's memory, and so does the cell of a local, of an
-  `alloca` too, as above.
+  `alloca` too, as above, and the start of a constructor in a cell with
+  fields left `.Uninitialized` (section 2.10), whose fields are then written
+  through their addresses, of a record or of a constructor.
 - Any other declared function has no equation and never reduces. A `constant` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.
@@ -7341,8 +7486,7 @@ what it reads and nothing else of the scope.
   3.1 gives the hypotheses of a hole. A certificate of 3.1 reads the
   hypotheses that stated a fact or a difference that one of its steps or
   ends names. The checker decides the goal under every hypothesis in scope,
-  keeps those the certificate names, reads the problem again from them alone
-  and holds the certificate of that reading. Evidence of more than one
+  and holds the hypotheses and the sources the certificate names. Evidence of more than one
   certificate, or of a depth (3.6), holds the hypotheses that any of them
   names, and each certificate is of its goal under that whole list. A
   judgment that is read off a type, 3.5, 3.7, 3.8 and `NoMask` of 4.8,
@@ -7372,21 +7516,25 @@ what it reads and nothing else of the scope.
   is one is its value under the type its binding declares, `let h: P = v;
   h` in the term, so whoever checks it reads `P` as the checker did and not
   the type `v` alone has. A hole whose goal and hypotheses mention no local
-  is the term alone, applied to nothing.
-- **Who checks it** reads a certificate of 3.1 once, over the binders of
-  the goal, the type of each hypothesis under the same binders, and the
-  certificate against those. It finds the goal a type once too, over its
-  own binders; a goal that is a type only with what the site refined is
-  found so at the site. The term is closed, so wherever it stands
-  applied, to the locals of its site or to what a substitution made of
-  them, as in the type of a call, it proves its goal at those arguments. A
-  certificate that holds only with what a branch around the site refined is
-  read at the arguments, with the definitions of the site, and so is every
-  other evidence: a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) is
-  decided again where it stands. Nothing else of the scope is read, and a
-  term that holds more than its evidence reads is checked the same way. The checker holds more in one case: when
-  the second reading passes the budget of the compiler, the term keeps the
-  first certificate with every hypothesis it was read from.
+  is the term alone, with the goal as it is. Where that goal is a function
+  type and the evidence a certificate, the goal is written over no local,
+  `function () -> G`, and the term stands applied to nothing: whoever
+  checks it reads the binders of `G` as parameters and not as locals.
+- **Who checks it** checks it once, over the binders of its goal: it reads
+  the type of each hypothesis under the same binders, and checks the
+  evidence against those, a certificate of 3.1 and a judgment read off the
+  goal (3.3, 3.5 to 3.8, `Full`) alike. It finds the goal a type once too,
+  over its own binders; a goal that is a type only with what the site
+  refined is found so at the site. The term is closed, so wherever it
+  stands applied, to the locals of its site or to what a substitution made
+  of them, as in the type of a call, it proves its goal at those arguments.
+  Evidence that holds only with what the site defines, a local bound to the
+  value of a statement before it, is read at the arguments, with the
+  definitions of the site. Nothing else of the scope is read, and a term
+  that holds more than its evidence reads is checked the same way. The
+  checker holds more in one case: when the second reading passes the budget
+  of the compiler, the term keeps the first certificate with every
+  hypothesis it was read from.
 
 So what a function stores for a hole depends on what the hole proves, and not
 on how long the function is.
@@ -7406,7 +7554,7 @@ So is the same over `Integer`, with its orders, and over `Part`: `Equal(p, q)`,
 `PartLessOrEqual(p, q)` and `PartLess(p, q)`. `Not(P)` is a goal of function type, `P`
 to `Empty`, as any goal of function type is (section 3): `P` is a hypothesis,
 read where 3.1 reads its form and left unread where it does not, as any
-hypothesis in scope is, and the goal is `Empty` (below, "Numbering"). A `Lexicographic`
+hypothesis in scope is, read after every other, and the goal is `Empty`. A `Lexicographic`
 over these (section 2.8) is decided as its two cases, and its proof is a term:
 `.LexicographicFirst` with the decided hole of the first measure going down, or
 `.LexicographicSecond` with the decided holes of the first measure staying and of the
@@ -7449,7 +7597,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `b <= a`, and `a - b >= 0` is one fact of the problem, stated after the facts
   its two sides state, where the term is read and as part of what is read
   there, a hypothesis or the goal,
-  `half`, `natural_product` by a literal, and `natural_total_quotient` and `natural_total_remainder` by a literal are interpreted,
+  `half`, `natural_product`, and `natural_total_quotient` and `natural_total_remainder` by a literal are interpreted,
   and `power_of_two(w)` at a closed `w` is a closed number. A literal here is a term
   that computes to a closed number: `power_of_two(3)` is one. A call all of whose
   arguments compute to closed numbers is read as the number it computes to,
@@ -7465,17 +7613,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   k)` by a literal `k` above zero are read through one quotient (below). By
   zero, `natural_total_quotient(a, 0)` is `0` and `a` is not read, and `natural_total_remainder(a, 0)` is the term of
   `a`. The rule of `natural_product` has no case on zero: `natural_product(a, 0)` reads `a` and its
-  term is `0`. So `natural_product(a, 0)` and `natural_total_quotient(a, 0)` are both `0`, and the unknowns
-  of `a` are numbered by the first and not by the second. `integer_product(x, 0)`
+  term is `0`. So `natural_product(a, 0)` and `natural_total_quotient(a, 0)` are both `0`, and `a` is
+  read by the first and not by the second. `integer_product(x, 0)`
   and `integer_total_quotient(x, 0)` differ the same way. `natural_operation(operation, a, b)` at a closed `operation` is read as the function `operation` names
   (section 2.11): `natural_operation(.Sum, a, b)` is `natural_sum(a, b)`. Any other term of type
   `Natural` is read through its definition where conversion reduces it, and is
   an atom where it is stuck (below): `natural(count)`, `length(items)`, a `match` that waits on a
-  scrutinee that is no constructor, a `natural_product` of two terms that are not literals, a `natural_total_quotient` or a `natural_total_remainder` by a term that is not a literal, a `natural_operation`
+  scrutinee that is no constructor, a `natural_operation`
   whose `operation` is not closed, a `bitwise`. `Integer` is read as `Natural` is, and its
   terms may be below zero: its literals, the negative ones included,
   `.NonNegative(n)`, `.Negative(p)`, `signed_difference`, `integer_negation`, `integer_sum` and `integer_difference`,
-  which is not truncated, are interpreted, and so are `integer_product`, `integer_total_quotient`, `integer_total_remainder`,
+  which is not truncated, are interpreted, and so are `integer_product`, and `integer_total_quotient`, `integer_total_remainder`,
   `floored_quotient` and `modulo` by a literal. `magnitude` is no such function:
   `magnitude(x)` is an atom of type `Natural`, and `magnitude_same` of the
   prelude, `function (x: Integer, least: IntegerLessOrEqual(0, x)) -> Equal(Integer.NonNegative(magnitude(x)),
@@ -7488,24 +7636,15 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   and `modulo` round down (section 2.11). Each pair is read through one
   quotient (below): `integer_total_quotient(x, k)` and `integer_total_remainder(x, k)` by a literal `k` that
   is not zero, `floored_quotient(x, m)` and `modulo(x, m)` by a literal `m` above
-  zero. By zero, `integer_total_quotient(x, 0)` is `0` and `x` is not read, `integer_total_remainder(x, 0)`
-  is the term of `x`, and `floored_quotient(x, 0)` and `modulo(x, 0)` have no
-  rule: they are read through their definition where `x` is a constructor,
-  and are atoms where it is not, the first of type `Integer` and the second of
-  type `Natural`. `integer_operation(operation, x, y)` at a
-  closed `operation` is read as the function `operation` names, as `natural_operation` is. `integer(x)` of
-  an `x` of a signed type of `w` bits is one unknown less `power_of_two(w - 1)`
-  (below). `integer(x)` of an `x` of an unsigned type of `w` bits is the term of
-  `natural(x)`, the same unknown with the same bound: `integer_natural` in `fixed_integers.lus`
-  is the assumption behind that reading. The first asks that the sign and the
-  width are closed. The second asks that the sign is closed: where the width
-  is not, it is still the term of `natural(x)`, one unknown, with the bound of
-  a width that is not closed (below). Any
+  zero. By zero each is a quotient made with the values the prelude gives
+  there: `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`;
+  `floored_quotient(x, 0)` is `0` where `x` is at or above zero and `-1` where it is
+  below, and `modulo(x, 0)` is `x` and `0` there, two guarded facts each. `integer_operation(operation, x, y)` at a
+  closed `operation` is read as the function `operation` names, as `natural_operation` is. Any
   other term of type `Integer` is read the same way, an atom where it is stuck,
   and an atom of type
-  `Integer` is the difference of two unknowns (below): an `integer(x)` whose sign is
-  not closed, an `integer(x)` of a signed type whose width is not closed, an
-  `integer_product` of two terms that are not literals, an
+  `Integer` is the difference of two unknowns (below): `integer(x)`, of any sign
+  and width, whose bounds are hypotheses (below, "Built in"), and an
   `integer_operation` whose `operation` is not closed. `size(T)` and `align(T)` at a closed `T` are
   the closed numbers the layouts of section 5 give, the numbers they
   compute to in conversion, and atoms where `T` is
@@ -7521,14 +7660,25 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   problem. A `size(Array(T, n))` whose `T` has a closed size `k` is `k`
   times the term of `n`, as the layout of an array is (section 5):
   `size(Array(Byte, size(T)))` is `size(T)`. Any other `size(Array(T, n))`
-  that is not closed is one unknown `s`, and two guarded facts say that it is
-  above zero exactly when `n` and `size(T)` are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
-  unknown, and its facts are stated once. Of `Part`, a term that
+  that is not closed is the product of the term of `n` and the term of
+  `size(T)` (below, "Products"). Of `Part`, a term that
   computes to a spelling over closed numbers is the fraction it spells, and
   `part_sum`, `part_half`, and `part_product` with a literal on one side are
-  interpreted where their call stands, before they unfold. A `part_product` of two parts that are not literals is one
-  unknown. Any other term of type `Part` is an atom, as the part of a token
-  that differs by case is (section 4.6). A fact over parts is
+  interpreted where their call stands, before they unfold. A `part_product` of two parts that are not literals is
+  their product (below, "Products"). Any other term of type `Part` is read
+  through its definition where conversion reduces it, as a term of type
+  `Natural` is, and is an atom where it is stuck, as the part of a token that
+  differs by case is (section 4.6). Of `Rational`, `.Zero` is `0`,
+  `.Positive(p)` is the term of the part `p` and `.Negative(p)` minus it, and
+  `rational_sum`, `rational_difference`, `rational_negation` and
+  `rational_product` are interpreted where their call stands, a product of
+  two terms that are not literals as a product (below, "Products"). Any
+  other term of type `Rational` is read through its definition where
+  conversion reduces it, and is an atom where it is stuck: an unknown of
+  the rational sort of either sign, with no fact of its own.
+  `RationalLessOrEqual(x, y)` and `RationalLess(x, y)` are goal forms, read at their call, the
+  second strict, and an `Equal` at `Rational` is one where congruence does not
+  prove it (section 3.2). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
 
@@ -7578,11 +7728,14 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 
   Every hypothesis in scope is read, however many there are: a hole sets
   no bound on them. The compiler has two limits here, limits of the
-  compiler and not of the language. It reads the fields of a record at most
-  three deep, since a type may hold itself at other indices and a path into
-  it would have no end. That limit bites where a field it did not read is
-  of a goal form, or is a record whose fields could be, at any depth: a
-  record met again inside itself counts as one that could. And it reads no
+  compiler and not of the language. It reads the fields of records along a
+  path as deep as they go. At a record of the same type as one the path
+  went through, its fields say again what the earlier one's said: the path
+  stops there, and nothing is cut. At other indices it goes on, each record
+  charged to the work of the definition, and a fact of a type the path found
+  before is read once. A type that holds itself at indices that never come
+  back would make the path endless: the depth the checker goes to, and the
+  work of the definition, are the limit there. And it reads no
   value that computes deeper than the checker goes (LUS9002): the closure
   of 3.2 leaves such a value out, and the reading modulo evaluation
   (below) does not make such a call equal to a value. A limit never answers
@@ -7630,8 +7783,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   type `Natural` or of type `Integer`, that the closure of 3.2 proves equal from the
   `Equal` hypotheses in scope, `Equal(s, t)` between the two is a hypothesis, with
   `s` the atom of the lower number: with `Equal(a, b)` between two `u64` in
-  scope, `Equal(natural(a), natural(b))` is one. An `integer(x)` of a signed type counts as
-  an atom of type `Integer` here. The pairs are taken in the order of the number
+  scope, `Equal(natural(a), natural(b))` is one. The pairs are taken in the order of the number
   of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
   the two facts of an `Equal`.
 
@@ -7674,27 +7826,21 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `Not(P)` is not. So an atom that names that `P` stands in no made
   hypothesis, and is compared with no other atom, and a `P` that is an
   `Equal(a, b)` makes no difference.
-- **Built in.** The bound of its type for every atom `natural(x)` and every
-  `integer(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
-  64 bits: `NaturalLess(natural(x), power_of_two(w))` for an unsigned type of `w` bits, and the
-  range from `-power_of_two(w - 1)` to below `power_of_two(w - 1)` for a signed one. Each is
-  one fact of the problem, `2^w - 1 - u >= 0`, with `u` the unknown of
-  `natural(x)` or the unknown of `integer(x)`: the low bound is the `u >= 0` the
-  unknown carries. Where the width `w` is not closed the bound is the
-  same with the number of bits not known, an atom: `NaturalLess(natural(x),
-  power_of_two(bits(w)))` for an unsigned type, the fact `p - 1 - u >= 0`
-  with `p` the term of `power_of_two(bits(w))`; and for a signed type, whose
-  `integer(x)` is then an atom of type `Integer`, `u - v`, the two facts
-  `u - v + h >= 0` and `h - 1 - (u - v) >= 0`, with `h` the term of
-  `power_of_two(truncated_difference(bits(w), 1))`. Each of these terms is read as any term is,
-  so it is the unknown of an atom it converts with, and a program that
-  writes `power_of_two(bits(width))` reads that one.
-  `integer_range_low` and `integer_range_high` in `fixed_integers.lus` are the assumptions
-  behind them, at every width, and `unsigned_value_is_below_power_of_two`, proved from them, the lemma of an unsigned
-  type. That a part is above
-  zero is a strict fact of the problem, stated for every `Part` atom and for
-  every product of two parts that is one unknown, and it has a number as any
-  fact has (below).
+- **Built in.** What the type of a fixed-width integer says of its number
+  is a hypothesis the checker makes, with its proof, for each atom that
+  names one: `unsigned_value_is_below_power_of_two(x)`, that is `NaturalLess(natural(x),
+  power_of_two(bits(w)))`, for each atom `natural(x)`; `integer_range_low(x)` and
+  `integer_range_high(x)`, the range from `-power_of_two(w - 1)` to below
+  `power_of_two(w - 1)`, for each `integer(x)` of a signed type; and
+  `integer_natural(x)`, that is `Equal(integer(x), .NonNegative(natural(x)))`, for each
+  `integer(x)` of an unsigned type. Each is read as any hypothesis is: at a
+  closed width the power of two is a closed number, and where the width is
+  not closed it is an atom, so a program that writes `power_of_two(bits(width))`
+  reads that one. A width or a sign that is not closed is read as written.
+  `integer_range_low`, `integer_range_high` and `integer_natural` in `fixed_integers.lus` are the
+  assumptions behind them, and `unsigned_value_is_below_power_of_two` is proved from them. That a
+  part is above zero is a strict fact of the problem, stated for every
+  `Part` atom and for every product of parts.
 - **When.** A hole of the program whose expected type holds no unknown where
   it stands is decided there, under the hypotheses in scope there. The proof
   of its length that a list given for an array carries (section 2.10) is no
@@ -7729,13 +7875,16 @@ counterexample is a model of them.
 
 The first sort is linear integer arithmetic with division by a constant, and
 the second is linear arithmetic over the rationals. Both are decidable, and the
-procedure is complete on both. A hole of these types has two outcomes and no
-third: the goal holds, or the error is a counterexample, an assignment of
-numbers to the atoms that satisfies the hypotheses and breaks the goal
-(LUS3001). There is no timeout and no heuristic. A goal outside the fragment (a
-product of two `Natural` variables, a fact about `List`) is rejected for that
-reason and proved by a lemma. A product of two parts is inside it: it is one
-unknown.
+procedure is complete on both. A problem with no product (below,
+"Products") has two outcomes: the goal holds, or the error is a
+counterexample, an assignment of numbers to the atoms that satisfies the
+hypotheses and breaks the goal (LUS3001). There is no timeout and no
+heuristic. Arithmetic with products of unknowns is not decidable over the
+integers, so a problem with a product has a third outcome: not decided
+(LUS3008), when one round of the facts of products (below) finds neither a
+certificate nor a counterexample. A goal outside the fragment, a fact about
+`List`, is rejected for that reason and proved by a lemma, and so is a goal
+that is not decided.
 
 The procedure always ends. `truncated_difference` is truncated, so each `truncated_difference` in play is two
 cases, and in the worst case the work doubles with each one. Two things keep it
@@ -7747,7 +7896,9 @@ component of the negated goal has no solution, or when another component
 has none, since hypotheses that contradict each other prove anything.
 `half(n)` costs one unknown `h` with `2h <= n
 <= 2h + 1`, and no case. `natural_minimum(a, b)` and `natural_maximum(a, b)`
-are each read where their call stands, as one unknown `m`: `a` is read, then
+are each read where their call stands, as one unknown `m`, and so are
+`integer_minimum(x, y)` and `integer_maximum(x, y)`, as one integer of either
+sign: `a` is read, then
 `b`, then `m` is named, with two guarded facts. For the smaller, `m` is `a`
 where `b - a >= 0` and `b` where `a - b - 1 >= 0`; for the larger, `m` is `a`
 where `a - b >= 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments
@@ -7774,30 +7925,22 @@ of the branch `.Successor(n)` at line 30".
 **The certificate.** The procedure does not build a term of `NaturalLessOrEqual` and `Equal`:
 closed `Natural` values are binary and a unary derivation about `2^64` cannot be
 written down. It builds a **certificate**, and a separate small checker
-verifies it. A certificate is a tree of steps over a problem: the hypotheses
-and the negated goal, and for `Empty` the hypotheses alone. There are six
-steps, four over integers and two over rationals, and three ways to end a
-branch. Checking a certificate is multiplying and adding big integers and exact
-fractions, and that is the trusted part. The search that finds it is not
-trusted.
+verifies it. A certificate refutes a problem: the hypotheses and the negated
+goal, and for `Empty` the hypotheses alone. Checking it is multiplying and
+adding big integers and exact fractions, and that is the trusted part. The
+search that finds it is not trusted. The certificate also says what each
+hypothesis it uses and the goal read as, over its atoms, and whoever checks
+it reads each of them so again before it runs a step. The format and the
+steps are the compiler's (`compiler.md` 3.5).
 
 **The problem.** A goal and its hypotheses are read as a problem: unknowns,
-facts, differences and guarded facts.
+facts, differences, guarded facts and products.
 
-An unknown has a number, from zero, and one of two sorts. An unknown of the
-integer sort stands for a natural number. An unknown of the rational sort
-stands for a rational, of either sign. A `Part` atom is an unknown of the
-rational sort. So is a `part_product` of two parts that are not literals: the
-problem says nothing of what it is a product of, and its two arguments are
-not read. They give no unknown and no fact. They are compared, and two
-products of the same two parts, in either order, are one unknown:
-`part_product(p, q)` and `part_product(q, p)` are one.
-
-A term is a constant and a coefficient for each unknown it names. The constant
-and the coefficients are whole numbers, in both sorts. A written term names
-each unknown once, in the order of their numbers, and gives none the
-coefficient zero. Two terms are the same when they have the same constant and
-the same coefficient for every unknown.
+An unknown has one of two sorts. An unknown of the integer sort stands for a
+natural number. An unknown of the rational sort stands for a rational, of
+either sign. A `Part` atom is an unknown of the rational sort. A term is a
+constant and a coefficient for each unknown it names; over the integer sort
+both are whole numbers.
 
 A fact is a term `t` and means `t >= 0`. A fact may be strict, and then it
 means `t > 0`. A fact names unknowns of one sort only. A strict fact names no
@@ -7825,28 +7968,26 @@ only, and exists in both sorts. `Not(Equal(a, b))` is the difference `a - b`, ov
 `Natural`, over `Integer` and over `Part`. A difference over parts is brought to whole
 coefficients as a fact is.
 
-A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
-every term of the list is at least zero. It exists over integers only: no term
+A guarded fact is a list of guards, one or more, and a list of terms, and
+means: when every guard `g` is `g >= 0`, every term of the list is at least
+zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `truncated_difference(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
-`a < b`. A `size(Array(T, n))` that computes to no number is an unknown `s` with two
-guarded facts, with `e` the term of `size(T)` and `n` the term of the length:
-the first has the guard `s - 1` and the terms `n - 1` and `e - 1`, so an
-array of some size has a cell and its cell has a size; the second has the
-guard `n - 1` and the term `s - e`, so an array of one cell or more is at
-least as large as one cell.
+`a < b`.
 
-A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
-when all of this holds:
+A hypothesis of function type, `function (g1: G1, .., gk: Gk) -> R`, is a
+guarded fact when all of this holds:
 
-- it has exactly one parameter;
-- `G` is `NaturalLess(a, b)` or `NaturalLessOrEqual(a, b)` over `Natural`, or `IntegerLess` or `IntegerLessOrEqual` over
-  `Integer`;
+- it has one parameter or more;
+- each `G` is `NaturalLess(a, b)`, `NaturalLessOrEqual(a, b)` or `Equal(a, b)` over `Natural`, or
+  `IntegerLess`, `IntegerLessOrEqual` or `Equal` over `Integer`, and says nothing of a
+  parameter;
 - `R` is `NaturalLess`, `NaturalLessOrEqual` or `Equal` over `Natural` or over `Integer`, and says nothing of
-  `g`.
+  a parameter.
 
-The guard is `G` said as "at least zero": `b - a - 1` for `NaturalLess(a, b)` and
-`b - a` for `NaturalLessOrEqual(a, b)`. The terms are the facts of `R`, none strict, as a
+The guards are the facts of the `G`s, in their order, each said as "at least
+zero": `b - a - 1` for `NaturalLess(a, b)`, `b - a` for `NaturalLessOrEqual(a, b)`, and `a - b`
+then `b - a` for `Equal(a, b)`. The terms are the facts of `R`, none strict, as a
 hypothesis `R` would state them: `d - c` for `NaturalLessOrEqual(c, d)`, `d - c - 1` for
 `NaturalLess(c, d)`, and `c - d` then `d - c` for `Equal(c, d)`. Nothing of `Part` is
 read so: a guarded fact names no unknown of the rational sort. A function
@@ -7865,16 +8006,9 @@ met again is the same two unknowns.
 `p`: `-1` less the term of `p`. Both hold whether or not `n` and `p` are
 closed, and neither makes an unknown of its own.
 
-`integer(x)` of an `x` of a signed type of `w` bits is one unknown `u`, and its
-term is `u - 2^(w - 1)`: `u` is `integer(x) + 2^(w - 1)`. The `u >= 0` it carries
-is the low bound of the type, and the fact `2^w - 1 - u >= 0` is the high one.
-An atom of type `Natural`, an atom of type `Integer` and an `integer(x)` of a signed type
-are never one unknown.
-
-`integer(x)` of an `x` of an unsigned type is at least zero, so it is the one
-unknown of `natural(x)` at any width, and has the bound of `natural(x)`: a
-number where the width is closed, and the atom `power_of_two(bits(w))` where
-it is not.
+An atom of type `Natural` and an atom of type `Integer` are never one unknown:
+`integer(x)` of an unsigned `x` and `natural(x)` are two, which `integer_natural(x)`
+ties (above, "Built in").
 
 **Quotients.** A division by a literal is an unknown for the quotient, and
 facts that hold it between two multiples. It is made only where what is
@@ -7888,6 +8022,12 @@ once: a quotient that is met again is the same unknown and states nothing.
   >= 0` and `k*q - a + k - 1 >= 0`. The term of `div(a, k)` is `q`, and the
   term of `natural_total_remainder(a, k)` is `a - k*q`. A `natural_total_quotient` and a `natural_total_remainder` of the same `a` by the
   same `k` share one `q`.
+- `natural_total_quotient(a, n)` by a term `n` that is not a literal is one unknown `q`
+  with the product `n*q` (below, "Products"), and two guarded facts: under
+  the guard `n - 1`, `a - n*q >= 0` and `n*q - a + n - 1 >= 0`; under the
+  guard `-n`, `-q >= 0`, which is the prelude's `0` at a divisor of zero. The
+  term of `natural_total_remainder(a, n)` is `a - n*q`, which is `a` at a divisor of zero,
+  as the prelude says. The two share one `q`, as by a literal.
 - `floored_quotient(x, m)`, with `m` above zero, is two unknowns `u` and `v`, made as
   those of an atom of type `Integer` are, and `q` is `u - v`. It has the same two
   facts, `x - m*q >= 0` and `m*q - x + m - 1 >= 0`. The term of `floored_quotient(x,
@@ -7907,201 +8047,73 @@ once: a quotient that is met again is the same unknown and states nothing.
 A quotient of one kind is never the unknown of another: `natural_total_quotient(a, 2)` and
 `half(a)` are two unknowns.
 
-Every unknown of the integer sort carries `x >= 0`. It is not a fact of the
-problem and has no number. An unknown of the rational sort carries nothing.
-That a part is above zero is a strict fact of the problem, `p > 0`, stated for
-every `Part` atom and every product, and it has a number like any other fact.
+**Products.** A `natural_product`, an `integer_product` or a `part_product` of
+two terms neither of which is a literal is read as the product of their
+terms: both are read, and the product is multiplied out into a sum of
+monomials, each a number times a product of unknowns. A monomial of two
+unknowns or more is one unknown of the problem, the product of its factors,
+and of their sort. Two monomials of the same factors, in any order, are one
+unknown: `natural_product(a, b)` and `natural_product(b, a)` are one, and
+`natural_product(natural_sum(a, 1), b)` is that unknown plus the term of `b`. A
+product of unknowns of the integer sort is at least zero, as every unknown
+of that sort is, and a product of parts is above zero, as a part is. A
+`size(Array(T, n))` whose `size(T)` is not closed is the product of the term of
+`n` and the term of `size(T)`, as the layout of an array is (section 5).
 
-**Problems that are refused.** A problem is refused before any step when:
+**The facts of products.** The facts above say nothing of what a product is a
+product of. Where the procedure finds values that break the goal and give a
+product of the integer sort another value than the product of its factors,
+it states a fixed set of facts and decides again, once:
 
-- a term names an unknown the problem does not have;
-- a term is not written as above: an unknown named twice, unknowns out of the
-  order of their numbers, or a coefficient zero;
-- the rational sort is given to an unknown the problem does not have, or a
-  fact the problem does not have is marked strict;
-- a fact or a difference names unknowns of both sorts;
-- a strict fact names an unknown of the integer sort;
-- the guard or a term of a guarded fact names an unknown of the rational sort.
+- each fact that names a product or a factor of it, times each proper
+  divisor of that product: one of its factors, or the product of some of
+  them;
+- under the guards of each guarded fact, each of those guards that names a
+  product or a factor of it, times each such divisor: the guard is a fact
+  wherever the guarded fact is used;
+- for each product of two unknowns `x * y`, each bound of `x` times each bound
+  of `y`: a bound is a fact that names one unknown, and the `x >= 0` it
+  carries;
+- for each two integers of either sign that a product joins, `u - v` and
+  `u' - v'`, each bound of one times each bound of the other: a bound of
+  such an integer is a fact that names its two unknowns and no other, since
+  neither has an `x >= 0` of its own.
 
-A refused problem has no proof and no counterexample. It is a fault of the
-compiler.
+Each is the product of two facts that are at least zero, so it holds. The
+round looks first for a refutation over the rationals, one sum of the facts
+with whole multipliers, and then searches over the integers. A
+product of unknowns that this makes and the problem does not have is an
+unknown of its own, the product of its factors. The
+set is read off the problem and not off the values the procedure met, so
+the outcome does not depend on the order of the search. Where the second
+round finds values that break the goal and give each product its value,
+they are a counterexample (LUS3001). Where it finds neither those values nor
+a certificate, the goal is not decided (LUS3008): the error shows the values
+the procedure found and the product they break, and the repair is a lemma.
 
-**Numbering.** Unknowns are numbered from zero in the order the reading first
-meets them. The hypotheses are read in the order of the scope, then the ones
-the checker makes of them (above), and the negated goal last. A hole of a
-function type stands under its parameters (section 3), so they are the last
-hypotheses of the scope. `Not(P)` is a goal of function type that stands as it
-is written: `P` is read after all the others, and nothing after it. The two sides of a proposition are read left, then
-right. The
-arguments of an interpreted call are read left to right, and the unknown the
-call makes comes after theirs. A call that was met before makes no unknown,
-and its arguments are still read. The arguments of an atom are not read, and
-a `natural_product` by the literal zero reads its other argument as any `natural_product` by a literal
-does: `truncated_difference(a, b)` gives the unknowns of `a`, those of
-`b`, then `d`, `natural_total_quotient(a, k)` those of `a`, then `q`, and `size(Array(T, n))`
-those of `size(T)`, those of `n`, then `s`. The two unknowns of an
-integer of either sign are numbered together, `u` and then `v`. Facts are
-numbered from zero in the order they are stated, strict or not, in one list.
-Differences are numbered from zero in their own list, and guarded facts in
-theirs. A hypothesis that is a guarded fact is read where it stands among
-the hypotheses: the two sides of `G` first, then the two sides of `R`. What
-a `truncated_difference`, a quotient or an integer of either sign met there states comes
-first, and the guarded fact then takes the next number of its list. A
-certificate uses it by *Use*, with a fact in hand that is its guard, as it
-uses the guarded facts of a `truncated_difference`. The facts of a `half` and of a quotient are stated when its unknown is
-made, so they come before the facts of the proposition that is being read. The
-guarded facts of a `truncated_difference`, of an `integer_total_quotient` and of a `size(Array(T, n))` are
-stated at that same point, in their list. The bounds are stated last, after the negated goal, in one pass in
-the order of the unknowns: `2^w - 1 - u >= 0` for an atom `natural(x)` and for an
-`integer(x)` of a signed type, and `p > 0` for a `Part` atom and for a product.
-At a width that is not closed the bound of an atom `natural(x)` is the one fact
-`p - 1 - u >= 0`, and that of an atom `integer(x)` of a signed type, `u - v`, the
-two facts `u - v + h >= 0` and then `h - 1 - (u - v) >= 0`, each in the place
-of its unknown. The term `p` or `h` is read there, so an atom it is not one of
-before is a new unknown, numbered after every unknown the pass started with,
-and has no bound.
-
-A step names a fact in one of three ways: a fact of the problem by its number;
-the `x >= 0` of an unknown of the integer sort by the number of the unknown; a
-derived fact by its number. Derived facts are numbered from zero along a
-branch, from the root down. A step that derives `n` facts gives them the next
-`n` numbers, in order. Each side of a split starts with the facts derived above
-the split and with one more, which has the same number on both sides. What one
-side derives is not in scope on the other.
-
-**Facts in hand.** A fact in hand is a term, strict or not, and a sort.
-
-- A fact of the problem is of the rational sort when it is strict or names an
-  unknown of the rational sort. Otherwise it is of the integer sort. So a fact
-  with no unknown is of the integer sort when it is not strict, and of the
-  rational sort when it is. It is strict when the problem says so.
-- The `x >= 0` of an unknown of the integer sort is the term `x`, not strict,
-  of the integer sort. An unknown of the rational sort has none, and a step
-  that names one is refused.
-- A derived fact has the sort of the step that derived it.
-
-A fact of the integer sort has whole coefficients and a whole constant, and is
-never strict. A derived fact of the rational sort may have fractions as
-coefficients and as constant.
-
-A step over integers reads a fact of the integer sort and no other. A step over
-rationals reads a fact of the rational sort, and a fact of the problem that has
-no unknown. A step that names a fact that is not in scope, or one it does not
-read, is refused, even where it multiplies that fact by zero.
-
-**Steps over integers.**
-
-- *Add.* It names facts, each with a natural number. It derives one fact of the
-  integer sort: the sum of the terms, each times its number. With no fact named
-  it derives `0 >= 0`.
-- *Divide.* It names one fact and a natural number `d`. `d` is above zero and
-  divides every coefficient of the fact. It derives one fact of the integer
-  sort: each coefficient divided by `d`, and the constant divided by `d` and
-  rounded towards minus infinity. A fact with no unknown is divided by any `d`
-  above zero.
-- *Split.* It gives a term `t` and a whole number `c`. `t` names no unknown of
-  the rational sort. It has two sides. The low side starts with the fact `c - t
-  >= 0`, the high side with the fact `t - c - 1 >= 0`, both of the integer
-  sort. The certificate holds when both sides hold.
-- *Use.* It names a guarded fact of the problem and one fact in hand, of the
-  integer sort. The fact in hand is the guard itself, the same term. It derives
-  each term of the guarded fact, in order, as a fact of the integer sort.
-
-**Steps over rationals.**
-
-- *Add over rationals.* It names facts, each with a rational that is not below
-  zero. It derives one fact of the rational sort. Its constant is the sum of
-  the constants, each times its multiplier, and its coefficient for an unknown
-  is the sum of the coefficients, each times its multiplier, exact. An unknown
-  whose coefficient comes to zero is not in the fact. Nothing is scaled back to
-  whole numbers. The fact is strict when one of the facts with a multiplier
-  above zero is strict. A fact with multiplier zero adds nothing and no
-  strictness. With no fact named it derives `0 >= 0`.
-- *Split over rationals.* It gives a term `t` and a rational `c`. `t` names no
-  unknown of the integer sort. The low side starts with the fact `c - t >= 0`,
-  not strict. The high side starts with the fact `t - c > 0`, strict. Both are
-  of the rational sort. Nothing is added to `c`.
-
-The term of a split, of either sort, is written as a term of the problem is. A
-split whose term is not so written, or names an unknown the problem does not
-have, refuses the certificate.
-
-No step over rationals rounds. *Divide* reads no fact of the rational sort, so
-a certificate that rounds an inequality with a rational unknown in it is
-refused.
-
-**Ends.** A branch ends in one of three ways. An end reads any fact in scope,
-of the sort it asks, and an end that names a fact that is not in scope is
-refused, as a step is.
-
-- *At a constant below zero.* It names one fact in hand, of either sort, strict
-  or not. The fact has no unknown and its constant is below zero.
-- *At `0 < 0`.* It names one fact in hand of the rational sort. The fact is
-  strict, has no unknown, and its constant is zero or below.
-- *At a difference.* It names a difference `t` of the problem and two facts in
-  hand, each of either sort, strict or not. The term of the first is `t` and
-  the term of the second is `-t`. The two are named in that order. Only the two
-  terms are compared: the two facts need not be of one sort, nor of the sort of
-  the difference.
-
-The root of a certificate is at depth 0, and each step is one deeper than the
-step it stands under. A certificate is nested at most 10,000 steps deep: a step
-at depth 10,001 is the first that is refused, as a limit of the compiler.
-
-**A difference over rationals.** `t != 0` over rationals holds when `t` is
-below zero or above zero. The procedure reads a difference only when the values
-it found make `t` zero. It then decides the problem twice, once with `-t > 0`
-and once with `t > 0`. A solution of either is a counterexample. When neither
-has one, the certificate is a split over rationals on `-t` at zero. Its high
-side holds `-t > 0` and is the first refutation. Its low side holds `t >= 0`
-and is a split over rationals on `t` at zero. The high side of that one holds
-`t > 0` and is the second refutation. Its low side holds `-t >= 0`, and ends at
-the difference, with `t >= 0` and `-t >= 0` in hand. A certificate may also end
-at a difference with no split, where both facts are in hand already.
+Every unknown of the integer sort carries `x >= 0`. An unknown of the
+rational sort carries nothing. That a part is above zero is a strict fact of
+the problem, `p > 0`, stated for every `Part` atom and every product of parts.
 
 **A counterexample** gives each unknown of the integer sort a natural number
 and each unknown of the rational sort a rational. A rational is shown as `m/n`
 in lowest terms, and as `m` when `n` is one. An atom of type `Integer` is shown as
-the integer `u - v` of its two unknowns, and an `integer(x)` of a signed type of
-`w` bits as `u - 2^(w - 1)`.
+the integer `u - v` of its two unknowns.
 
 In the core the filled hole is a `decided` term (section 3): the goal, the
 hypotheses its certificate names and the certificate. The hypotheses it holds
 are among those of the scope, the equations of the steps of the contents and
 the ones the checker made of them, in that order, all terms under the locals
-the term is closed over. The problem of the certificate is the reading of
-those hypotheses, numbered as above, with no hypothesis the term does not
-hold. The `P` of a goal `Not(P)` is not among them: who checks the term reads
-it off the goal, after the ones it holds. The
-certificate speaks of the atoms as unknown
-numbers, so it stays valid whatever the atoms turn out to be later. Two
+the term is closed over. The `P` of a goal `Not(P)` is not among them: who
+checks the term reads it off the goal, after the ones it holds. The
+certificate holds its atoms as terms under those locals and speaks of
+nothing else, so it stays valid whatever the atoms turn out to be later. Two
 `decided` terms with the same goal are the same term, whatever they used and
 wherever each was decided: conversion compares the goals of the two, and
 nothing else of them. So `nth(items, index, _)` written twice is one value,
 and so is the bound a read at an index decides and the `_` of a lemma that
 asks the same fact one line before. It produces no code, like every other
 proof.
-
-**The reading is compared.** A certificate names unknowns, facts,
-differences and guarded facts by number, so it means something only over the
-problem it was found for. The `decided` term holds that problem beside each
-certificate: the number of unknowns, the unknowns of the rational sort, the
-facts with the strict ones marked, the differences and the guarded facts, as
-the checker read them. Who checks the term reads the problem again, from the
-goal and the hypotheses the term holds and from nothing else, and runs the
-certificate on its own reading. The problem the term holds proves nothing
-and is never run on: it is compared with that reading, before any step. The
-two are the same when they have the same facts in the same order, strict in
-the same places, the same differences, the same guarded facts, the same
-number of unknowns and the same unknowns of the rational sort. When they
-differ the term is refused, whether or not the certificate would hold on
-either one, and the refusal is its own (LUS7001, "reads another problem"):
-it names the first statement that differs, a fact, a difference or a guarded
-fact by its number, what it was read from, the hypothesis of that number,
-the goal or the bounds, and how many unknowns each reading has. Where every
-statement is the same it names the first unknown that differs. So two
-readers that number the unknowns apart are told at the first difference,
-and no certificate holds by naming only the unknowns they agree on.
 
 **Contents.** The content of an array is the list of the contents of its cells
 (section 2.10), and what a read needs is the content at an index. Before a goal
@@ -8133,9 +8145,10 @@ list carries its decided proof, erased (section 2.10).
 When 3.1 decides neither `Equal(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `truncated_difference`. It holds when both sides hold,
 or give the constructor it needs. Otherwise the error shows the side that fails
-and its counterexample (LUS4008). A goal that needs more than eight such splits
-is refused as a limit of the compiler, not of the language (LUS9006): the error
-shows the goal and each pair of indices that was not decided.
+and its counterexample (LUS4008). Splits that spend the work the checker
+gives a definition are a limit of the compiler, not of the language
+(LUS9002): the error shows the goal and each pair of indices that was not
+decided.
 
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
@@ -8334,10 +8347,10 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - Both hold of what the closure makes equal: where the hypotheses say
   `Equal(e, .Some(a))` and `Equal(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
-  This is read again until it gives no new equation. The compiler takes
-  apart at most 64 equations between constructors for one reading, a limit
-  of the compiler and not of the language: a goal not proved where it bit
-  is LUS9002 with a note, as at a limit of 3.1, and never a difference.
+  This is read again until it gives no new equation. Each equation taken
+  apart spends the work the checker gives a definition, a limit of the
+  compiler and not of the language: a goal not proved where it ran out is
+  LUS9002 with a note, as at a limit of 3.1, and never a difference.
 - Both hold of every `type`, one with an index too: they are how `Equal`
   computes (section 1.5). `Natural` and `Integer` are read by 3.1, which knows
   their constructors as numbers. A function
@@ -8395,9 +8408,10 @@ same** when `Equal(p, q)` is decided here. Inside an array it is decided with 3.
 `at_cell(at, i)` and `at_cell(at, j)` are the same when 3.1 decides `Equal(i, j)`,
 and so for the `from` of an `at_offset`. Its count stands in the type of the
 address, `Pointer(Array(T, count))`, so two ranges are compared at one count.
-Where two ranges start at one place of one array, as their written addresses
-say, their counts are the same when 3.1 decides `Equal` of the two, as the
-lengths of two array types are (section 3.4). A range held at one count is then
+Where two ranges start at one place of one array, which 3.1 decides of
+their starts as it decides the `from` of an `at_offset`, their counts are the
+same when 3.1 decides `Equal` of the two, as the lengths of two array types
+are (section 3.4). A range held at one count is then
 the range at the other: the token is cast along the tuple of the count and of
 the proof that the list of its content has that length, so the list stays as
 it is. The two addresses are compared at one of the two counts, with the range
@@ -8431,9 +8445,16 @@ with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 
 **A tag.** A `type` needs a tag when it has more than one constructor whose
 result types unify: nothing but a tag then tells two of its values apart.
-Whether two result types unify is asked as in 2.6, with the fields of both
-constructors as variables. An equation left open counts as "may unify", so the
-type needs a tag, and an error that rests on it shows the equation. `Option`
+Whether two constructors may meet is decided once, at the declaration of
+the type: their result types are unified as in 2.6, with the parameters of
+the type and the fields of both constructors as variables. Two constructors
+whose unification omits one of them are apart; any other two may meet, and
+the type needs a tag when two of its constructors may meet. An equation left
+open counts as "may meet", and an error that rests on it shows the equation.
+The indices are read in weak head normal form and compared by conversion
+(1.5), so the answer is the language's and the same at every instance. A
+computation that passes a limit of the compiler is an error at the
+declaration (LUS9002), not a tag. `Option`
 needs one: `.None` and `.Some` have the same result type. `Equal`, `Accessible` and
 `Unit` have one constructor and need none, and neither does a type whose
 indices leave one constructor at each instance, as `Holds` of `chain.lus`.
@@ -8640,6 +8661,14 @@ hold one value: the type keeps every part of it, the value is filled, and the
 bytes fix each scalar. The law `from_to_bytes` says it of the bytes of a
 filled value.
 
+A content `.Initialized(from_bytes(valid))` is full (section 2.10): `valid.filled`
+says that the value is filled, and the checker writes that field as the
+proof of `Filled` there (section 3.1). So a cell that a call filled with
+valid bytes is read whole with nothing more. Whether the bytes are numbers
+does not matter: `Valid` holds `filled`, and bytes that are all numbers may
+still be the value of an array with an empty cell, which `Reads` does not
+look at.
+
 A hole of type `Valid(T, bytes)` is filled by the checker, as `Splits` is: it
 writes the proof as a term, which the kernel checks as it checks any term
 (LUS3005 when it fails). It reads the value off the bytes by the layout of
@@ -8672,8 +8701,15 @@ read as above. Each `.No` knows one more number below `t`, by `tag_after` of
 scope keep `t` below the count of the constructors, a goal of 3.1. So with
 `below: t < 2` in scope, `[.Initialized(bytes.number(n = t)),
 .Initialized(bytes.number(n = x))]` is a value of `type { A(x: u8), B(y: u8) }`,
-and with no such fact it is not (LUS3005). A tag of more bytes, and a
-niche, are read from closed numbers only.
+and with no such fact it is not (LUS3005). A tag of more bytes is read the
+same way, one byte at a time from the lowest: each is `bytes.number(n = b)`,
+closed or of a `u8` of the scope, and the digits it may have are those of
+the constructors whose lower digits are the bytes below it, which run from 0
+to the highest. Past the highest, `tag_past` asks that the facts keep the
+byte below it, a goal of 3.1, or `tag_past_last` refutes 255. So the two bytes
+of the tag of `#[tagged(u16)] type { A(x: u8), B(y: u8) }` are read with
+`top: high == 0` and `below: low < 2` in scope, or with `below: low + 256 *
+high < 2`. A niche is read from closed numbers only.
 
 At a function type no bytes are a value, and at a type whose layout is not
 known, a type variable, the hole is not decided. A fact in scope that is the
@@ -9013,13 +9049,15 @@ level)` when it reaches none. The bounds come in the order of the type: the
 fields in order, and the constructors in order. A bound that is a binder
 inside the type, the field `k` of `m: Mask(t, .At(k))`, is never below a
 level.
-Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `ghost`
-when `P` reaches no bound, that bound when it reaches one, and the larger of
-the bounds when it reaches several. The larger of the first `k` bounds is one
-unknown, named by those bounds, which two guarded facts tie to the larger of
-the first `k - 1` and to the `k`-th, as `natural_maximum` is read (section
-3.1): two calls of `depth` that reach the same bounds, and a `natural_maximum`
-of the same two, are one unknown. A part of `P` that nothing
+Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
+when `P` reaches no bound, that bound when it reaches one, and the largest of
+the bounds when it reaches several. It is one unknown, equal to that
+largest, and the largest of several bounds is read as `natural_maximum` of the
+largest of all but the last and the last, each read as 3.1 reads
+`natural_maximum`: two calls of `depth` that reach the same bounds, and a
+`natural_maximum` of the same two, share those unknowns. Whoever checks the
+certificate computes the bounds of `P` itself and compares them with the
+ones the certificate names. A part of `P` that nothing
 computes is one more bound, `depth` of that part, an atom, as in the goal
 form: with `at: Pointer(T)`, `depth(Allocation(at, by = heap, part = part))` is `depth(T)`. A
 bound that is a binder inside `P` leaves `depth(P)` an atom.
@@ -9828,7 +9866,7 @@ waits on nobody. What waits on another asks it and gives it back:
   ```
 
 - a call of `system.lus` that may wait on a peer: `connect_tcp` and
-  `open_file` take `may: Blocking`; `read_bytes`, `write_bytes`,
+  `open_file` take `may: Blocking`; `read_bytes`, `read_into`, `write_bytes`,
   `receive_bytes`, `send_bytes` and `accept_connection` take `may:
   May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
   `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
@@ -10372,9 +10410,9 @@ It is how the result of a function is found (section 2.5), and the kept
 part of a `Trade` (section 4.9). In `push` of `chain.lus` the chain of the
 `Stack` that leaves is written, `nodes = .Prepend`, since `Holds` keeps its
 constructors: its tokens are found, the access that the write left, the
-`Allocation` of the node and the old chain. More than eight builds nested in one
-request is refused as a limit of the compiler, not of the language
-(LUS9006).
+`Allocation` of the node and the old chain. Builds nested so deep that they
+spend the work the checker gives a definition are a limit of the compiler,
+not of the language (LUS9002).
 
 A type whose indices leave several constructors is neither opened nor
 built. The program writes the `match`, or the binding with a pattern, that
@@ -10420,8 +10458,8 @@ The binding in front of the statement reads a local in scope whose value
 the scrutinee is, by its name. Any other scrutinee is written as the
 program would write it: a `match` in the body of a function it holds is on
 a binding of its scrutinee, with its type (section 2.6). A request stuck on
-more than eight scrutinees is refused as a limit of the compiler, not of the
-language (LUS9006).
+so many scrutinees that its splits spend the work the checker gives a
+definition is a limit of the compiler, not of the language (LUS9002).
 
 ```
 pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64 = _, y: ghost u64 = _,
@@ -10698,6 +10736,14 @@ cell to its bytes the checker states `bytes_keep_alignment` from the `Aligned` t
 `placed` gave of the cell, so the way back finds its `Aligned`. It reads
 the fact stated of the access, and calls `placed` only where none is in
 scope.
+A request at a narrower cell, `retype(U, at)` with an access at `at` held
+(section 2.10), is the same move at the first `size(U)` bytes: `as_bytes`
+or `as_full_bytes`, the cut of the bytes at `size(U)`, and `as_value` at
+`U`, whose access is brought to `retype(U, at)` by `prefix_is_retype`. The
+way back is `as_bytes` of the narrower cell, brought to the first bytes by
+`bytes_of_retype_is_prefix`, the mend of the bytes and `as_value` at `T`.
+The moves and laws are of `bytes.lus`, so a program that reads a narrower
+cell brings `std.bytes` into scope; one that does not is told so (LUS4018).
 The access to the bytes of a cell is the access to an array of `Byte`: it
 is cut by range, split by part and found by its address as any access is,
 with no rule of its own.
@@ -10762,12 +10808,13 @@ one, so the two ask cells in common and no order of moves answers both: it
 is refused with the error it has with no move, and a note that says the
 two ask cells in common.
 
-The checker writes at most 64 moves in front of one statement, counted over
-the whole statement, whatever binding a move writes the rest of it in. It is
-a limit of the compiler, not of the language. A request that is not answered
-when the limit is met is not decided, since the moves that answer it may be
-past it: the error is LUS9002, with what the request would be with no move
-and a note that says the limit was met.
+Each move the checker writes spends the work it gives a definition, as
+every search of the checker does: the splits by case, the splits of a read,
+the builds and the equations of constructors share that one budget, and
+none has a count of its own. A request that is not answered when the work
+is spent is not decided, since the moves that answer it may be past it: the
+error is LUS9002, with what the request would be with no move and a note
+that says the limit was met.
 
 ### 4.7 Traits and instances
 
@@ -11376,7 +11423,7 @@ public Bound = ghost type {
     public At(level: Natural),
 };
 
-public Below = function (level: Natural, bound: Bound) -> ghost Type {
+public Below = function (level: Natural, bound: Bound) -> proposition Type {
     match bound {
         .Top { Unit }
         .At(b) { level < b }
@@ -11417,8 +11464,7 @@ public external Opened:    function (name: Name, kind: Kind, thread: ThreadId, b
   (below). Where the bound is known `Below` is `Unit`, which the checker
   builds, or `NaturalLess(level, b)`, which it decides (section 3.1), as `Runs` is
   (below). Where the bound is a variable, `Below(level, bound)` does not
-  reduce, and a call writes it, `above = above`, as it writes `runs` where
-  the kind is a variable. A `ThreadId` is erased, and nobody builds one. `first` is the
+  reduce, and a hypothesis in scope answers it (section 2.3). A `ThreadId` is erased, and nobody builds one. `first` is the
   first thread, the one that runs `main`: a declared `ThreadId`.
 - `Opened(name, kind, thread, bound)` is the token of an invariant that is
   open. It records the `Mask` that its `open` took, so `close` gives that
@@ -11436,7 +11482,7 @@ public Owed = function (kind: Kind, Q: ghost Type) -> ghost Type {
     }
 };
 
-public Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
+public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
     match kind {
         .Atomic { Unit }
         .Local(owner) { owner == thread }
@@ -11446,7 +11492,7 @@ public Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
 
 public external create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
-    Kept: tracked Type,
+    Kept: tracked Type = _,
     kind: Kind, level: Natural = _, thread: ThreadId = _, bound: Bound = _,
     deep: function (name: Name) -> depth(P(name)) < level = _,
     plain: function (name: Name) -> NoMask(P(name)) = _, above: Below(level, bound) = _,
@@ -11491,8 +11537,8 @@ public external make_permanent: tracked function (name: Name = _, stake: Stake(n
 - The argument for `fill` is a lambda for a tracked function type, and
   captures no token (section 2.5). What it makes the content from is the
   kept part, `kept`, of some type `Kept`, which is found as the kept part of
-  a `Trade` is (section 4.9). A call writes `P`, `Left`, `Kept`, `kind`,
-  `level` and `fill`.
+  a `Trade` is, and which a call may leave out as it does there (section
+  4.9). A call writes `P`, `Left`, `kind`, `level` and `fill`.
 - `create` takes a `Mask` whose bound is above the level, which it gives
   back: the content goes into the part of the world that the mask owns. It
   owes `above`, `Below(level, bound)`, and `deep`, that the level is above
@@ -12078,7 +12124,7 @@ functions:
 public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = 0) -> tracked Type;
 
 public external make: tracked function (Give: tracked Type, Get: tracked Type, bound: Natural = 0,
-                                   Kept: tracked Type, shallow: depth(Kept) < .Successor(bound) = _,
+                                   Kept: tracked Type = _, shallow: depth(Kept) < .Successor(bound) = _,
                                    plain: NoMask(Kept) = _, kept: Kept = _,
                                    step: tracked function (kept: Kept = _, give: Give = _) -> (get: Get = _))
     -> (trade: Trade(Give, Get, bound = bound));
@@ -12095,10 +12141,18 @@ public external use: tracked function (Give: tracked Type = _, Get: tracked Type
   looking at `Kept` (section 3.6). `plain`, `NoMask(Kept)`, says that the
   kept part mentions no `Mask` or `Opened`, decided the same way (section
   4.8). `bound` has the default 0: a call that leaves it out makes a
-  `Trade(Give, Get)`. A call writes `Give`, `Get` and
-  `Kept`, which nothing else fixes, and `step`, a lambda (section 2.5). The
-  kept part is found: where `Kept` is a tuple type, the search builds it
-  field by field (section 4.6).
+  `Trade(Give, Get)`. A call writes `Give` and `Get`, which nothing else
+  fixes, and `step`, a lambda (section 2.5). The kept part is found: where
+  `Kept` is a tuple type, the search builds it field by field (section 4.6).
+- A call may leave `Kept` out. It is then the tuple of the tokens of the
+  scope around the call that the body of the lambda uses, one field for
+  each, in the order the body first uses them, each found by the call. The
+  checker reads the body once to learn which they are, as if it saw that
+  scope, and undoes that reading; the body is then read as any other, under
+  the kept part. So the lambda still captures no token: it is handed them.
+  A call writes `Kept` where the kept part is not what the body would take
+  whole, as a range cut around a cell the call keeps, or where the lambda
+  or the call names its fields.
 - `trade.use` takes the `Trade` and a `Give`, and gives the `Get`. With one
   `Trade` in scope the call writes nothing: the `Trade` is found, it fixes
   `Give`, and the `Give` is found after it.
@@ -12279,14 +12333,14 @@ by unification. Its laws are proved, and so are the moves of `Pending` and
 
 ```
 public view_less_or_equal_is_reflexive = tracked function (a: View) -> (less_or_equal: ViewLessOrEqual(a, a)) { .. };
-public natural_less_or_equal_is_transitive = tracked function (a: View = _, b: View = _, c: View = _, left: ViewLessOrEqual(a, b), right: ViewLessOrEqual(b, c))
+public natural_less_or_equal_is_transitive = tracked function (a: View = _, b: View = _, c: View = _, left: ViewLessOrEqual(a, b) = _, right: ViewLessOrEqual(b, c) = _)
     -> (less_or_equal: ViewLessOrEqual(a, c)) { .. };
 public left_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(a, join(a, b))) { .. };
 public right_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(b, join(a, b))) { .. };
 public external in_none: tracked function () -> (saw: In(none));
-public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b)) -> (saw: In(a));
-public external in_join: tracked function (a: View = _, b: View = _, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
-public external sees_introduction: tracked function (v: View = _, saw: In(v)) -> (sees: Sees(v));
+public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b) = _) -> (saw: In(a));
+public external in_join: tracked function (a: View = _, b: View = _, left: In(a) = _, right: In(b) = _) -> (saw: In(join(a, b)));
+public external sees_introduction: tracked function (v: View = _, saw: In(v) = _) -> (sees: Sees(v));
 public external sees_elimination: tracked function (v: View = _, sees: Sees(v)) -> (sees, saw: In(v));
 public external sees_forget: tracked function (v: View = _, sees: Sees(v));
 
@@ -12307,10 +12361,10 @@ public external at_step: tracked function (P: tracked Type = _, Q: tracked Type 
     -> (kept: At(Q, v));
 
 public external acquires_join: tracked function (a: View, b: View, thread: ThreadId,
-                                            left: Acquires(a, thread), right: Acquires(b, thread))
+                                            left: Acquires(a, thread) = _, right: Acquires(b, thread) = _)
     -> (will: Acquires(join(a, b), thread));
 public external releases_join: tracked function (a: View, b: View, thread: ThreadId,
-                                            left: Releases(a, thread), right: Releases(b, thread))
+                                            left: Releases(a, thread) = _, right: Releases(b, thread) = _)
     -> (did: Releases(join(a, b), thread));
 
 public pending_at = tracked function (P: tracked Type = _, v: View = _, thread: ThreadId = _,
@@ -12335,10 +12389,10 @@ public pending_unpair = tracked function (
 public external acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
 public external released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
 public external releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
-                                          did: Releases(v, thread), mask: Mask(thread, bound) = _)
+                                          did: Releases(v, thread) = _, mask: Mask(thread, bound) = _)
     -> (saw: In(v), mask);
 public released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                    did: Releases(v, thread), kept: At(P, v))
+                                    did: Releases(v, thread) = _, kept: At(P, v))
     -> (released: Released(P, thread)) { .. };
 public released_view = tracked function (
     P: tracked Type = _,
@@ -12355,7 +12409,7 @@ public released_objective = tracked function (
 ) -> (released: Released(P, thread)) {
     (did = nothing) = released_none(thread);
     (kept = stamped) = at_plain(P, v = none, objective = objective, held = held);
-    released_at(P, v = none, thread, did = nothing, kept = stamped)
+    released_at(P, v = none, thread, kept = stamped)
 };
 public released_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
                                       left: Released(P, thread), right: Released(Q, thread))
@@ -12404,8 +12458,10 @@ public released_unpair = tracked function (P: tracked Type, Q: tracked Type, thr
 - `acquires_none` says that every thread will have seen `none` once it
   acquires. With `pending_at` and `at_plain` it makes a `Pending` of `Unit`,
   which a `fence(.Sequential)` that acquires nothing takes.
-- `In`, `ViewLessOrEqual`, `Acquires` and `Releases` are facts that no search reads
-  (section 4.6): a call gives one by name, `saw = seen`.
+- `In`, `ViewLessOrEqual`, `Acquires` and `Releases` are propositions of a call
+  (section 2.3): a binder of one is declared `= _`, and a call that leaves
+  it out has it answered by the hypothesis in scope that states it. Where
+  several state different ones, the call names one, `saw = seen`.
 - `Sees(v)` is `In(v)` held as a token, for a value that crosses to
   another task. `sees_introduction` makes it of an `In`, `sees_elimination` gives the `In`
   and keeps it, and `sees_forget` lets it go. A token of the library of
@@ -12907,11 +12963,10 @@ Held `tracked` it has no tag, and a tracked function takes it apart (rule 5
 of 1.3): the fact of the other case is refuted by what the thread knows of
 the state, and one constructor is left. `unlock` of `mutex.lus` takes the
 ticket from a `Guarded(P, book, tickets, state)` and `Equal(rule(state),
-.Held)` this way. A content chosen
-by the state is not written as a `match` on a call, `match rule(state) {
-.Open { P } .Held { Unit } }`. In a branch of `match rule(state)` the types
-in scope keep `rule(state)` (section 2.6), so the type of the token that is
-held does not reduce there, and nothing takes the `P` out of it.
+.Held)` this way. A content chosen by the state may also be a `match` on a
+call, `match rule(state) { .Open { P } .Held { Unit } }`: in a branch of
+`match rule(state)` the call is the constructor (section 2.6), so the type
+of the token reduces there.
 
 What refutes a case may be ghost state, too. The tickets of a mutex of
 `mutex.lus` are a `Law` of one counter (section 4.9), `issued(tickets)`,
@@ -13045,7 +13100,7 @@ public external sequential_load: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
@@ -13061,7 +13116,7 @@ public external sequential_load: function (
 public external sequential_store: function (
     at: Pointer(u64), value: u64,
     id: Name = _, old: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
-    cell: SequentialCell(at, id, old) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    cell: SequentialCell(at, id, old) = _, seen: Seen(at, id, part) = _, saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (now: View,
       cell: SequentialCell(at, id, value), seen: At(Seen(at, id, part), now), saw: In(now),
@@ -13093,7 +13148,7 @@ public external sequential_compare_exchange: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     found: u64,
@@ -13120,7 +13175,7 @@ public external sequential_read_modify_write: function (
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     old: u64,
@@ -13310,9 +13365,9 @@ public external rise_store: function (
     cell: RiseCell(at, id, old, w) = _,
     seen: Seen(at, id, part) = _,
     turn: Turn(at, id, w) = _,
-    saw: In(before),
+    saw: In(before) = _,
     grows: natural(old) < natural(value) = _,
-    knows: ViewLessOrEqual(view(w), before),
+    knows: ViewLessOrEqual(view(w), before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     next: Write,
@@ -14703,7 +14758,10 @@ definition and every tracked function. After that:
   its constructor (section 2.10). A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
-  and one with no branch is unreachable code;
+  and one with no branch is unreachable code. The nested `match`es of the
+  rows of one `match` are jumps in the order of the tree (section 2.6). The
+  body of a row reached on two paths is one block, and each path jumps to it
+  with the values of the names of the row: no code is copied;
 - a call in tail position to the enclosing definition, or to a definition of
   the same cycle of forward declarations, is a jump. The stack only grows
   without bound through recursion, and these are all the recursive calls
@@ -15233,9 +15291,9 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_injective`; `value_of` and `vector_bits`; the values of a statement, `integer_before`, `natural_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `lanes_minimum` and `lanes_maximum`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lanes_less`, `lanes_equal` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
-| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
+| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `outer`; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
 | `effects.lus` | `Text`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
+| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `read_into`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `orders.lus` | the builders of `Order`: `list`, `pair`, `by_key`, `reversed`, and `partial`, the `PartialOrder` of an `Order` (section 4.7) |
 | `decidable_orders.lus` | the builders of `DecidableOrder`: `pair`, `by_key`, `reversed`, `from`, and `equality`, the `DecidableEquality` of a `DecidableOrder` (section 4.7) |
@@ -15451,7 +15509,10 @@ and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
 that came, `fresh`, with `NaturalLessOrEqual(length(fresh), n)` and `Equal(take(length(fresh),
 after), contents(fresh))`, and on `.Ok` a `Came(fresh)` whose `count` is
-`length(fresh)`. `write_bytes` and `send_bytes` read the first `count`
+`length(fresh)`. `read_into` reads as `read_bytes` does into a buffer of any
+content, an empty one too, and gives it back at `append(contents(fresh),
+drop(length(fresh), before))`: the bytes that came, then the cells as they
+were. `write_bytes` and `send_bytes` read the first `count`
 cells of a `Filled` buffer through any part of its access, and on `.Ok`
 give a `Wrote(count)`, whose `written` is at most `count`. The two pairs
 have one shape.
@@ -15707,7 +15768,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2010 | a value that is not a function is called | Its type. |
 | LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field is a warning, "write `p.x`: the step goes through the address", whose fix takes `.dereference` off, and one before an index is the same error, and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type` with constructors: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |
@@ -15748,6 +15809,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2053 | `= _` on a binder that nothing finds | A warning. The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
 | LUS2054 | a binder left out whose declaration writes no `= _` | The binders a call or a lambda leaves out that it writes and that do not run. The call is checked as if each were `= _`. A warning. The fix writes `= _` at each declaration where each stands in a file of the paths of the run; otherwise it writes at the call each binder by name with what the checker found, and where that is not known there is no fix (section 2.3). |
 | LUS2055 | an entry is missing or given twice | The entry: "missing `name = ...`" for a binder that runs, which a call or a pattern on a runtime value never leaves out, and "`name` is given twice: write it once". Such a call has no one meaning (section 2.3). |
+| LUS2056 | the names of an or-pattern or of a row reached on two paths do not agree | The name: one side of `\|` binds it and the other does not, or it has two types on two paths, or its type names a field the row does not bind: "bind that field by a name". |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -15755,6 +15817,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninitialized` at an integer, a byte not known to be a number at an integer, a number at a `Pointer`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Equal(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `NaturalLess(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `NaturalLess(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
+| LUS3008 | an arithmetic hole is not decided | The goal in normal form, the number the procedure found for each atom after the facts of products, and each product those numbers break: its number and the one its factors give (section 3.1). The repair is a lemma. |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buffer`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Allocation` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "`fut` is a future that was never awaited or spawned", why "calling an async function runs nothing; the work starts where the future is awaited or given to a driver", fix "`x = fut.await;`, or `driver.spawn(fut, ...)`", a `Child` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `linear`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninitialized;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
@@ -15806,11 +15869,11 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6015 | a vector crosses to C | The call and the `external`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The kernel refused what the checker wrote: a term, a table, a certificate, a level. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. A rule of the program that the kernel alone checks, the uses of a binder among them, is reported under that rule's own code. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a search of the checker that spent that work, the moves, the splits by case or of a read, the builds and the equations of constructors of one definition, which share it (section 4.6): what the request or the goal would be with no more search, and a note that names the search. A lemma, a test that decides two indices, a `match` on a scrutinee or a constructor written at the call removes a step. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`pointer constant` of this content has no emitter yet". `.pointer` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `constant` was cut short | The `constant`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |
-| LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |
+| LUS9006 | retired | Was "a goal or a request taken apart or built more than eight times". The searches of the checker share the work of a definition, and spending it is LUS9002 (section 4.6). |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
@@ -15819,9 +15882,9 @@ reading a hypothesis or a value (section 3.1) is LUS9002, even where a cast
 asked for it, and a note says which limit: "the fields of `v.a.b.c` were
 not read: a path is read 3 fields deep", "the value `f(x)` could not be
 brought to normal form, so the closure did not read it". The error of a request that the moves of one statement
-left unanswered at their limit (section 4.6) has the note "the checker wrote
-64 moves in front of this statement, the most it writes for one, and
-stopped: a limit of the compiler".
+left unanswered at their limit (section 4.6) has the note "the moves the
+checker wrote in front of this statement spent the work it gives a
+definition, and it stopped: a limit of the compiler".
 
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches

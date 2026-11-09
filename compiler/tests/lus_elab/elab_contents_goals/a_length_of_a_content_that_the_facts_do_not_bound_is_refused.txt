@@ -4,5 +4,5 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `length(append(
 8 |     (kept = take_past_end_is_whole_list(bigger, _))
   |                                                 ^
   = goal: length(append(items, replicate(truncated_difference(capacity, count), Uninitialized))) <= bigger
-  = hypotheses: length_ok, capacity_ok, more, the steps of the contents on `length(append(items, replicate(truncated_difference(capacity, count), Uninitialized)))`
+  = hypotheses: more, the steps of the contents on `length(append(items, replicate(truncated_difference(capacity, count), Uninitialized)))`
   = counterexample: natural(count) = 0, length(items) = 0, natural(capacity) = 2, natural(bigger) = 1, length(append(items, replicate(truncated_difference(capacity, count), Uninitialized))) = 2

@@ -849,12 +849,14 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let hypotheses = run.cx.store_mut().add_telescope(&[]);
     let branches = [
         BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(zero),
             names: Range::empty(),
             hypotheses,
             body: scrutinee,
         },
         BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(succ),
             names: Range::empty(),
             hypotheses,
@@ -864,17 +866,16 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let range = run.cx.store_mut().add_branches(&branches);
     let motive_name = run.p.b.name("scrutinee");
     let id = run.cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(nat),
         motive_name,
         motive: nat_ty,
         branches: range,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     run.cx.store_mut().add(Term::Match(id), Origin::CHECKER)
 }
@@ -1417,8 +1418,18 @@ fn c_is_zero(w: &mut WithEq, above: u32) -> TermId {
 }
 
 #[test]
-fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
-    // Both, in order.
+fn a_stuck_branch_reads_the_hypotheses_it_writes() {
+    // The core reads them as written; the kernel compares them with what
+    // the branch owes (`lang.md` 2.6). The open one alone, as the branch
+    // owes it once `c = zero` after it is solved:
+    assert_eq!(
+        two_indices_open(|w| {
+            let first = sum_is_succ_k(w, 0);
+            vec![w.p.b.erased("h", first)]
+        }),
+        Ok(())
+    );
+    // and with the solved one after it.
     assert_eq!(
         two_indices_open(|w| {
             let first = sum_is_succ_k(w, 0);

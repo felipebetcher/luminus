@@ -11,7 +11,7 @@ use lus_kernel::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
 use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_term::library::Known;
-use lus_term::term::{MatchData, Term};
+use lus_term::term::{Side, Step};
 
 /// What the kernel says of one global of the fixture.
 fn verdict(fx: &Fx, global: GlobalId) -> Result<(), Refusal> {
@@ -84,13 +84,25 @@ fn nats(fx: &Fx, n: u32) -> Context {
     cx
 }
 
-fn fit(fx: &Fx, cx: &Context, ty: &Value, ctor: CtorId) -> Fit {
+/// What the replay of `trace` says of `ctor` against a scrutinee of type
+/// `ty` in `cx`.
+fn fit(fx: &Fx, cx: &Context, ty: &Value, ctor: CtorId, trace: &[Step]) -> Fit {
+    match replayed(fx, cx, ty, ctor, trace) {
+        Ok(fit) => fit,
+        Err(refusal) => panic!("the replay refused with {refusal:?}"),
+    }
+}
+
+fn replayed(
+    fx: &Fx,
+    cx: &Context,
+    ty: &Value,
+    ctor: CtorId,
+    trace: &[Step],
+) -> Result<Fit, Refusal> {
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    match fits(&mut kernel, cx, ty, ctor) {
-        Ok(fit) => fit,
-        Err(refusal) => panic!("fits refused with {refusal:?}"),
-    }
+    fits(&mut kernel, cx, ty, ctor, trace)
 }
 
 fn nat_value(n: u32) -> Value {
@@ -113,10 +125,14 @@ fn zero_does_not_fit_succ_and_succ_fits_succ_with_its_field_bound() {
         count.ty,
         vec![succ_value(&fx, Value::var(Lvl(0)))].into(),
     ));
-    assert!(matches!(fit(&fx, &cx, &ty, count.at_zero), Fit::NoFit));
+    assert!(matches!(
+        fit(&fx, &cx, &ty, count.at_zero, &[Step::Clash(0)]),
+        Fit::NoFit
+    ));
     // `successor(k)` against `successor(n)`: the field `k`, at the level after the
     // context, is `n`.
-    match fit(&fx, &cx, &ty, count.at_succ) {
+    let trace = [Step::Inject(0), Step::Solve(1, Side::Right)];
+    match fit(&fx, &cx, &ty, count.at_succ, &trace) {
         Fit::Fits(bindings) => {
             let read: Vec<(Lvl, Option<Lvl>)> = bindings
                 .iter()
@@ -137,11 +153,26 @@ fn a_literal_counts_as_zero_or_succ() {
     let count = count(&mut fx);
     let cx = Context::new();
     let three = Value::new(ValueKind::type_con(count.ty, vec![nat_value(3)].into()));
-    assert!(matches!(fit(&fx, &cx, &three, count.at_zero), Fit::NoFit));
-    assert!(matches!(fit(&fx, &cx, &three, count.at_succ), Fit::Fits(_)));
+    let clash = [Step::Clash(0)];
+    let solve = [Step::Inject(0), Step::Solve(1, Side::Right)];
+    assert!(matches!(
+        fit(&fx, &cx, &three, count.at_zero, &clash),
+        Fit::NoFit
+    ));
+    assert!(matches!(
+        fit(&fx, &cx, &three, count.at_succ, &solve),
+        Fit::Fits(_)
+    ));
     let zero = Value::new(ValueKind::type_con(count.ty, vec![nat_value(0)].into()));
-    assert!(matches!(fit(&fx, &cx, &zero, count.at_zero), Fit::Fits(_)));
-    assert!(matches!(fit(&fx, &cx, &zero, count.at_succ), Fit::NoFit));
+    let same = [Step::Delete(0)];
+    assert!(matches!(
+        fit(&fx, &cx, &zero, count.at_zero, &same),
+        Fit::Fits(_)
+    ));
+    assert!(matches!(
+        fit(&fx, &cx, &zero, count.at_succ, &clash),
+        Fit::NoFit
+    ));
 }
 
 #[test]
@@ -154,7 +185,7 @@ fn a_variable_index_fits_every_constructor() {
         vec![Value::var(Lvl(0))].into(),
     ));
     for ctor in [count.at_zero, count.at_succ] {
-        match fit(&fx, &cx, &ty, ctor) {
+        match fit(&fx, &cx, &ty, ctor, &[Step::Solve(0, Side::Left)]) {
             // The variable of the context is what the unification binds.
             Fit::Fits(bindings) => {
                 assert_eq!(bindings.first().map(|(lvl, _)| *lvl), Some(Lvl(0)));
@@ -172,13 +203,23 @@ fn a_variable_against_a_term_that_holds_it_under_a_constructor_does_not_fit() {
     let cx = nats(&fx, 1);
     let x = Value::var(Lvl(0));
     let same = Value::new(ValueKind::type_con(ty, vec![x.clone(), x.clone()].into()));
-    assert!(matches!(fit(&fx, &cx, &same, ctor), Fit::NoFit));
+    let cycle = [Step::Solve(0, Side::Right), Step::Cycle(1, Side::Left)];
+    assert!(matches!(fit(&fx, &cx, &same, ctor, &cycle), Fit::NoFit));
     // `Twice(x, successor(x))` fits.
     let next = Value::new(ValueKind::type_con(
         ty,
         vec![x.clone(), succ_value(&fx, x)].into(),
     ));
-    assert!(matches!(fit(&fx, &cx, &next, ctor), Fit::Fits(_)));
+    let fits_trace = [Step::Solve(0, Side::Right), Step::Delete(1)];
+    assert!(matches!(
+        fit(&fx, &cx, &next, ctor, &fits_trace),
+        Fit::Fits(_)
+    ));
+    // A trace that says the first equation clashes does not hold.
+    assert!(matches!(
+        replayed(&fx, &cx, &next, ctor, &[Step::Clash(0)]).map_err(|refusal| refusal.why),
+        Err(Why::Coverage(found)) if found == ctor
+    ));
 }
 
 #[test]
@@ -194,10 +235,12 @@ fn an_equation_no_rule_decides_is_left_open_and_fits() {
     ));
     let ty = Value::new(ValueKind::type_con(count.ty, vec![applied].into()));
     for ctor in [count.at_zero, count.at_succ] {
-        match fit(&fx, &cx, &ty, ctor) {
+        match fit(&fx, &cx, &ty, ctor, &[]) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),
             Fit::NoFit => panic!("an open equation keeps the constructor"),
         }
+        // No rule fits it, so a step that names it does not hold.
+        assert!(replayed(&fx, &cx, &ty, ctor, &[Step::Clash(0)]).is_err());
     }
 }
 
@@ -232,7 +275,8 @@ fn a_variable_a_function_holds_and_does_not_read_is_solved() {
     // `function (x: Natural) { x }` mentions no variable, whatever was in scope
     // where it was written: `k := f(function (x: Natural) { x })`.
     let ty = count_of_applied_function(&mut fx, &count, 0);
-    match fit(&fx, &cx, &ty, count.at_succ) {
+    let trace = [Step::Inject(0), Step::Solve(1, Side::Right)];
+    match fit(&fx, &cx, &ty, count.at_succ, &trace) {
         Fit::Fits(bindings) => {
             let bound: Vec<Lvl> = bindings.iter().map(|(lvl, _)| *lvl).collect();
             assert_eq!(bound, vec![Lvl(1)]);
@@ -249,10 +293,13 @@ fn a_variable_a_function_reads_is_not_solved() {
     // `function (x: Natural) { k }` mentions `k`, so `k` against the call of `f`
     // on it is an equation no rule decides.
     let ty = count_of_applied_function(&mut fx, &count, 1);
-    match fit(&fx, &cx, &ty, count.at_succ) {
+    match fit(&fx, &cx, &ty, count.at_succ, &[Step::Inject(0)]) {
         Fit::Fits(bindings) => assert!(bindings.is_empty()),
         Fit::NoFit => panic!("an open equation keeps the constructor"),
     }
+    // The variable is read by the function, so it is not solved.
+    let solved = [Step::Inject(0), Step::Solve(1, Side::Right)];
+    assert!(replayed(&fx, &cx, &ty, count.at_succ, &solved).is_err());
 }
 
 // ---- the branches of a match on a vector --------------------------------------------
@@ -843,12 +890,11 @@ fn a_binding_matched_twice_is_its_value_in_both_matches() {
 /// `function (x: Natural) -> Natural { s: Natural = stuck(x); match s { zero => zero,
 /// succ(p) => { w: Eq(Natural, stuck(x), succ(p)) = refl(Natural, succ(p)); zero } }
 /// }`, with `stuck = function (n: Natural) -> Natural { match n { zero => zero,
-/// succ(m) => n } }`. Where `s` is a name the program bound, the value it
-/// was bound to is the constructor in the branch, so `stuck(x)` is
-/// `successor(p)` there (`lang.md` 2.6, 2.7). Where `s` is the binding the checker
-/// makes of a scrutinee that is no name, the types keep `stuck(x)`, and the
-/// annotation of `w` is not the type of `refl(Natural, successor(p))`.
-fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
+/// succ(m) => n } }`. The value `s` was bound to is the constructor in the
+/// branch, so `stuck(x)` is `successor(p)` there (`lang.md` 2.6, 2.7),
+/// whether `s` is a name the program bound or the binding the checker makes
+/// of a scrutinee that is no name.
+fn a_value_read_in_a_branch_on_its_binding() -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
@@ -894,7 +940,6 @@ fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     let matched =
         fx.b.match_on(s, fx.nat, nat, &[(fx.zero, zero), (fx.succ, succ_body)]);
     let matched = fx.with_eq(matched, nat);
-    let matched = on_a_binding(&mut fx, matched, named);
     // The binding stands under [x].
     let x_in_value = fx.var(0);
     let value = fx.call(stuck, &[x_in_value]);
@@ -904,35 +949,18 @@ fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     (fx, global)
 }
 
-/// The same `match`, marked as one on a name the program bound or not.
-fn on_a_binding(fx: &mut Fx, term: TermId, named: bool) -> TermId {
-    let Some(Term::Match(id)) = fx.b.store.term(term) else {
-        panic!("on_a_binding takes a match");
-    };
-    let Some(data) = fx.b.store.match_data(id) else {
-        panic!("the store does not hold that match");
-    };
-    let made = fx.b.store.add_match(MatchData {
-        on_a_binding: named,
-        ..data
-    });
-    fx.b.add(Term::Match(made))
-}
-
 #[test]
-fn a_branch_on_a_name_reads_its_value_as_the_constructor_and_no_other_binding_does() {
-    let (fx, global) = a_value_read_in_a_branch_on_its_binding(true);
+fn a_branch_on_a_binding_reads_its_value_as_the_constructor() {
+    let (fx, global) = a_value_read_in_a_branch_on_its_binding();
     accepted(&fx, global);
-    let (fx, global) = a_value_read_in_a_branch_on_its_binding(false);
-    refused(&fx, global, Why::Mismatch);
 }
 
 // ---- the unification stops at the first open equation -------------------------
 
 /// `f: function (x: Natural) -> Natural`, an axiom, and `U = type U(i: Natural, j: Natural) {
 /// d1(a: Natural): U(f(a), zero); d2(c: Natural): U(succ(c), 1); }`. The first
-/// equation of `d1` against `d2`, `f(a) = successor(c)`, is open, so the clash of
-/// `zero` against `1` after it is not read.
+/// equation of `d1` against `d2`, `f(a) = successor(c)`, is open, and the clash
+/// of `zero` against `1` after it tells the two apart.
 struct Stuck {
     f: GlobalId,
     ty: TypeConId,
@@ -963,7 +991,7 @@ fn stuck(fx: &mut Fx) -> Stuck {
 }
 
 #[test]
-fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_needs_a_tag() {
+fn two_constructors_apart_at_an_equation_after_an_open_one_need_no_tag() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     let zero = fx.ctor(fx.zero);
@@ -971,16 +999,20 @@ fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_needs_a_t
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
     let answer = lus_kernel::eval::eval(&mut kernel, &Env::new(), closed)
-        .and_then(|ty| lus_kernel::size::untagged(&mut kernel, Lvl(0), &ty));
-    assert_eq!(answer, Ok(false));
+        .and_then(|ty| lus_kernel::size::untagged(&mut kernel, &ty));
+    // `f(a) = successor(c)` is open, and `zero = 1` after it clashes
+    // (`lang.md` 2.6, 3.3).
+    assert_eq!(answer, Ok(true));
 }
 
 #[test]
-fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
+fn a_clash_after_an_open_equation_omits_the_constructor() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     // Under [k]: the scrutinee has the type `U(f(k), zero)`. For `d2`,
-    // `f(k) = successor(c)` is open, and `zero = 1` after it is not read.
+    // `f(k) = successor(c)` is open, and `zero = 1` after it clashes, which
+    // omits `d2` (`lang.md` 2.6). For `d1`, `f(k) = f(a)` is open and
+    // `zero = zero` is dropped.
     let cx = nats(&fx, 1);
     let f_k = Value::new(ValueKind::Global(
         stuck.f,
@@ -994,12 +1026,14 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
         stuck.ty,
         vec![f_k, nat_value(0)].into(),
     ));
-    for ctor in [stuck.d1, stuck.d2] {
-        match fit(&fx, &cx, &ty, ctor) {
-            Fit::Fits(bindings) => assert!(bindings.is_empty()),
-            Fit::NoFit => panic!("an open first equation keeps the constructor"),
-        }
+    match fit(&fx, &cx, &ty, stuck.d1, &[Step::Delete(1)]) {
+        Fit::Fits(bindings) => assert!(bindings.is_empty()),
+        Fit::NoFit => panic!("an open first equation keeps the constructor"),
     }
+    assert!(matches!(
+        fit(&fx, &cx, &ty, stuck.d2, &[Step::Clash(1)]),
+        Fit::NoFit
+    ));
 }
 
 /// What the branches of the `match` of [`on_stuck`] have as hypotheses.
@@ -1490,7 +1524,8 @@ fn kept_by_its_indices(args: Option<fn(&mut Fx) -> Vec<TermId>>) -> (Fx, GlobalI
     let matched = match args {
         Some(args) => {
             let args = args(&mut fx);
-            fx.b.with_invert(matched, &args)
+            let of = fx.eq_of(args[0], args[1], args[2]);
+            fx.b.with_of(matched, of)
         }
         None => matched,
     };
@@ -1565,7 +1600,8 @@ fn lies_about_its_indices() -> (Fx, GlobalId) {
     let p_at_match = fx.eq_of(nat, a_at_match, b_at_match);
     let matched = fx.with_eq(matched, p_at_match);
     let a_again = fx.var(3);
-    let matched = fx.b.with_invert(matched, &[nat, a_again, a_again]);
+    let of = fx.eq_of(nat, a_again, a_again);
+    let matched = fx.b.with_of(matched, of);
     let v_in_result = fx.var(0);
     let result = fx.eq_of(nat, matched, v_in_result);
     let ty = fx.b.pi(&[a, b, p, v], result);

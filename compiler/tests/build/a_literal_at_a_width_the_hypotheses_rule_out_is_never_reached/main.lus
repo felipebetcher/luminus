@@ -1,0 +1,18 @@
+// `300` does not fit `u8`, and `fits` rules out `.Bits8`: in that copy the
+// hypotheses refute themselves, so the literal is never reached and
+// stands as the `match` with no branch on the refutation (lang.md 2.11).
+// The other copies hold the immediate.
+
+(Event, Host, exit, Exited) = std.effects;
+(bits) = std.fixed_integers;
+
+big = function (done: List(Event) = _, host: Host(done) = _, width: constant Width, fits: 300 < power_of_two(bits(width)) = _)
+    -> (x: FixedInteger(.Unsigned, width), host) {
+    (x = 300, host)
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    a = big(width = .Bits16).x;
+    b = big(width = .Bits64).x;
+    exit(status = 7)
+};

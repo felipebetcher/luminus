@@ -670,17 +670,16 @@ fn cases<'r>(
         .collect();
     let range = ctx.cx_mut().store_mut().add_branches(&made);
     let list = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted: data.omitted,
         scrutinee,
         type_con: data.type_con,
         motive_name,
         motive: list_motive,
         branches: range,
         default: None,
-        on_a_binding: false,
         place: None,
         of: data.of,
         respects: data.respects,
-        invert: None,
     });
     let list = ctx.add(Term::Match(list), at.origin);
     let did = ctx.eval_in(&at.env, list)?;
@@ -723,17 +722,16 @@ fn cases<'r>(
     }
     let range = ctx.cx_mut().store_mut().add_branches(&made);
     let proof = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted: data.omitted,
         scrutinee,
         type_con: data.type_con,
         motive_name,
         motive: proof_motive,
         branches: range,
         default: None,
-        on_a_binding: false,
         place: None,
         of: data.of,
         respects: data.respects,
-        invert: None,
     });
     let proof = ctx.add(Term::Match(proof), at.origin);
     Ok(Some((did, Some(proof))))

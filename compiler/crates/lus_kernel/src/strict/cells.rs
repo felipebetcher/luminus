@@ -1168,6 +1168,77 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         Ok(Some(Value::new(ValueKind::Tuple(pieces.into()))))
     }
 
+    /// The start of the constructor `ctor` in an empty cell (`lang.md`
+    /// 2.10), bound to the tuple type `ty` of its pieces: the cell, read
+    /// where the shell says it is, comes to hold `ctor` with every field
+    /// empty, and is then cut as a record is ([`Machine::cut_record`]). `None`
+    /// when no empty cell of this memory is there.
+    ///
+    /// # Cost
+    ///
+    /// One [`Machine::cut_record`], and one write of the place.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
+    pub(super) fn begin_record(
+        &mut self,
+        ty: &Value,
+        ctor: lus_term::ids::CtorId,
+        at: Origin,
+    ) -> Result<Option<Value>, Refusal> {
+        let ty_normal = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        let ValueKind::TupleTy(telescope, _) = ty_normal.kind() else {
+            return Ok(None);
+        };
+        let list = eval::binders(self.kernel, telescope, at)?;
+        let Some((last, before)) = list.split_last() else {
+            return Ok(None);
+        };
+        let earlier = eval::fresh(self.cx.depth(), before.len());
+        let shell_ty = apart(self.kernel, |kernel| {
+            let shell = eval::binder_type(kernel, telescope, last, &earlier)?;
+            eval::whnf(kernel, &shell)
+        })?;
+        let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
+        let (record, place) = match shell_ty.kind() {
+            ValueKind::Global(id, spine, ..) if Some(*id) == shell_id => match spine.as_slice() {
+                [Elim::App(args)] if args.len() >= 2 => (args[0].clone(), args[1].clone()),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some((cell, path)) = self.place_of(&place) else {
+            return Ok(None);
+        };
+        if !matches!(self.get_place(cell, &path), Ok(Content::Empty)) {
+            return Ok(None);
+        }
+        let record = self.record_type(&record)?;
+        let record = apart(self.kernel, |kernel| eval::whnf(kernel, &record))?;
+        let ValueKind::TypeCon(id, args, ..) = record.kind() else {
+            return Ok(None);
+        };
+        let signature = self.kernel.signature;
+        let store = self.kernel.store;
+        let (Some(decl), Some(data)) = (signature.type_con(*id), signature.ctor(ctor)) else {
+            return Err(self.malformed(at));
+        };
+        let count = store.telescope_len(decl.own_params) as usize;
+        let fields = store.telescope_len(data.own_fields) as usize;
+        let Some(params) = args.get(..count) else {
+            return Ok(None);
+        };
+        let started = Content::Record(
+            Head::Ctor(ctor, params.to_vec()),
+            vec![Content::Empty; fields],
+        );
+        if self.put_place(cell, &path, started).is_err() {
+            return Ok(None);
+        }
+        self.cut_record(ty, at)
+    }
+
     /// The mend of a record (`lang.md` 2.10): the shell its cut gave, and a
     /// piece for each field that is not erased. Each token is put back in
     /// its field, and what is in the program was written in place. It

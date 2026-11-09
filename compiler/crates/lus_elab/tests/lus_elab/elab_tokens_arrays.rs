@@ -477,21 +477,15 @@ fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
     assert!(out.kernel.is_empty(), "{:?}", out.kernel);
 }
 
-/// A ninth split is a limit of the compiler and not a cell that is not
-/// full (LUS9006, `lang.md` 3.1): the error shows the goal and the indices
-/// whose equality was not decided.
+/// A read that needs nine splits on its indices is decided: a split is
+/// charged to the work of the definition, and no count of splits binds it
+/// (`lang.md` 3.1, 4.6).
 #[test]
-fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
-    let out = fails(
-        "a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler",
-        "LUS9006",
-        &lus_testkit::program!("a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler"),
-    );
-    assert!(out.text.contains("more than 8 splits"), "{}", out.text);
-    assert!(
-        out.text.contains("natural(i0) = natural(j)"),
-        "{}",
-        out.text
+fn a_read_that_needs_nine_splits_is_decided() {
+    passes(
+        "a_read_that_needs_nine_splits_is_decided",
+        &lus_testkit::program!("a_read_that_needs_nine_splits_is_decided"),
+        &[],
     );
 }
 

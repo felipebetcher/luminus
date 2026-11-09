@@ -474,7 +474,7 @@ fn cell_token<S: Terms>(
     let arity = if Some(*former) == builtins.global(Known::MemoryAccess) {
         4
     } else if Some(*former) == builtins.global(Known::MemoryShell) {
-        5
+        6
     } else {
         return Ok(None);
     };

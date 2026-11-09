@@ -173,10 +173,10 @@ public write_all = async function (
         .Write(result = went, open = back, access = given) = reply;
         (access = again) = mend_back(size, buffer, content = cells, full, from = at, within = inside, piece, on, cells = part, is, still = filled, front, lent = given);
         .Ok(value = .Wrote(written, below = wrote)) = went else {
-            .Error(reason) { (sent = at, result = .Error(reason = .Stopped(why = reason)), open = back, access = again, below = kept) }
+            .Error(reason) { (sent = at, result = .Error(reason = .Stopped(why = reason)), open = back, access = again) }
         };
         .Yes = 0 < written else {
-            .No { (sent = at, result = .Error(reason = .Closed), open = back, access = again, below = kept) }
+            .No { (sent = at, result = .Error(reason = .Closed), open = back, access = again) }
         };
         (next, below = under, up = up) = advance(count, sent = at, left, written, since, ends, wrote);
         self(sent = next, below = under, usable = back, whole = again)
@@ -266,11 +266,11 @@ public read_exact = async function (
                     mend_from(size, buffer, content = held, full = held_full, from = at, within = kept, piece, on, after = now, still, front, lent = given);
                 .Ok(value = .Came(count = k, long = counted_k)) = came else {
                     .Error(reason) {
-                        (got = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, below = kept, full = next_full)
+                        (got = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, full = next_full)
                     }
                 };
                 .Yes = 0 < k else {
-                    .No { (got = at, result = .Error(reason = .Closed), after = next, open = back, access = again, below = kept, full = next_full) }
+                    .No { (got = at, result = .Error(reason = .Closed), after = next, open = back, access = again, full = next_full) }
                 };
                 (got = more, below = under, up = up) = grown(size, at, count = k, fresh, long = counted_k, fits, inside = kept, since);
                 self(have = more, below = under, content = next, full = next_full, usable = back, whole = again)
@@ -278,7 +278,7 @@ public read_exact = async function (
             .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
                     mend_from(size, buffer, content = held, full = held_full, from = at, within = kept, piece, on, after = left_at, still = left_full, front, lent = given);
-                (got = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, below = kept, full = same_full)
+                (got = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, full = same_full)
             }
         }
     }
@@ -378,11 +378,11 @@ public read_line = async function (
                     mend_from(size, buffer, content = kept_content, full = kept_full, from = at, within = kept, piece, on, after = now, still, front, lent = given);
                 .Ok(value = .Came(count = k, long = counted_k)) = came else {
                     .Error(reason) {
-                        (filled = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, below = kept, full = next_full)
+                        (filled = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, full = next_full)
                     }
                 };
                 .Yes = 0 < k else {
-                    .No { (filled = at, result = .Error(reason = .Closed), after = next, open = back, access = again, below = kept, full = next_full) }
+                    .No { (filled = at, result = .Error(reason = .Closed), after = next, open = back, access = again, full = next_full) }
                 };
                 (got = more, below = under, up = up) = grown(size, at, count = k, fresh, long = counted_k, fits, inside = kept, since);
                 self(scanned = at, have = more, below = under, content = next, full = next_full, usable = back, whole = again)
@@ -390,7 +390,7 @@ public read_line = async function (
             .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
                     mend_from(size, buffer, content = kept_content, full = kept_full, from = at, within = kept, piece, on, after = left_at, still = left_full, front, lent = given);
-                (filled = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, below = kept, full = same_full)
+                (filled = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, full = same_full)
             }
         }
     }

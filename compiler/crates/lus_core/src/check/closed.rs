@@ -412,7 +412,8 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
                 Some(
                     lus_term::term::Form::Field(base, ..)
                     | lus_term::term::Form::Arm(base, ..)
-                    | lus_term::term::Form::View(base, _),
+                    | lus_term::term::Form::View(base, _)
+                    | lus_term::term::Form::At(base, _),
                 ) => at = base,
                 _ => return false,
             },

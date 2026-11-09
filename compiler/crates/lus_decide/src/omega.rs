@@ -3,7 +3,7 @@
 //! A problem is refuted or solved, and there is no third answer: a certificate
 //! that the trusted checker reads, or an assignment of numbers to the unknowns
 //! that satisfies it. Nothing here is trusted. Every certificate goes through
-//! `lus_core::arith::certificate::check` before it leaves, and every
+//! `lus_kernel::certificate::check` before it leaves, and every
 //! assignment through `Problem::holds`, so a defect of the search is a
 //! `Decision::Fault` and never a wrong answer and never a crash.
 //!
@@ -48,9 +48,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
 
-use lus_core::arith::certificate::check;
 use lus_core::arith::int::Int;
 use lus_core::nat::BigUint;
+use lus_kernel::certificate::check;
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Problem, Sort};
@@ -95,6 +95,11 @@ pub enum Decision {
     /// number for one of the integer sort, a rational for one of the rational
     /// sort. It has been through `Problem::holds` already.
     Counterexample(Vec<Rational>),
+    /// The problem has a solution of its linear facts and of the facts of
+    /// products, but none in which every product of unknowns has the
+    /// product of its factors: the facts of products do not decide it
+    /// (`lang.md` 3.1, LUS3008). These are the numbers found.
+    Undecided(Vec<Rational>),
     /// The search failed: a certificate the checker refused, an assignment
     /// that is no solution, or work past what it allows itself.
     Fault(String),
@@ -180,7 +185,9 @@ struct Asked {
     facts: Vec<Linear>,
     strict: BTreeSet<u32>,
     differ: Vec<Linear>,
-    guarded: Vec<(Linear, Vec<Linear>)>,
+    guarded: Vec<(Vec<Linear>, Vec<Linear>)>,
+    /// The products, which the facts of products read.
+    products: Vec<(Unknown, Vec<Unknown>)>,
 }
 
 impl Asked {
@@ -196,7 +203,12 @@ impl Asked {
             guarded: problem
                 .guarded
                 .iter()
-                .map(|guarded| (guarded.guard.clone(), guarded.then.clone()))
+                .map(|guarded| (guarded.guards.clone(), guarded.then.clone()))
+                .collect(),
+            products: problem
+                .products
+                .iter()
+                .map(|product| (product.unknown, product.factors.clone()))
                 .collect(),
         }
     }
@@ -246,7 +258,7 @@ struct Statements {
     unknowns: Vec<(Unknown, Sort)>,
     facts: Vec<(Linear, bool)>,
     differ: Vec<Linear>,
-    guarded: Vec<(Linear, Vec<Linear>)>,
+    guarded: Vec<(Vec<Linear>, Vec<Linear>)>,
 }
 
 impl Statements {
@@ -277,7 +289,7 @@ impl Statements {
                 .iter()
                 .filter_map(|index| {
                     let guarded = problem.guarded.get(*index as usize)?;
-                    Some((guarded.guard.clone(), guarded.then.clone()))
+                    Some((guarded.guards.clone(), guarded.then.clone()))
                 })
                 .collect(),
         }
@@ -298,6 +310,120 @@ pub fn decide_remembering(
     budget: u64,
     solved: &mut Solved,
 ) -> Decision {
+    let first = decide_linear(problem, goal, budget, solved);
+    let Decision::Counterexample(values) = &first else {
+        return first;
+    };
+    // A model in which every product has the product of its factors is a
+    // counterexample, as it is or once each product is set so.
+    if crate::products::consistent(problem, values) {
+        return first;
+    }
+    let fixed = crate::products::repaired(problem, values);
+    if problem.holds(&fixed) {
+        return Decision::Counterexample(fixed);
+    }
+    // The facts of products, once (`lang.md` 3.1).
+    let (extended, made) = crate::products::with_products(problem);
+    if made.is_empty() {
+        return Decision::Undecided(values.clone());
+    }
+    // The real shadow first: the facts of products mostly refute a goal
+    // over the rationals already, by one sum, where the integer search
+    // would split on values of large coefficients one by one.
+    let found = match real_shadow(&extended, budget) {
+        Some(certificate) => Decision::Proved(certificate),
+        // The round is a search with no promise: where it fails, a
+        // certificate deeper than one may be among them, the goal is not
+        // decided.
+        None => match decide_linear(&extended, goal, budget, solved) {
+            Decision::Fault(_) => Decision::Undecided(values.clone()),
+            other => other,
+        },
+    };
+    match found {
+        Decision::Proved(certificate) => {
+            let own = u32::try_from(problem.facts.len()).unwrap_or(u32::MAX);
+            let own_guarded = u32::try_from(problem.guarded.len()).unwrap_or(u32::MAX);
+            let wrapped = crate::products::wrapped((own, own_guarded), &made, &certificate);
+            match check(problem, &wrapped) {
+                Ok(()) => Decision::Proved(wrapped),
+                // A proof deeper than a certificate may be is no proof the
+                // round found: the goal is not decided.
+                Err(lus_kernel::certificate::CertificateError::TooDeep { .. }) => {
+                    Decision::Undecided(values.clone())
+                }
+                Err(why) => Decision::Fault(format!("the certificate was refused: {why}")),
+            }
+        }
+        Decision::Counterexample(values) => {
+            let fixed = crate::products::repaired(problem, &values);
+            if problem.holds(&fixed) {
+                Decision::Counterexample(fixed)
+            } else {
+                Decision::Undecided(values)
+            }
+        }
+        other => other,
+    }
+}
+
+/// [`decide_remembering`] of the linear facts alone: what a product of
+/// unknowns is a product of is not read.
+/// A refutation of the facts of `problem` over the rationals, as a sum of
+/// them with whole multipliers that is a negative constant, when the
+/// elimination over the rationals finds one: a certificate over integers
+/// of one `Add` and one end. `None` where the facts have a solution over the
+/// rationals, or the elimination gives anything else.
+fn real_shadow(problem: &Problem, budget: u64) -> Option<Certificate> {
+    if problem.facts.is_empty() || !problem.strict.is_empty() || !problem.rational.is_empty() {
+        return None;
+    }
+    let facts: Vec<u32> = (0..problem.facts.len())
+        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
+        .collect();
+    let crate::fourier::Outcome::NoSolution(certificate) =
+        crate::fourier::search(problem, &facts, &[], budget).ok()?
+    else {
+        return None;
+    };
+    let parts = match &certificate {
+        Certificate::AddRational { parts, then }
+            if matches!(
+                **then,
+                Certificate::End(EndAt::Negative(FactRef::Derived(0)))
+            ) =>
+        {
+            parts.clone()
+        }
+        Certificate::End(EndAt::Negative(reference)) => {
+            return Some(Certificate::End(EndAt::Negative(*reference)));
+        }
+        _ => return None,
+    };
+    // The multipliers over one denominator, which scales the negative
+    // constant by a number above zero.
+    let mut denominator = BigUint::from(1u8);
+    for (_, by) in &parts {
+        let common = lus_term::arith::linear::gcd(&denominator, by.denominator());
+        denominator = (&denominator * by.denominator()) / common;
+    }
+    let mut whole = Vec::with_capacity(parts.len());
+    for (reference, by) in parts {
+        let scaled = by.times(&Rational::from(BigInt::from(denominator.clone())));
+        if *scaled.denominator() != BigUint::from(1u8) || scaled.is_negative() {
+            return None;
+        }
+        whole.push((reference, scaled.numerator().magnitude().clone()));
+    }
+    let made = Certificate::Add {
+        parts: whole,
+        then: Box::new(Certificate::End(EndAt::Negative(FactRef::Derived(0)))),
+    };
+    check(problem, &made).is_ok().then_some(made)
+}
+
+fn decide_linear(problem: &Problem, goal: &[u32], budget: u64, solved: &mut Solved) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")
@@ -332,6 +458,17 @@ pub fn decide_remembering(
             Some(Entry::Vacant(place)) => Some(place),
             None => None,
         };
+        // The facts over the goal's own unknowns are tried alone first: a
+        // goal next to many facts that reach it only through others is
+        // refuted by its neighbours, and the whole component is searched
+        // only where they do not refute it.
+        if goals
+            && let Some(near) = near_the_goal(problem, &component, goal)
+            && let Ok(Answer::NoSolution(Some(certificate))) = search_one(problem, near, budget)
+            && check(problem, &certificate).is_ok()
+        {
+            return Decision::Proved(certificate);
+        }
         match search_one(problem, component, budget) {
             Err(why) => {
                 if goals {
@@ -459,6 +596,60 @@ impl Component {
     }
 }
 
+/// The part of the goal's component over the unknowns the facts of the
+/// negated goal name: the statements that name no other unknown. `None`
+/// where that is the whole component.
+fn near_the_goal(problem: &Problem, component: &Component, goal: &[u32]) -> Option<Component> {
+    let mut near: BTreeSet<Unknown> = BTreeSet::new();
+    for at in goal {
+        if let Some(fact) = problem.facts.get(*at as usize) {
+            near.extend(fact.terms.iter().map(|(unknown, _)| *unknown));
+        }
+    }
+    let within = |term: &Linear| term.terms.iter().all(|(unknown, _)| near.contains(unknown));
+    let facts: Vec<u32> = component
+        .facts
+        .iter()
+        .copied()
+        .filter(|at| problem.facts.get(*at as usize).is_some_and(within))
+        .collect();
+    let differ: Vec<u32> = component
+        .differ
+        .iter()
+        .copied()
+        .filter(|at| problem.differ.get(*at as usize).is_some_and(within))
+        .collect();
+    let guarded: Vec<u32> = component
+        .guarded
+        .iter()
+        .copied()
+        .filter(|at| {
+            problem.guarded.get(*at as usize).is_some_and(|guarded| {
+                guarded.guards.iter().all(within) && guarded.then.iter().all(within)
+            })
+        })
+        .collect();
+    if facts.len() == component.facts.len()
+        && differ.len() == component.differ.len()
+        && guarded.len() == component.guarded.len()
+    {
+        return None;
+    }
+    Some(Component {
+        sort: component.sort,
+        unknowns: component
+            .unknowns
+            .iter()
+            .copied()
+            .filter(|unknown| near.contains(unknown))
+            .collect(),
+        facts,
+        differ,
+        guarded,
+        goals: true,
+    })
+}
+
 /// The problem cut into the parts that share no unknown, the one that holds
 /// the goal first and the others by how many facts they have. A statement that
 /// names no unknown goes into the first part that can read it.
@@ -482,7 +673,7 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
         join(&mut parent, &[term]);
     }
     for guarded in &problem.guarded {
-        let mut terms: Vec<&Linear> = vec![&guarded.guard];
+        let mut terms: Vec<&Linear> = guarded.guards.iter().collect();
         terms.extend(guarded.then.iter());
         join(&mut parent, &terms);
     }
@@ -527,7 +718,7 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
     }
     for (index, guarded) in problem.guarded.iter().enumerate() {
         let index = number(index);
-        let mut terms: Vec<&Linear> = vec![&guarded.guard];
+        let mut terms: Vec<&Linear> = guarded.guards.iter().collect();
         terms.extend(guarded.then.iter());
         place(&mut parts, &mut loose, &terms, &|part| {
             part.guarded.push(index);
@@ -663,6 +854,18 @@ enum Step {
 /// A fact that is named already, and nothing else.
 fn named(reference: FactRef) -> Vec<(FactRef, Int)> {
     vec![(reference, Int::ONE)]
+}
+
+/// The name of a fact in hand that is `guard` itself, term for term, and no
+/// sum: what a `Use` may name as that guard.
+fn in_hand(facts: &[Fact], guard: &Linear) -> Option<FactRef> {
+    let row = Row::of(guard);
+    facts
+        .iter()
+        .find_map(|fact| match fact.made.parts.as_slice() {
+            [(reference, one)] if *one == Int::ONE && fact.made.term == row => Some(*reference),
+            _ => None,
+        })
 }
 
 /// The chain of steps, with `tail` as the last step of the branch.
@@ -985,7 +1188,7 @@ impl Search<'_> {
                 .guarded
                 .get(*index as usize)
                 .is_some_and(|guarded| {
-                    holds_at(&guarded.guard, values)
+                    guarded.guards.iter().all(|guard| holds_at(guard, values))
                         && !guarded.then.iter().all(|term| holds_at(term, values))
                 })
         })
@@ -1002,11 +1205,13 @@ impl Search<'_> {
         })
     }
 
-    /// Splits at the guard of one guarded fact: on the high side the guard
-    /// itself is in hand, so the fact it carries is read there, and on the low
-    /// side the mirror guard is what holds, so the guarded fact of that guard
-    /// is read instead. A truncated `truncated_difference` is two guarded facts that mirror
-    /// each other (`lang.md` 3.1), so both sides read one.
+    /// Splits at the first guard of one guarded fact that is not in hand: on
+    /// the high side the guard itself is in hand, and once every guard is, the
+    /// facts it carries are read there under a `Use` that names them; on the
+    /// low side the mirror guard is what holds. A guarded fact of one guard
+    /// whose mirror is the guard of another reads that one there: a truncated
+    /// `truncated_difference` is two guarded facts that mirror each other
+    /// (`lang.md` 3.1).
     fn split_guard(
         &mut self,
         facts: Vec<Fact>,
@@ -1021,37 +1226,88 @@ impl Search<'_> {
             .guarded
             .get(index as usize)
             .ok_or_else(|| "a guarded fact the problem does not have".to_owned())?;
-        let guard = guarded.guard.clone();
+        let guards = guarded.guards.clone();
+        // One guard is split on as it comes: only a list of them asks which
+        // are in hand already.
+        let held: Vec<Option<FactRef>> = match guards.len() {
+            1 => vec![None],
+            _ => guards.iter().map(|guard| in_hand(&facts, guard)).collect(),
+        };
+        let Some(missing) = held.iter().position(Option::is_none) else {
+            // Every guard is in hand: the facts it carries are read now.
+            let held: Vec<FactRef> = held.into_iter().flatten().collect();
+            let (out, next) = self.carried(facts, index, mark);
+            let then = self.branch(out, certify, next, depth + 1)?;
+            return Ok(match then {
+                Outcome::Model(values) => Outcome::Model(values),
+                Outcome::NoSolution(certificate) => Outcome::NoSolution(certificate.map(|then| {
+                    close(
+                        steps,
+                        Certificate::Use {
+                            guarded: index,
+                            guards: held,
+                            then: Box::new(then),
+                        },
+                    )
+                })),
+            });
+        };
+        let guard = guards.get(missing).cloned().unwrap_or_default();
         let mirror = Linear::constant(BigInt::from(-1)).add(&guard.negate());
+        let last = held.iter().filter(|held| held.is_none()).count() == 1;
 
-        let (high_facts, high_next) = self.under(&facts, index, &guard, mark);
+        // The high side: the guard in hand, and, when it was the last one
+        // missing, the facts the guarded fact carries.
+        let mut high_facts = facts.clone();
+        high_facts.push(Fact::new(
+            Row::of(&guard),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
+        let mut high_next = mark.saturating_add(1);
+        if last {
+            let (out, next) = self.carried(std::mem::take(&mut high_facts), index, high_next);
+            high_facts = out;
+            high_next = next;
+        }
         let high = self.branch(high_facts, certify, high_next, depth + 1)?;
         let high = match high {
             Outcome::Model(values) => return Ok(Outcome::Model(values)),
-            Outcome::NoSolution(certificate) => certificate.map(|then| Certificate::Use {
-                guarded: index,
-                guard: FactRef::Derived(mark),
-                then: Box::new(then),
-            }),
+            Outcome::NoSolution(certificate) => match last {
+                true => certificate.map(|then| {
+                    let guards: Vec<FactRef> = held
+                        .iter()
+                        .map(|held| held.unwrap_or(FactRef::Derived(mark)))
+                        .collect();
+                    Certificate::Use {
+                        guarded: index,
+                        guards,
+                        then: Box::new(then),
+                    }
+                }),
+                false => certificate,
+            },
         };
 
-        let other = self.guarded.iter().copied().find(|other| {
-            self.problem
-                .guarded
-                .get(*other as usize)
-                .is_some_and(|guarded| guarded.guard == mirror)
-        });
+        let other = (guards.len() == 1)
+            .then(|| {
+                self.guarded.iter().copied().find(|other| {
+                    self.problem
+                        .guarded
+                        .get(*other as usize)
+                        .is_some_and(|guarded| guarded.guards == [mirror.clone()])
+                })
+            })
+            .flatten();
+        let mut low_facts = facts;
+        low_facts.push(Fact::new(
+            Row::of(&mirror),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
         let (low_facts, low_next) = match other {
-            Some(other) => self.under(&facts, other, &mirror, mark),
-            None => {
-                let mut low_facts = facts;
-                low_facts.push(Fact::new(
-                    Row::of(&mirror),
-                    named(FactRef::Derived(mark)),
-                    false,
-                ));
-                (low_facts, mark.saturating_add(1))
-            }
+            Some(other) => self.carried(low_facts, other, mark.saturating_add(1)),
+            None => (low_facts, mark.saturating_add(1)),
         };
         let low = self.branch(low_facts, certify, low_next, depth + 1)?;
         let low = match low {
@@ -1059,7 +1315,7 @@ impl Search<'_> {
             Outcome::NoSolution(certificate) => match (certificate, other) {
                 (Some(then), Some(other)) => Some(Certificate::Use {
                     guarded: other,
-                    guard: FactRef::Derived(mark),
+                    guards: vec![FactRef::Derived(mark)],
                     then: Box::new(then),
                 }),
                 (certificate, _) => certificate,
@@ -1075,16 +1331,11 @@ impl Search<'_> {
         )))
     }
 
-    /// The facts of one side of a guard split: the guard the split derived,
-    /// and everything the guarded fact carries under it.
-    fn under(&self, facts: &[Fact], index: u32, guard: &Linear, mark: u32) -> (Vec<Fact>, u32) {
-        let mut out = facts.to_vec();
-        out.push(Fact::new(
-            Row::of(guard),
-            named(FactRef::Derived(mark)),
-            false,
-        ));
-        let mut next = mark.saturating_add(1);
+    /// The facts in hand with every fact one guarded fact carries after
+    /// them, numbered from `mark`, and the next number.
+    fn carried(&self, facts: Vec<Fact>, index: u32, mark: u32) -> (Vec<Fact>, u32) {
+        let mut out = facts;
+        let mut next = mark;
         if let Some(guarded) = self.problem.guarded.get(index as usize) {
             for term in &guarded.then {
                 out.push(Fact::new(

@@ -2,6 +2,6 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-local = tracked function (v: View, seen: In(v)) {
-    inner = function (p: seen == seen, other: In(v)) -> In(v) { other };
+local = tracked function (v: View, seen: In(v) = _) {
+    inner = function (p: seen == seen, other: In(v) = _) -> In(v) { other };
 };

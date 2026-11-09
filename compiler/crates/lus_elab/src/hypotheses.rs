@@ -217,15 +217,6 @@ pub(crate) fn quoted<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> Option<String> {
     Some(found.to_string())
 }
 
-/// How deep a record is looked into. A field of a field of a field is a path
-/// a program writes; deeper than that nothing real goes, and a type that
-/// holds itself at other indices would have no end.
-pub(crate) const MAX_FIELDS: u32 = 3;
-
-/// How many fields the look past [`MAX_FIELDS`] reads. It only says whether
-/// a fact could stand there, and past this count it says that one could.
-const MAX_BEYOND: u32 = 256;
-
 /// What a hole may read, and what a limit kept it from reading.
 ///
 /// Every hypothesis of the scope is read, however many there are (`lang.md`
@@ -328,9 +319,10 @@ impl<'r> ScopeRead<'r> {
     ///   [`lus_core::eval::eval`] of each in the environment of the site, and
     ///   two quotes again to write them, so four quotes of whole values for
     ///   each hypothesis; one kept with its local costs two quotes;
-    /// - a record is read field by field down to `MAX_FIELDS` (3) deep, with one
-    ///   projection and one `eval` for each field, and past that depth
-    ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
+    /// - a record is read field by field along each path until a record of a
+    ///   type already on the path, with one projection and one `eval` for each
+    ///   field, and for each record one [`crate::path::Seen::enter`]: a quote of
+    ///   its type, a look-up, and one step of the work of the definition.
     ///
     /// The facts the checker states of a token are only gathered here; they are
     /// read when a goal asks, by [`ScopeRead::for_goal`]. Each local read, and
@@ -475,7 +467,16 @@ impl<'r> ScopeRead<'r> {
             }
             let reads = ctx.cx().def_reads();
             let mut kept = Some((Vec::new(), Vec::new()));
-            gather_into(ctx, site, &mut found, at_value, text, root, &mut kept);
+            let mut seen = crate::path::Seen::default();
+            let mut text = text;
+            gather_into(
+                ctx,
+                site,
+                &mut found,
+                at_value,
+                (&mut text, root, &mut seen),
+                &mut kept,
+            );
             let through = ctx.cx().def_reads() != reads;
             let own = match &local.kind {
                 LocalKind::Defined(value) => Some(*value),
@@ -660,11 +661,10 @@ impl<'r> ScopeRead<'r> {
     }
 }
 
-/// Where a value that is gathered stands: how many fields deep, and, for a
-/// local itself, whether its type is a goal form and which local it is.
-#[derive(Clone, Copy)]
+/// Where a value that is gathered stands: for a local itself, whether its
+/// type is a goal form and which local it is.
+#[derive(Clone)]
 struct Root<'a, 'r> {
-    depth: u32,
     is: Option<bool>,
     local: Option<(usize, &'a Local<'r>, &'a crate::tokens::Defs)>,
 }
@@ -678,16 +678,14 @@ impl<'a, 'r> Root<'a, 'r> {
         defs: &'a crate::tokens::Defs,
     ) -> Root<'a, 'r> {
         Root {
-            depth: 0,
             is: Some(is),
             local: Some((at, local, defs)),
         }
     }
 
-    /// A field, `depth` fields deep.
-    fn field(depth: u32) -> Root<'a, 'r> {
+    /// A field.
+    fn field() -> Root<'a, 'r> {
         Root {
-            depth,
             is: None,
             local: None,
         }
@@ -815,10 +813,8 @@ fn facts_of_a_statement<'r>(
         if decides_a_hole(ctx.cx(), &field.ty, 0).is_none() {
             continue;
         }
-        let Some((term, field_ty)) = field_place(ctx, site, term, &value, &field) else {
-            continue;
-        };
-        let Ok(field_value) = ctx.eval(term) else {
+        let Some((term, field_value, field_ty)) = field_place(ctx, site, term, &value, &field)
+        else {
             continue;
         };
         let text = origin_text(
@@ -834,7 +830,7 @@ fn facts_of_a_statement<'r>(
             out,
             (term, &field_value, &field_ty),
             text,
-            Root::field(0),
+            Root::field(),
         );
     }
 }
@@ -913,7 +909,9 @@ fn gather<'r>(
     text: String,
     root: Root<'_, 'r>,
 ) {
-    gather_into(ctx, site, out, at, text, root, &mut None);
+    let mut seen = crate::path::Seen::default();
+    let mut text = text;
+    gather_into(ctx, site, out, at, (&mut text, root, &mut seen), &mut None);
 }
 
 /// The facts on the paths from a value as [`gather`] reads them, with, in
@@ -928,14 +926,19 @@ fn gather_into<'r>(
     site: &HoleSite<'r>,
     out: &mut InScope<'r>,
     at: (TermId, &Value<'r>, &Value<'r>),
-    text: String,
-    root: Root<'_, 'r>,
+    (text, root, seen): (&mut String, Root<'_, 'r>, &mut crate::path::Seen<'r>),
     kept: &mut Option<Collected<'r>>,
 ) {
-    let Root { depth, is, local } = root;
+    let Root { is, local } = root;
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
-        // A proof holds no field a hole would read, so this is the leaf.
+        // A proof holds no field a hole would read, so this is the leaf. A
+        // field deeper in the same value that states a fact found before
+        // says nothing new: a type that holds itself may state one fact at
+        // every depth.
+        if local.is_none() && !seen.new_fact(ctx, ty).unwrap_or(true) {
+            return;
+        }
         if let Some((facts, _)) = kept.as_mut().filter(|_| local.is_none()) {
             let (Some(value), Some(ty)) =
                 (moved_under(ctx, site, value), moved_under(ctx, site, ty))
@@ -953,10 +956,10 @@ fn gather_into<'r>(
                     kept: None,
                 });
             }
-            facts.push((text, value, ty));
+            facts.push((text.clone(), value, ty));
             return;
         }
-        if let Some(hypothesis) = moved(ctx, site, text, (value, ty), local) {
+        if let Some(hypothesis) = moved(ctx, site, text.clone(), (value, ty), local) {
             out.hypotheses.push(hypothesis);
         }
         return;
@@ -967,98 +970,52 @@ fn gather_into<'r>(
     let Ok(Some(fields)) = fields_of(ctx, &forced, value) else {
         return;
     };
-    if depth >= MAX_FIELDS {
-        let mut left = MAX_BEYOND;
-        let mut path = Vec::new();
-        if let Value::TypeCon(id, ..) = &forced {
-            path.push(*id);
-        }
-        if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
+    // At the very type of a record on the path, its fields say again what
+    // that record's fields said: nothing is cut. A record of another type is
+    // read on, however deep, each step charged to the work of the
+    // definition; where that work or the depth of the checker is spent its
+    // fields are not read, and a note says so.
+    let key = match seen.enter(ctx, &forced) {
+        Ok(crate::path::Entered::New(key)) => key,
+        Ok(crate::path::Entered::Again) => return,
+        Ok(crate::path::Entered::Spent) | Err(_) => {
+            // The path is written by its local and its depth: a path as
+            // deep as the checker goes is no text to read.
+            let local = text.split('.').next().unwrap_or_default();
             let said = format!(
-                "the fields of `{text}` were not read: a path is read \
-                 {MAX_FIELDS} fields deep"
+                "the fields of `{local}` past {} records were not read: the path \
+                 is deeper than the checker goes, or the work of the definition \
+                 is spent",
+                seen.depth()
             );
             if let Some((_, notes)) = kept.as_mut() {
                 notes.push(said.clone());
             }
             out.note(said);
+            return;
         }
-        return;
-    }
+    };
     for field in fields {
-        let Some((term, field_ty)) = field_place(ctx, site, term, value, &field) else {
+        let Some((term, field_value, field_ty)) = field_place(ctx, site, term, value, &field)
+        else {
             continue;
         };
-        let Ok(field_value) = ctx.eval(term) else {
-            continue;
-        };
-        let name = ctx.text_of(field.name);
+        // The text of the path grows and shrinks with the walk, so a deep
+        // path is written once, not once at each depth.
+        let length = text.len();
+        text.push('.');
+        text.push_str(&ctx.text_of(field.name));
         gather_into(
             ctx,
             site,
             out,
             (term, &field_value, &field_ty),
-            format!("{text}.{name}"),
-            Root::field(depth.saturating_add(1)),
+            (&mut *text, Root::field(), &mut *seen),
             kept,
         );
+        text.truncate(length);
     }
-}
-
-/// Whether one of the fields of a value that [`MAX_FIELDS`] cut off could
-/// hold a hypothesis: a field of a goal form, or a record whose fields
-/// could. Only then did the limit keep anything from the hole (`lang.md`
-/// 3.1). A record met again under itself, at whatever indices, could hold
-/// one, and so could what is past [`MAX_BEYOND`] fields: an answer that is
-/// not known is a limit, never a refutation.
-fn could_hold_a_fact<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
-    at: (TermId, &Value<'r>),
-    fields: Vec<Field<'r>>,
-    path: &mut Vec<TypeConId>,
-    left: &mut u32,
-) -> bool {
-    let (base, base_value) = at;
-    for field in fields {
-        let Some(after) = left.checked_sub(1) else {
-            return true;
-        };
-        *left = after;
-        let Some((term, field_ty)) = field_place(ctx, site, base, base_value, &field) else {
-            continue;
-        };
-        if decides_a_hole(ctx.cx(), &field_ty, 0).is_some() {
-            return true;
-        }
-        let Ok(forced) = ctx.force(&field_ty) else {
-            continue;
-        };
-        let Ok(field_value) = ctx.eval(term) else {
-            continue;
-        };
-        let Ok(Some(inner)) = fields_of(ctx, &forced, &field_value) else {
-            continue;
-        };
-        let record = match &forced {
-            Value::TypeCon(id, ..) => Some(*id),
-            _ => None,
-        };
-        if let Some(id) = record {
-            if path.contains(&id) {
-                return true;
-            }
-            path.push(id);
-        }
-        let holds = could_hold_a_fact(ctx, site, (term, &field_value), inner, path, left);
-        if record.is_some() {
-            path.pop();
-        }
-        if holds {
-            return true;
-        }
-    }
-    false
+    seen.leave(key);
 }
 
 /// Where one field stands and what its type is: the local a rebind put it in,
@@ -1069,14 +1026,21 @@ fn field_place<'r>(
     base: TermId,
     base_value: &Value<'r>,
     field: &Field<'r>,
-) -> Option<(TermId, Value<'r>)> {
+) -> Option<(TermId, Value<'r>, Value<'r>)> {
     match crate::opened::read_field(ctx, site.origin, base, base_value, (field, None)) {
-        Ok(Some(found)) => Some(found),
+        Ok(Some((term, ty))) => {
+            let value = ctx.eval(term).ok()?;
+            Some((term, value, ty))
+        }
         Ok(None) => {
             // The base of a hypothesis is a local or a path on one, so the
-            // projection needs no binding in front of it.
+            // projection needs no binding in front of it. Its value is the
+            // projection of the value of the base, so a deep path is not
+            // evaluated again from its local at each field.
             let term = ctx.add(Term::Proj(base, field.number, field.name), site.origin);
-            Some((term, field.ty))
+            let value =
+                lus_core::eval::project(ctx.cx(), *base_value, field.number, field.name).ok()?;
+            Some((term, value, field.ty))
         }
         Err(_) => None,
     }
@@ -1197,15 +1161,15 @@ fn fields_again_are<'r>(
     // is read again with every value written out (`lang.md` 4.2).
     ctx.cx().names_off();
     if let Some((term, value)) = root_of(ctx, site, local) {
-        let text = ctx.text_of(local.name);
+        let mut text = ctx.text_of(local.name);
         let root = Root::of(false, at, local, defs);
+        let mut seen = crate::path::Seen::default();
         gather_into(
             ctx,
             site,
             &mut now,
             (term, &value, &local.ty),
-            text,
-            root,
+            (&mut text, root, &mut seen),
             &mut read,
         );
     }

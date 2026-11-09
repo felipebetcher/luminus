@@ -47,7 +47,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::arith::certificate::check;
 use lus_core::arith::goal::{Head as GoalHead, Order, goal_head};
 use lus_core::arith::translate::{
     self, Kind, NotInFragment, Reading, Translated, is_int, is_part, translate_terms,
@@ -977,7 +976,7 @@ impl<'r> Decide<'_, 'r> {
     /// ([`lus_decide::omega::decide_within`]) bounded by the budget; a goal that the
     /// first reading does not prove reads the closure over the equalities in scope
     /// and translates again. A proof is checked again with
-    /// [`lus_core::arith::certificate::check`]. A goal that is not proved is written
+    /// [`lus_kernel::certificate::check`]. A goal that is not proved is written
     /// out: the goal and every hypothesis are quoted and printed.
     ///
     /// # Invariants
@@ -1998,9 +1997,18 @@ impl<'r> Decide<'_, 'r> {
             // decided by that hypothesis before the closure reads anything
             // (`lang.md` 3.1).
             Some(Shape::Equality { ty, left, right }) => {
-                match self.by_double_negation(cx, levels, scope, parts)? {
+                let made = match self.by_double_negation(cx, levels, scope, parts)? {
                     Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?,
+                };
+                // An equation of rationals that congruence does not prove is
+                // one of 3.1 too (`lang.md` 3.1): its error is that one's.
+                let builtins = *cx.signature().builtins();
+                match made {
+                    Err(_) if lus_core::arith::translate::is_rational(cx, &builtins, &ty)? => {
+                        self.arithmetic_goal(cx, levels, scope, closed, parts)?
+                    }
+                    made => made,
                 }
             }
             Some(Shape::Float { .. }) => match self.float_hole(cx, levels, scope, parts)? {
@@ -2573,7 +2581,9 @@ impl<'r> Decide<'_, 'r> {
         facts: &Facts<'r>,
     ) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
         let read = read_of(scope, facts);
-        let Some(reads) = self.kept(cx).filter(|_| !self.ringed.get()) else {
+        // The reading kept is taken under local definitions too
+        // ([`crate::reads::Reads::reading`]).
+        let Some(reads) = self.reads.filter(|_| !self.ringed.get()) else {
             return self.translate_in_scope(cx, levels, scope, goal, &read);
         };
         // A hypothesis is known by its local and by the term of its proof,
@@ -2588,7 +2598,13 @@ impl<'r> Decide<'_, 'r> {
                 _ => None,
             })
             .collect();
-        let mut kept = reads.reading(scope.depth, &keys);
+        // A hole that shares no hypothesis leaves the reading kept for the
+        // next one, which may share many: the holes of the operators of a
+        // statement come between the holes of a body.
+        if keys.is_empty() {
+            return self.translate_in_scope(cx, levels, scope, goal, &read);
+        }
+        let mut kept = reads.reading(cx, scope.depth, &keys);
         let made = translate_goal(
             cx,
             levels,
@@ -2597,7 +2613,7 @@ impl<'r> Decide<'_, 'r> {
             &read,
             Some((&mut kept, keys.len())),
         );
-        reads.keep_reading(scope.depth, keys, kept);
+        reads.keep_reading(cx, scope.depth, keys, kept);
         debug_assert!(
             !self.tries.tried() || same_translation(cx, levels, scope.depth, goal, &read, &made),
             "the reading gone on from a kept one is not the reading of the hypotheses"
@@ -2723,7 +2739,16 @@ impl<'r> Decide<'_, 'r> {
                              goal: &Value<'r>,
                              terms: &[TermId],
                              evidence: Evidence| {
-                match closing(cx, levels, here, here.depth, goal, (terms, &[]), &[])? {
+                let bound = bound_of(cx, here.depth, &evidence)?;
+                match closing(
+                    cx,
+                    levels,
+                    here,
+                    here.depth,
+                    goal,
+                    (terms, &[]),
+                    (&[], &bound),
+                )? {
                     Some(closing) => decided_kept(cx, levels, &closing, evidence, here.depth),
                     None => {
                         let closed = closed_goal(cx, here, goal)?;
@@ -3722,13 +3747,36 @@ impl<'r> Decide<'_, 'r> {
         let Value::TypeCon(former, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
-        let count = cx
+        let constructors = cx
             .signature()
             .type_con(former)
             .map_or(0, |decl| decl.ctors.len());
-        if count == 0 || count > 256 {
+        // The tag is its bytes, lowest first, each read on its own: the
+        // bytes below this one are closed, and the digits this one may
+        // have are those of the constructors that agree with them, which
+        // run from 0 (`lang.md` 3.5).
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let Some(lus_core::layout::Laid::Tagged(_, width, ..)) =
+            lus_core::layout::laid(cx, locals, ty)?
+        else {
+            return Ok(None);
+        };
+        if byte >= u64::from(width) || constructors == 0 {
             return Ok(None);
         }
+        let mut low: u128 = 0;
+        for j in 0..byte {
+            let Some(digit) = tag_digit(cx, bytes, j)? else {
+                return Ok(None);
+            };
+            low = low.saturating_add(u128::from(digit) << (8 * j));
+        }
+        let last = (constructors as u128).saturating_sub(1);
+        if low > last {
+            return Ok(None);
+        }
+        let highest = ((last - low) >> (8 * byte)).min(255);
+        let count = usize::try_from(highest).unwrap_or(255).saturating_add(1);
         let (Some(after), Some(past), Some(past_last)) = (
             builtins.global(Known::BytesTagAfter),
             builtins.global(Known::BytesTagPast),
@@ -4331,12 +4379,12 @@ impl<'r> Decide<'_, 'r> {
                         "is not known to be a number"
                     }
                 };
-                // A tag of one byte may also be the number of a variable that
-                // a fact keeps below the count (`lang.md` 3.5).
+                // A tag may also be the numbers of variables that facts keep
+                // below the count (`lang.md` 3.5).
                 let or = match found {
                     Found::NotKnown => {
-                        ", or one `bytes.number(n = t)` of a `u8` that a fact in scope keeps below \
-                         the count of the constructors"
+                        ", or a `bytes.number(n = t)` of a `u8` for each byte, whose number facts in \
+                         scope keep below the count of the constructors"
                     }
                     _ => "",
                 };
@@ -4807,33 +4855,7 @@ impl<'r> Decide<'_, 'r> {
                 }
             }
         };
-        let (found, facts) = match self.settle(cx, scope, goal, &translated, facts)? {
-            Refuted::Proved(found, facts) => (found, facts),
-            failed => return Ok(failed),
-        };
-        // The decided hole holds the hypotheses its certificate names and no
-        // other (`lang.md` section 3). The problem is read again from those
-        // alone, and the certificate of that reading is the one it holds.
-        let named = translated.named_by(&found.certificate);
-        let kept: Facts = facts
-            .iter()
-            .zip(0u32..)
-            .filter(|(_, at)| named.contains(at))
-            .map(|(fact, _)| *fact)
-            .collect();
-        if kept.len() == facts.len() {
-            return Ok(Refuted::Proved(found, facts));
-        }
-        // A reading that drops a hypothesis the certificate does not name
-        // has a refutation too. Where the search does not find it within
-        // its budget, the first reading stands with all it read.
-        let was = scope.unexplained.replace(true);
-        let again = self.refute_under(cx, levels, scope, goal, kept);
-        scope.unexplained.set(was);
-        Ok(match again? {
-            Refuted::Proved(found, kept) => Refuted::Proved(found, kept),
-            Refuted::Failed(_) => Refuted::Proved(found, facts),
-        })
+        self.settle(cx, scope, goal, &translated, facts)
     }
 
     /// The hypotheses the decided hole holds: those of the scope, then the
@@ -4955,21 +4977,21 @@ impl<'r> Decide<'_, 'r> {
         let decision = self.search(&translated.problem, &hint, self.budget);
         match decision {
             Decision::Proved(certificate) => {
-                // The checker of a certificate is the trusted side, so what is
-                // about to be stored goes through it once more.
-                if let Err(wrong) = check(&translated.problem, &certificate) {
-                    return Ok(Refuted::Failed(Box::new(self.fault(format!(
-                        "the checker refused a certificate of a decided hole: {wrong:?}"
-                    )))));
-                }
-                // The problem goes with the certificate, so that whoever
-                // checks it can tell that it read the same one (`lang.md`
-                // 3.1).
-                let found = Box::new(Refutation {
-                    problem: translated.problem.clone(),
-                    certificate,
-                });
-                Ok(Refuted::Proved(found, facts))
+                // The decided hole holds the hypotheses its certificate names
+                // and no other (`lang.md` section 3): the certificate is cut to
+                // them, and the kernel's checker runs it on what they read.
+                let held = u32::try_from(facts.len()).unwrap_or(u32::MAX);
+                // Under a list the evidence of every case shares, the term
+                // holds the whole list (`lang.md` section 3).
+                let whole = scope.fixed.borrow().is_some();
+                let Ok((found, kept)) = translated.refutation(cx, &certificate, (held, whole))
+                else {
+                    return Ok(Refuted::Failed(Box::new(self.fault(
+                        "the checker refused a certificate of a decided hole".to_string(),
+                    ))));
+                };
+                let kept = translated.held(&kept, &facts);
+                Ok(Refuted::Proved(Box::new(found), kept))
             }
             Decision::Counterexample(_) if scope.unexplained.get() => {
                 Ok(Refuted::Failed(Box::new(unexplained())))
@@ -4981,8 +5003,77 @@ impl<'r> Decide<'_, 'r> {
                 (translated, facts.len()),
                 &values,
             )?)),
+            Decision::Undecided(_) if scope.unexplained.get() => {
+                Ok(Refuted::Failed(Box::new(unexplained())))
+            }
+            Decision::Undecided(values) => Ok(Refuted::Failed(
+                self.products_undecided(cx, scope, goal, translated, &values)?,
+            )),
             Decision::Fault(what) => Ok(Refuted::Failed(Box::new(self.fault(what)))),
         }
+    }
+
+    /// LUS3008: the facts of products do not decide the goal (`lang.md` 3.1).
+    /// The error shows the numbers found and each product they give another
+    /// value than its factors give.
+    fn products_undecided(
+        &self,
+        cx: &mut Cx<'r>,
+        scope: &Scope<'r>,
+        goal: &Value<'r>,
+        translated: &Translated<'r>,
+        values: &[Rational],
+    ) -> Result<Box<HoleError>, CoreError> {
+        if self.quiet {
+            return Ok(Self::unshown(codes::ARITHMETIC_HOLE_NOT_DECIDED));
+        }
+        let (shown, _) = self.shown_goal(cx, scope, goal)?;
+        let mut numbers = Vec::new();
+        for (at, value) in translated.unknowns.iter().enumerate() {
+            if matches!(
+                translated.kinds.get(at),
+                Some(Kind::Product | Kind::Crossed)
+            ) {
+                continue;
+            }
+            let Some(number) = translated.value_of(at, values) else {
+                continue;
+            };
+            numbers.push((self.show(cx, scope, value)?, Data::Str(number.to_string())));
+        }
+        let mut wrong = Vec::new();
+        for product in &translated.problem.products {
+            let at = product.unknown.0 as usize;
+            if translated.kinds.get(at) != Some(&Kind::Product) {
+                continue;
+            }
+            let (Some(value), Some(found)) = (translated.unknowns.get(at), values.get(at)) else {
+                continue;
+            };
+            let mut made = Rational::one();
+            for factor in &product.factors {
+                made = made.times(values.get(factor.0 as usize).unwrap_or(&Rational::zero()));
+            }
+            if *found != made {
+                let text = self.show(cx, scope, value)?;
+                wrong.push((
+                    text,
+                    Data::Str(format!("{found}, where its factors give {made}")),
+                ));
+            }
+        }
+        Ok(Box::new(HoleError {
+            code: codes::ARITHMETIC_HOLE_NOT_DECIDED,
+            message: format!(
+                "this hole has to prove `{shown}`, and the facts of products do not decide it"
+            ),
+            data: vec![
+                ("goal", Data::str(shown)),
+                ("numbers", Data::Map(numbers)),
+                ("products", Data::Map(wrong)),
+            ],
+            notes: Vec::new(),
+        }))
     }
 
     /// What every hypothesis `Not(Equal(u64, a, b))` in scope says about numbers:
@@ -5905,16 +5996,22 @@ impl<'r> Decide<'_, 'r> {
                     };
                     let terms = terms_of(&facts);
                     let evidence = Evidence::Refuted(found);
-                    let term =
-                        match closing(cx, levels, scope, scope.depth, &goal, (&terms, &[]), &[])? {
-                            Some(closing) => {
-                                decided_kept(cx, levels, &closing, evidence, scope.depth)?
-                            }
-                            None => {
-                                let closed = closed_goal(cx, scope, &goal)?;
-                                decided_term(cx, levels, closed, &terms, evidence, scope.depth)?
-                            }
-                        };
+                    let bound = bound_of(cx, scope.depth, &evidence)?;
+                    let term = match closing(
+                        cx,
+                        levels,
+                        scope,
+                        scope.depth,
+                        &goal,
+                        (&terms, &[]),
+                        (&[], &bound),
+                    )? {
+                        Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.depth)?,
+                        None => {
+                            let closed = closed_goal(cx, scope, &goal)?;
+                            decided_term(cx, levels, closed, &terms, evidence, scope.depth)?
+                        }
+                    };
                     let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
                     run.reasons.arithmetic.push(term);
                     run.closure.merge(one, two, Reason::Arithmetic(at));
@@ -6213,8 +6310,17 @@ impl<'r> Decide<'_, 'r> {
         };
         // The report reads every fact that names no hypothesis, those that
         // say what a head means included, so it names more than the goal's
-        // component.
-        let goal: Vec<u32> = unnamed_facts(translated);
+        // component. The bound of an integer is a hypothesis the reading
+        // made, of one atom, and it brings in no atom: with it, every
+        // hypothesis over an integer would be listed. A goal that names no
+        // atom, `4 < 3`, is false as it stands, and no hypothesis is listed.
+        let goal: Vec<u32> = translated
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(_, from)| from.is_none())
+            .filter_map(|(at, _)| u32::try_from(at).ok())
+            .collect();
         let mut wanted: Vec<lus_term::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
@@ -7008,7 +7114,7 @@ fn atoms_of<'r>(translated: &Translated<'r>) -> Vec<(Value<'r>, bool)> {
         .zip(translated.unknowns.iter())
         .filter_map(|(kind, value)| match kind {
             Kind::Atom => Some((*value, false)),
-            Kind::Int | Kind::IntOf(_) => Some((*value, true)),
+            Kind::Int => Some((*value, true)),
             _ => None,
         })
         .collect()
@@ -7031,18 +7137,6 @@ fn refining_env<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
         env = env.push(cx.region(), value);
     }
     env
-}
-
-/// The facts of a problem that name no hypothesis: those the negated goal
-/// left, and those that say what an interpreted head means.
-fn unnamed_facts<'r>(translated: &Translated<'r>) -> Vec<u32> {
-    translated
-        .facts
-        .iter()
-        .enumerate()
-        .filter(|(_, from)| from.is_none())
-        .filter_map(|(at, _)| u32::try_from(at).ok())
-        .collect()
 }
 
 /// The first `depth` binders of the scope of a goal as the typing pass reads
@@ -7939,6 +8033,9 @@ struct Closing {
     /// The proofs the checker wrote, each under the kept locals, and then
     /// the parameters of a goal of function type.
     given: Vec<TermId>,
+    /// The terms of a certificate, each under the kept locals and the
+    /// parameters, in the order [`Refutation::map_terms`] meets them.
+    bound: Vec<TermId>,
     /// The locals kept, in the order of the binders of `goal`.
     kept: Vec<Lvl>,
 }
@@ -8654,7 +8751,7 @@ fn closing<'r>(
     depth: Lvl,
     goal: &Value<'r>,
     (hypotheses, read_as): (&[TermId], &[Value<'r>]),
-    given: &[Value<'r>],
+    (given, bound): (&[Value<'r>], &[Value<'r>]),
 ) -> Result<Option<Closing>, CoreError> {
     // The definitions of the branches, the proofs of the scope and the types
     // of its binders are the same for every goal closed at this depth, so
@@ -8775,6 +8872,13 @@ fn closing<'r>(
         waiting.extend(mentioned(cx, at, written, &read)?);
         proofs.push((written, names_parameter));
     }
+    // A term of a certificate stands under the locals and the parameters of
+    // the goal, whether it names a parameter or not (`compiler.md` 3.5).
+    for value in bound {
+        let written = unfolded(cx, inner, &read, value)?;
+        waiting.extend(mentioned(cx, inner, written, &read)?);
+        proofs.push((written, true));
+    }
     // What each binder kept needs, found from the goal and the proofs and then
     // from the types of what they found.
     let mut needs: BTreeMap<Lvl, Vec<Lvl>> = BTreeMap::new();
@@ -8820,11 +8924,13 @@ fn closing<'r>(
     let moved = moved_onto(cx, levels, scope, &kept, &moving);
     cx.swap_defs(held);
     let (goal, mut written) = moved?;
+    let bound = written.split_off(written.len().saturating_sub(bound.len()));
     let given = written.split_off(hypotheses.len());
     Ok(Some(Closing {
         goal,
         hypotheses: written,
         given,
+        bound,
         kept,
     }))
 }
@@ -8985,9 +9091,25 @@ fn decided_kept<'r>(
     evidence: Evidence,
     depth: Lvl,
 ) -> Result<TermId, CoreError> {
-    let id = add_decided(cx, levels, closing.goal, &closing.hypotheses, evidence);
+    let mut evidence = evidence;
+    let mut moved = closing.bound.iter();
+    evidence.map_bound_terms(&mut |_| moved.next().copied().ok_or(CoreError::Malformed))?;
+    // A goal of function type closed over no local is written under an
+    // empty list of locals, so that whoever checks its certificate reads the
+    // binders of the function type as parameters (`lang.md` section 3).
+    // The term is that list applied to nothing, which gives the goal.
+    let mut goal = closing.goal;
+    let mut no_local = false;
+    if closing.kept.is_empty() && matches!(evidence, Evidence::Refuted(_)) {
+        let value = eval_at(cx, &Env::empty(), goal, 0)?;
+        if matches!(lus_core::eval::force_at(cx, value, 0)?, Value::Pi(..)) {
+            goal = pi_over(cx, &[], goal);
+            no_local = true;
+        }
+    }
+    let id = add_decided(cx, levels, goal, &closing.hypotheses, evidence);
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if closing.kept.is_empty() {
+    if closing.kept.is_empty() && !no_local {
         return Ok(head);
     }
     let mut args = Vec::with_capacity(closing.kept.len());
@@ -9013,6 +9135,7 @@ fn decided_meta<'r>(
     evidence: Evidence,
 ) -> Result<Value<'r>, CoreError> {
     let hypotheses = (terms, read_as);
+    let bound = bound_of(cx, scope.depth, &evidence)?;
     let Some(closing) = closing(
         cx,
         levels,
@@ -9020,7 +9143,7 @@ fn decided_meta<'r>(
         scope.arity,
         &scope.written,
         hypotheses,
-        &[],
+        (&[], &bound),
     )?
     else {
         return decided_value(cx, levels, closed, terms, evidence);
@@ -9045,7 +9168,7 @@ fn decided_given<'r>(
         scope.arity,
         &scope.written,
         (terms, &[]),
-        std::slice::from_ref(proof),
+        (std::slice::from_ref(proof), &[]),
     )?;
     let Some(mut closing) = closing else {
         let term = quote(cx, scope.depth, proof, QuoteMode::Folded)?;
@@ -9079,6 +9202,30 @@ fn decided_closed<'r>(
     eval_at(cx, &Env::empty(), function, 0)
 }
 
+/// The terms a certificate holds, as values at `depth`, the depth of the
+/// scope its reading was made at: each stands for itself there.
+fn bound_of<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    evidence: &Evidence,
+) -> Result<Vec<Value<'r>>, CoreError> {
+    let mut terms = Vec::new();
+    let mut copy = evidence.clone();
+    copy.map_bound_terms(&mut |term| {
+        terms.push(term);
+        Ok::<TermId, CoreError>(term)
+    })?;
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let here: Vec<Value<'r>> = (0..depth.0).map(|level| Value::var(Lvl(level))).collect();
+    let env = env_of(cx.region(), &here);
+    terms
+        .into_iter()
+        .map(|term| eval_at(cx, &env, term, 0))
+        .collect()
+}
+
 /// A decided hole of `goal`, a goal of the scope, as a term under the
 /// binders of the hole's metavariable: the `Decided` applied to the locals
 /// it reads.
@@ -9090,7 +9237,16 @@ fn decided_body<'r>(
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
-    match closing(cx, levels, scope, scope.arity, goal, (terms, &[]), &[])? {
+    let bound = bound_of(cx, scope.depth, &evidence)?;
+    match closing(
+        cx,
+        levels,
+        scope,
+        scope.arity,
+        goal,
+        (terms, &[]),
+        (&[], &bound),
+    )? {
         Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.arity),
         None => {
             let closed = closed_goal(cx, scope, goal)?;
@@ -9799,18 +9955,13 @@ pub(crate) fn error_of<'r>(ctx: &mut Ctx<'_, 'r>, at: u32) -> Option<Diagnostic>
 
 // ---- constructors ------------------------------------------------------------
 
-/// How many equations between constructors one reading takes apart. A
-/// program has a handful. Each is taken apart once, and the rounds of the
-/// closure stop when one adds nothing, so this is the one bound on the work.
-/// A goal not proved where it bit is not decided (`lang.md` 3.2, LUS9002).
-const MAX_CONSTRUCTOR_STEPS: usize = 64;
-
-/// The note of a hole where [`MAX_CONSTRUCTOR_STEPS`] bit.
+/// The note of a hole whose equations between constructors spent the work
+/// of the definition: each one taken apart is charged to it, and a goal not
+/// proved where it ran out is not decided (`lang.md` 3.2, LUS9002).
 fn constructors_cut() -> String {
-    format!(
-        "the fields of an equation between constructors were not read: a hole \
-         takes apart {MAX_CONSTRUCTOR_STEPS} such equations"
-    )
+    "the fields of an equation between constructors were not read: taking them apart \
+     spent the work the checker gives a definition"
+        .to_string()
 }
 
 /// Whether two values were already taken apart as an equation, by this
@@ -9922,7 +10073,6 @@ impl<'r> Decide<'_, 'r> {
             return Ok(false);
         }
         let mut added = false;
-        let mut made = 0usize;
         // A round reads every fact again, and a pair it took apart before
         // gives nothing new.
         let mut taken: Vec<(Value, Value)> = Vec::new();
@@ -9991,11 +10141,10 @@ impl<'r> Decide<'_, 'r> {
                 if taken_apart(cx, levels, scope.depth, &taken, &built)? {
                     continue;
                 }
-                if made >= MAX_CONSTRUCTOR_STEPS {
+                if cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
                     scope.note(constructors_cut());
                     break;
                 }
-                made = made.saturating_add(1);
                 taken.push((built.left, built.right));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }
@@ -10139,7 +10288,6 @@ impl<'r> Decide<'_, 'r> {
             nodes.push(run.add(cx, levels, run.depth, value)?);
         }
         let mut done = BTreeSet::new();
-        let mut made = 0usize;
         let mut taken: Vec<(Value, Value)> = Vec::new();
         // A round goes on only after a merge, which a new step made, so the
         // steps bound the rounds.
@@ -10151,11 +10299,10 @@ impl<'r> Decide<'_, 'r> {
                 if taken_apart(cx, levels, scope.depth, &taken, &built)? {
                     continue;
                 }
-                if made >= MAX_CONSTRUCTOR_STEPS {
+                if cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
                     scope.note(constructors_cut());
                     break;
                 }
-                made = made.saturating_add(1);
                 taken.push((built.left, built.right));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }
@@ -10328,18 +10475,18 @@ impl<'r> Decide<'_, 'r> {
             // (`lang.md` 1.5).
             let stated = equation(cx, &built.ty, &built.left, &built.right);
             let of = quote(cx, depth, &stated, QuoteMode::Folded)?;
+            let (_, omitted) = lus_core::index_unify::traces_at(cx, depth, &stated, &[])?;
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee: proof,
                 type_con: Some(eq),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default: None,
-                on_a_binding: false,
                 place: None,
                 of: Some(of),
                 respects: None,
-                invert: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -10443,7 +10590,13 @@ impl<'r> Decide<'_, 'r> {
             let hypotheses =
                 cx.store_mut()
                     .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+            let (traces, omitted) =
+                lus_core::index_unify::traces_at(cx, under, &built.ty, &[*one])?;
             let branches = cx.store_mut().add_branches(&[BranchData {
+                trace: traces
+                    .first()
+                    .copied()
+                    .unwrap_or(lus_term::term::Range::empty()),
                 ctor: Some(*one),
                 names,
                 hypotheses,
@@ -10455,17 +10608,16 @@ impl<'r> Decide<'_, 'r> {
             };
             let scrutinee = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee,
                 type_con: Some(decl.type_con),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default,
-                on_a_binding: false,
                 place: None,
                 of: None,
                 respects: None,
-                invert: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -10548,7 +10700,7 @@ impl<'r> Decide<'_, 'r> {
     /// `Equal(s, .C(fields))` and states the goal and the facts with `s`
     /// that constructor, so it is decided again there, by a fact that
     /// computes to `Empty` or by a further split, at most
-    /// [`crate::cases::MAX_SCRUTINEES`] splits in all. The proof is that `match`,
+    /// [`MAX_SPLITS`] splits in all. The proof is that `match`,
     /// applied to the facts that mention `s`, as a term under the binders of
     /// the hole: the parameters the decision opened are lambdas again.
     /// `None` where nothing waits on such a value, or a branch is not
@@ -10603,7 +10755,7 @@ impl<'r> Decide<'_, 'r> {
         if at != scope.depth.0 {
             return Ok(None);
         }
-        let mut cases = crate::cases::MAX_SCRUTINEES;
+        let mut cases = MAX_SPLITS;
         let Some(term) = self.split_stuck(cx, levels, scope, &mut cases)? else {
             return Ok(None);
         };
@@ -10711,8 +10863,11 @@ impl<'r> Decide<'_, 'r> {
             }
         };
         let identity: Vec<Value<'r>> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        // The trace of each branch, and of the constructors the split omits,
+        // for the kernel to replay (`lang.md` 2.6).
+        let (traces, omitted) = lus_core::index_unify::traces_at(cx, depth, &ty, &decl.ctors)?;
         let mut branches = Vec::with_capacity(decl.ctors.len());
-        for ctor in decl.ctors.iter().copied() {
+        for (ctor, trace) in decl.ctors.iter().copied().zip(traces) {
             let Some(ctor_decl) = cx.signature().ctor(ctor).copied() else {
                 return Ok(None);
             };
@@ -10799,6 +10954,7 @@ impl<'r> Decide<'_, 'r> {
                 names,
                 hypotheses,
                 body,
+                trace,
             });
         }
         let branches = cx.store_mut().add_branches(&branches);
@@ -10809,11 +10965,10 @@ impl<'r> Decide<'_, 'r> {
             motive,
             branches,
             default: None,
-            on_a_binding: false,
+            omitted,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         let split = cx.store_mut().add(Term::Match(id_match), Origin::CHECKER);
         if generalized.is_empty() {
@@ -10997,11 +11152,12 @@ fn entry_applied<'r>(
     ))
 }
 
-/// The `match` with no branch on a proof of `Empty`, at the type `stated`:
-/// the proof of any goal under a contradiction (`lang.md` 3.2).
 /// The calls of the work of a decision one split of
 /// [`Decide::by_a_split`] costs.
 const SPLIT_WORK: u64 = 64;
+
+/// How many splits one decision by a split makes at most, the budget aside.
+const MAX_SPLITS: usize = 8;
 
 /// How many values [`stuck_scrutinee`] forces at most in one read.
 const SCRUTINEE_READ: u32 = 64;
@@ -11360,7 +11516,19 @@ fn abstracted<'r>(
     }
 }
 
-fn no_branch<'r>(
+/// The `match` with no branch on a proof of `Empty`, at the type `stated`:
+/// the proof of any goal under a contradiction (`lang.md` 3.2).
+///
+/// # Cost
+///
+/// One [`quote`] of `stated` for the motive, and one `match` added to the
+/// store.
+///
+/// # Called by
+///
+/// [`Decide::equality_reading`], [`Decide::by_a_contradiction`],
+/// [`Decide::split`], `crate::literal::never_reached`.
+pub(crate) fn no_branch<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
     scrutinee: TermId,
@@ -11382,17 +11550,16 @@ fn no_branch<'r>(
         _ => None,
     };
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: empty,
         motive_name: NO_NAME,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
-        invert: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
@@ -11752,7 +11919,13 @@ impl<'r> OpenTag<'r> {
         let refl_hypothesis =
             cx.store_mut()
                 .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+        let (traces, refl_omitted) =
+            lus_core::index_unify::traces_at(cx, body_depth, &said, &[refl])?;
         let refl_branch = cx.store_mut().add_branches(&[BranchData {
+            trace: traces
+                .first()
+                .copied()
+                .unwrap_or(lus_term::term::Range::empty()),
             ctor: Some(refl),
             names: none,
             hypotheses: refl_hypothesis,
@@ -11762,17 +11935,16 @@ impl<'r> OpenTag<'r> {
         let of = quote(cx, body_depth, &said, QuoteMode::Folded)?;
         let equation_var = variable(cx, body_depth, field);
         let taken = cx.store_mut().add_match(MatchData {
+            omitted: refl_omitted,
             scrutinee: equation_var,
             type_con: Some(eq),
             motive_name: NO_NAME,
             motive,
             branches: refl_branch,
             default: None,
-            on_a_binding: false,
             place: None,
             of: Some(of),
             respects: None,
-            invert: None,
         });
         let taken = cx.store_mut().add(Term::Match(taken), Origin::CHECKER);
         // `.No`: one more number below `t`, or past the last constructor.
@@ -11811,12 +11983,14 @@ impl<'r> OpenTag<'r> {
         let no_hypothesis = taken_as(cx, no)?;
         let branches = cx.store_mut().add_branches(&[
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(yes),
                 names: one,
                 hypotheses: yes_hypothesis,
                 body: taken,
             },
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(no),
                 names: one,
                 hypotheses: no_hypothesis,
@@ -11825,17 +11999,16 @@ impl<'r> OpenTag<'r> {
         ]);
         let motive = quote(cx, Lvl(depth.0.saturating_add(1)), &goal, QuoteMode::Folded)?;
         let decided = cx.store_mut().add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee: decision,
             type_con: Some(decision_type),
             motive_name: NO_NAME,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         Ok(cx.store_mut().add(Term::Match(decided), Origin::CHECKER))
     }
@@ -11881,6 +12054,27 @@ fn lemma_binder<'r>(
 /// list of bytes: `.Initialized(number(t))` with `t` a variable. `None` for
 /// any other content, and where the list is not written out that far.
 fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<Lvl>, CoreError> {
+    Ok(match tag_number(cx, bytes, byte)? {
+        Some(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() => Some(level),
+        _ => None,
+    })
+}
+
+/// The closed number of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = k))` with `k` a literal.
+fn tag_digit<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<u64>, CoreError> {
+    Ok(tag_number(cx, bytes, byte)?
+        .and_then(|number| number.as_integer())
+        .map(|(_, number)| number))
+}
+
+/// The number `t` of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = t))`, in weak head normal form.
+fn tag_number<'r>(
+    cx: &Cx<'r>,
+    bytes: &Value<'r>,
+    byte: u64,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(prepend), Some(initialized), Some(number)) = (
         builtins.ctor(Known::PreludeListPrepend),
@@ -11923,10 +12117,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
     if head != number {
         return Ok(None);
     }
-    Ok(match force_at_with(cx, *t, 0, Unfolding::Yes)? {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
-        _ => None,
-    })
+    Ok(Some(force_at_with(cx, *t, 0, Unfolding::Yes)?))
 }
 
 /// A value under `depth` binders with the variable at `level` given the

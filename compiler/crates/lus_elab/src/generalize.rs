@@ -875,6 +875,9 @@ fn rename_statement<'r>(
         None => None,
     };
     if ty != decl.ty || body != decl.body() {
+        if let (Some(written), Some(body)) = (decl.body(), body) {
+            ctx.body_moved(global, written, body);
+        }
         ctx.cx_mut()
             .signature_mut()
             .set_global_terms(global, ty, body)?;

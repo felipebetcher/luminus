@@ -19,7 +19,7 @@ use lus_kernel::{Kernel, Refusal, Why, check_program};
 use lus_term::arith::certificate::Certificate;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{
-    Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
+    Class, CtorId, GlobalId, Ix, LevelId, Lvl, Mark, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_term::library::{Found, Known};
 use lus_term::signature::{GlobalKind, TypeConDecl};
@@ -33,9 +33,154 @@ use lus_term::term::{SOME_VALUE, Written};
 /// one the kernel reads.
 pub fn unread(certificate: Certificate) -> Evidence {
     Evidence::Refuted(Box::new(Refutation {
-        problem: Default::default(),
+        atoms: Vec::new(),
+        sources: Vec::new(),
         certificate,
     }))
+}
+
+/// `evidence` with each certificate in it given the atoms and the sources
+/// the checker reads for a hole of the closed `goal` that holds
+/// `hypotheses`, and numbered over them as the checker numbers a hole that
+/// holds every hypothesis it is given (`compiler.md` 3.5). A certificate
+/// written by hand names the facts in the order the checker states them:
+/// the hypotheses in their order, then the negated goal, then the bounds
+/// of the integers it read, then what each made unknown and each part
+/// states. A certificate the checker cannot cut to its reading is left as
+/// it was, with no source, and the kernel refuses it.
+pub fn read_with_checker(
+    b: &mut Builder,
+    goal: TermId,
+    hypotheses: &[TermId],
+    evidence: Evidence,
+) -> Evidence {
+    let Evidence::Refuted(found) = evidence else {
+        return evidence;
+    };
+    let region = lus_core::region::Region::new();
+    let mut levels = b.level_graph();
+    let mut cx = b.take_cx(&region);
+    let made = refutation_of(&mut cx, &mut levels, goal, hypotheses, &found.certificate);
+    let (store, signature, _) = cx.into_parts();
+    b.store = store;
+    b.signature = signature;
+    match made {
+        Some(made) => Evidence::Refuted(Box::new(made)),
+        None => Evidence::Refuted(found),
+    }
+}
+
+/// The problem the checker reads a hole of the closed `goal` as, under no
+/// hypothesis, or `None` where it reads none.
+pub fn checker_problem(b: &mut Builder, goal: TermId) -> Option<lus_term::arith::problem::Problem> {
+    let region = lus_core::region::Region::new();
+    let mut levels = b.level_graph();
+    let mut cx = b.take_cx(&region);
+    let made = translated_of(&mut cx, &mut levels, goal, &[]).map(|read| read.problem);
+    let (store, signature, _) = cx.into_parts();
+    b.store = store;
+    b.signature = signature;
+    made
+}
+
+/// The certificate as the checker would hold it, or `None`.
+fn refutation_of<'r>(
+    cx: &mut lus_core::eval::Cx<'r>,
+    levels: &mut lus_core::level::LevelGraph,
+    goal: TermId,
+    hypotheses: &[TermId],
+    certificate: &Certificate,
+) -> Option<Refutation> {
+    let translated = translated_of(cx, levels, goal, hypotheses)?;
+    let held = u32::try_from(hypotheses.len()).ok()?;
+    let (made, kept) = translated.refutation(cx, certificate, (held, true)).ok()?;
+    (kept.len() == hypotheses.len()).then_some(made)
+}
+
+/// The checker's reading of a hole of the closed `goal` that holds
+/// `hypotheses`, terms under the locals of the goal.
+fn translated_of<'r>(
+    cx: &mut lus_core::eval::Cx<'r>,
+    levels: &mut lus_core::level::LevelGraph,
+    goal: TermId,
+    hypotheses: &[TermId],
+) -> Option<lus_core::arith::translate::Translated<'r>> {
+    use lus_core::arith::translate::{translate, translate_empty};
+    use lus_core::check::typing::{Locals, type_of};
+    use lus_core::eval::{close_body, eval_at, force_at, open_telescope};
+    use lus_core::value::{Env as CoreEnv, Value as CoreValue};
+    let goal = eval_at(cx, &CoreEnv::empty(), goal, 0).ok()?;
+    let mut locals = Locals::new(cx.region());
+    // The locals of the goal are its first binders.
+    let conclusion = match force_at(cx, goal, 0).ok()? {
+        CoreValue::Pi(closure, _) => {
+            let count = cx.store().telescope_len(closure.telescope);
+            let vars: Vec<CoreValue> = (0..count)
+                .map(|at| CoreValue::var(Lvl(locals.depth().0 + at)))
+                .collect();
+            let binders = open_telescope(cx, &closure, &vars, 0).ok()?;
+            for binder in binders {
+                locals.push_bound(binder.ty);
+            }
+            close_body(cx, &closure, &vars, 0).ok()?
+        }
+        // The head as written is read first (`lang.md` 3.1): a goal that is
+        // no function type is kept as it is, not computed.
+        _ => goal,
+    };
+    let mut read = Vec::with_capacity(hypotheses.len());
+    for term in hypotheses {
+        let ty = type_of(cx, levels, &mut locals, *term).ok()?;
+        read.push((*term, ty));
+    }
+    // The parameters of a goal of function type are hypotheses after those
+    // the hole holds, as the checker reads them (`lang.md` section 3). A
+    // `Not(P)` stays whole, as the kernel opens it, unless `P` is a `Not` or
+    // `Empty`.
+    let not = cx.signature().builtins().global(Known::PreludeNot);
+    let empty_con = cx.signature().builtins().type_con(Known::PreludeEmpty);
+    let is_not = |value: &CoreValue| match value.applied() {
+        Some((id, [inner])) if Some(id) == not => {
+            !matches!(
+                inner.applied(), Some((id, [_])) if Some(id) == not
+            ) && !matches!(inner, CoreValue::TypeCon(id, args, ..) if args.is_empty() && Some(*id) == empty_con)
+        }
+        _ => false,
+    };
+    let mut conclusion = conclusion;
+    while !is_not(&conclusion)
+        && let CoreValue::Pi(closure, _) = force_at(cx, conclusion, 0).ok()?
+    {
+        let count = cx.store().telescope_len(closure.telescope);
+        let vars: Vec<CoreValue> = (0..count)
+            .map(|at| CoreValue::var(Lvl(locals.depth().0 + at)))
+            .collect();
+        let binders = open_telescope(cx, &closure, &vars, 0).ok()?;
+        for binder in binders {
+            read.push((TermId::new(0), binder.ty));
+            locals.push_bound(binder.ty);
+        }
+        conclusion = close_body(cx, &closure, &vars, 0).ok()?;
+    }
+    let depth = locals.depth();
+    let empty = matches!(
+        force_at(cx, conclusion, 0).ok()?,
+        CoreValue::TypeCon(id, args, ..)
+            if args.is_empty() && cx.signature().builtins().type_con(Known::PreludeEmpty) == Some(id)
+    );
+    // A `Not(P)` of a `P` that states nothing is decided from the
+    // hypotheses alone.
+    if !empty
+        && is_not(&conclusion)
+        && let Ok(Err(_)) = translate(cx, levels, depth, &conclusion, &read)
+    {
+        return translate_empty(cx, levels, depth, &read).ok();
+    }
+    let made = match empty {
+        true => translate_empty(cx, levels, depth, &read).map(Ok),
+        false => translate(cx, levels, depth, &conclusion, &read),
+    };
+    made.ok()?.ok()
 }
 
 /// The place of the one term a test breaks a rule with.
@@ -669,16 +814,14 @@ impl Fx {
     /// each certificate in it with the problem the kernel reads where it is
     /// checked beside it, as the checker writes its own reading (`lang.md`
     /// 3.1). Write each certificate with [`unread`].
-    pub fn read(&self, goal: TermId, hypotheses: &[TermId], evidence: Evidence) -> Evidence {
-        let info = self.info();
-        let mut kernel = Kernel::new(&self.b.store, &self.b.signature, &info);
-        lus_kernel::arith::read(&mut kernel, goal, hypotheses, evidence)
+    pub fn read(&mut self, goal: TermId, hypotheses: &[TermId], evidence: Evidence) -> Evidence {
+        read_with_checker(&mut self.b, goal, hypotheses, evidence)
     }
 
     /// The evidence of a hole of the closed `goal` that read `hypotheses`,
     /// refuted with `certificate`, with the problem the kernel reads.
     pub fn refuted(
-        &self,
+        &mut self,
         goal: TermId,
         hypotheses: &[TermId],
         certificate: Certificate,
@@ -874,6 +1017,7 @@ fn proposition(b: &mut Builder, name: &str) -> TypeConId {
     let indices = b.telescope(&[]);
     let level = b.level();
     b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,
@@ -987,6 +1131,52 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
     }
     let branches = b.store.add_branches(&branches);
     let made = b.store.add_match(MatchData { branches, ..data });
+    let term = b.add_at(Term::Match(made), origin);
+    traced(b, term, scrutinee_ty)
+}
+
+/// The same `match` with the traces the checker writes (`lang.md` 2.6): one
+/// for each branch, and the run of the constructors it omits, found by the
+/// core's index unification against `scrutinee_ty`, the type of the
+/// scrutinee where the `match` stands. A trace names equations by number,
+/// so the type is read under any context deep enough for it.
+pub fn traced(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
+    const DEPTH: u32 = 64;
+    let Some(Term::Match(id)) = b.store.term(term) else {
+        panic!("traced takes a match");
+    };
+    let Some(data) = b.store.match_data(id) else {
+        panic!("the store does not hold that match");
+    };
+    let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
+    let mut branches = b.store.branches(data.branches).to_vec();
+    let taken: Vec<CtorId> = branches.iter().filter_map(|branch| branch.ctor).collect();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
+    let env = (0..DEPTH).fold(lus_core::value::Env::empty(), |env, level| {
+        env.push(
+            &region,
+            lus_core::value::Value::var(lus_term::ids::Lvl(level)),
+        )
+    });
+    let found = lus_core::eval::eval(&cx, &env, scrutinee_ty).and_then(|ty| {
+        lus_core::index_unify::traces_at(&mut cx, lus_term::ids::Lvl(DEPTH), &ty, &taken)
+    });
+    b.store = std::mem::take(cx.store_mut());
+    b.signature = std::mem::take(cx.signature_mut());
+    let (traces, omitted) = found.unwrap_or_else(|error| panic!("no traces: {error}"));
+    let mut traces = traces.into_iter();
+    for branch in branches.iter_mut().filter(|branch| branch.ctor.is_some()) {
+        if let Some(trace) = traces.next() {
+            branch.trace = trace;
+        }
+    }
+    let branches = b.store.add_branches(&branches);
+    let made = b.store.add_match(MatchData {
+        branches,
+        omitted,
+        ..data
+    });
     b.add_at(Term::Match(made), origin)
 }
 
@@ -1036,9 +1226,19 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                     Form::Arm(shift_from(b, at, by, cutoff), ctor, field)
                 }
                 Form::Cut(access) => Form::Cut(shift_from(b, access, by, cutoff)),
+                Form::Begin(at, access, ctor) => Form::Begin(
+                    shift_from(b, at, by, cutoff),
+                    shift_from(b, access, by, cutoff),
+                    ctor,
+                ),
                 Form::View(place, access) => Form::View(
                     shift_from(b, place, by, cutoff),
                     shift_from(b, access, by, cutoff),
+                ),
+                Form::Outer(place, field, proof) => Form::Outer(
+                    shift_from(b, place, by, cutoff),
+                    shift_from(b, field, by, cutoff),
+                    shift_from(b, proof, by, cutoff),
                 ),
                 Form::Empty(access, parts) => {
                     let access = shift_from(b, access, by, cutoff);
@@ -1047,6 +1247,10 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                 Form::Mend(content, parts) => {
                     let content = shift_from(b, content, by, cutoff);
                     Form::Mend(content, shift_list(b, parts, by, cutoff))
+                }
+                Form::At(place, values) => {
+                    let place = shift_from(b, place, by, cutoff);
+                    Form::At(place, shift_list(b, values, by, cutoff))
                 }
                 Form::Sized(list, proof) => Form::Sized(
                     shift_from(b, list, by, cutoff),
@@ -1173,6 +1377,11 @@ fn shift_telescope(
 }
 
 impl Fx {
+    /// [`traced`] on the fixture's program.
+    pub fn traced(&mut self, term: TermId, scrutinee_ty: TermId) -> TermId {
+        traced(&mut self.b, term, scrutinee_ty)
+    }
+
     /// [`with_eq`] on the fixture's program.
     pub fn with_eq(&mut self, term: TermId, scrutinee_ty: TermId) -> TermId {
         with_eq(&mut self.b, term, scrutinee_ty)

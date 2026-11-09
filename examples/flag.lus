@@ -68,11 +68,9 @@ start = tracked function (
     invariant.create(
         P = function (name) { Flag(at, flag_id) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: Cell(at, flag_id, phase, 0, written)),
         kind = .Atomic,
         fill = function () { },
         level = 1,
-        above = above,
     );
     (id = flag_id)
 };
@@ -136,7 +134,7 @@ wait = function (
     // The Stake, the Seen and the Mask are captured: each turn takes them and
     // gives them back as they were.
     loop () unbounded {
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
         // The one atomic instruction.
         (got, saw = here) = atomic.load(at, order = .Acquire);
         invariant.close(handle = shared);

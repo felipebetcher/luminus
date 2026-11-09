@@ -2,8 +2,6 @@
 //! file, linked as one binary.
 
 mod action;
-mod arith;
-mod arith_rational;
 mod class;
 mod closed;
 mod conv;

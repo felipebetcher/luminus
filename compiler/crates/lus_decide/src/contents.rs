@@ -12,7 +12,7 @@
 //! When 3.1 decides neither `Equal(i, j)` nor its negation at a read over a
 //! write, [`reach`] checks the goal twice, once under each, and it holds when
 //! both sides give the constructor it needs. A read in a goal of another
-//! shape is the value both sides give, when they give one. More than [`MAX_SPLITS`] such
+//! shape is the value both sides give, when they give one. More such than the work of a definition allows
 //! splits is a limit of the compiler, not of the language. The proof of a
 //! split is an erased `match` on `decide_natural_equal(i, j)` of the prelude, whose two
 //! branches are the two sides, each under its hypothesis ([`join`]).
@@ -38,17 +38,13 @@ use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_term::library::Known;
 use lus_term::signature::Builtins;
-use lus_term::store::{Evidence, Refutation};
+use lus_term::store::Evidence;
 use lus_term::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
 
 use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
 use crate::proof::{Reasons, Terms, computed, curry, proof, refl_at, refl_of};
 use crate::{app, apply};
-
-/// The most splits on an undecided equality one question may take
-/// (`lang.md` 3.1). Past it the answer is [`Reach::Limit`].
-pub const MAX_SPLITS: u32 = 8;
 
 /// How deep a step may ask for another normalization: a condition on a
 /// `length` normalizes that `length` first, and its own steps may ask again.
@@ -272,7 +268,7 @@ pub struct Scope<'a, 'r> {
     close: Option<Close<'a, 'r>>,
     /// What 3.1 makes of the hypotheses, when the caller reads them so.
     made: Option<Made<'r>>,
-    /// The pairs of indices of a read that took more than [`MAX_SPLITS`]
+    /// The pairs of indices of a read that took more splits than the work allowed
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
     limit: Option<Vec<(Value<'r>, Value<'r>)>>,
@@ -388,7 +384,7 @@ impl<'a, 'r> Scope<'a, 'r> {
     }
 
     /// The pairs of indices whose equality was not decided, when a read
-    /// under this scope stopped at [`MAX_SPLITS`] splits. Each pair stands
+    /// under this scope stopped where its splits spent the work allowed. Each pair stands
     /// in the scope the scope was made with.
     pub fn limit(&self) -> Option<&[(Value<'r>, Value<'r>)]> {
         self.limit.as_deref()
@@ -1355,41 +1351,33 @@ impl<'r> Run<'_, '_, 'r> {
                 }
             }
         }
-        let Decision::Proved(mut certificate) = decision else {
+        let Decision::Proved(certificate) = decision else {
             return Ok(None);
         };
         // The decided term holds the hypotheses its certificate names and no
-        // other (`lang.md` section 3): the problem is read again from those
-        // alone, and the certificate of that reading is the one it holds.
-        // Where that reading is proved by none, the first stands with all it
-        // read.
-        let named = translated.named_by(&certificate);
-        if named.len() < hypotheses.len() {
-            let kept: Vec<(TermId, Value)> = hypotheses
-                .iter()
-                .zip(0u32..)
-                .filter(|(_, at)| named.contains(at))
-                .map(|(hypothesis, _)| *hypothesis)
-                .collect();
-            if let Ok(again) = translate(self.cx, self.scope.levels, depth, goal, &kept)?
-                && let Decision::Proved(found) = decide(&again.problem, &again.goal)
-            {
-                hypotheses = kept;
-                translated = again;
-                certificate = found;
-            }
-        }
-        let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
+        // other (`lang.md` section 3), and the certificate is cut to them.
+        let held = u32::try_from(hypotheses.len()).unwrap_or(u32::MAX);
+        let (refutation, kept) = translated.refutation(self.cx, &certificate, (held, false))?;
+        let terms: Vec<TermId> = kept
+            .iter()
+            .filter_map(|at| {
+                let at = *at as usize;
+                match hypotheses.get(at) {
+                    Some((term, _)) => Some(*term),
+                    None => translated
+                        .made
+                        .get(at - hypotheses.len())
+                        .map(|(term, _)| *term),
+                }
+            })
+            .collect();
         // The caller writes its term in the scope it made, so not under the
         // binders of a split.
         if depth == self.scope.outer
             && self.scope.depth() == self.scope.outer
             && let Some(close) = self.scope.close.as_mut()
         {
-            let evidence = Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
-                certificate,
-            }));
+            let evidence = Evidence::Refuted(Box::new(refutation));
             return Ok(Some(close(
                 self.cx,
                 self.scope.levels,
@@ -1404,10 +1392,7 @@ impl<'r> Run<'_, '_, 'r> {
             depth,
             goal,
             &terms,
-            Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
-                certificate,
-            })),
+            Evidence::Refuted(Box::new(refutation)),
         )?))
     }
 
@@ -1992,6 +1977,9 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         named(cx, *hypothesis, depth.0, &mut needed)?;
     }
+    // The atoms of a certificate are terms under the same binders.
+    let mut evidence = evidence;
+    evidence.map_bound_terms(&mut |term| named(cx, term, depth.0, &mut needed).map(|()| term))?;
     for at in (0..depth.0).rev() {
         if needed.get(at as usize).copied().unwrap_or(false)
             && let Some(ty) = types.get(at as usize).copied()
@@ -2039,7 +2027,31 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         written.push(moved_proof(cx, &under, Lvl(count), *hypothesis)?);
     }
-    if count > 0 {
+    // The atoms of a certificate are moved onto the kept binders by
+    // renaming their variables, with nothing evaluated: an atom is a term
+    // as it was written, and evaluating it would compute it.
+    let mut place_of: Vec<Option<u32>> = vec![None; depth.0 as usize];
+    for (place, at) in (0u32..).zip(&kept) {
+        if let Some(slot) = place_of.get_mut(*at as usize) {
+            *slot = Some(place);
+        }
+    }
+    evidence.map_bound_terms(&mut |term| {
+        lus_core::weaken::rename(cx, term, depth, &mut |ix| {
+            let at = depth.0.checked_sub(ix.0 + 1).ok_or(CoreError::Malformed)?;
+            let place = place_of
+                .get(at as usize)
+                .copied()
+                .flatten()
+                .ok_or(CoreError::Malformed)?;
+            Ok(Ix(count - 1 - place))
+        })
+    })?;
+    // A goal of function type closed over no local is still written under
+    // a list of locals, an empty one, so that whoever checks it reads the
+    // binders of the function type as its parameters (`lang.md` section 3).
+    let function = matches!(force_at(cx, moved, 0)?, Value::Pi(..));
+    if count > 0 || function {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(
             Term::Pi(telescope, closed, PiClass::Computed),
@@ -2054,7 +2066,7 @@ fn decided<'r>(
         certificate: Some(certificate),
     });
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if count == 0 {
+    if count == 0 && !function {
         return Ok(head);
     }
     let mut args = Vec::with_capacity(kept.len());
@@ -2364,7 +2376,7 @@ pub enum Reach<'r> {
         /// The term on that side.
         normal: Normal<'r>,
     },
-    /// More than [`MAX_SPLITS`] splits: the pairs of indices whose equality
+    /// More splits than the work allowed: the pairs of indices whose equality
     /// was not decided, which the caller reports as a limit of the compiler.
     Limit {
         /// The indices of each split, the last one being the one refused.
@@ -2714,6 +2726,7 @@ fn decision_match<'r>(
             cx.store_mut()
                 .add_telescope(&[Binder::new(Name(0), ty, Written::Ghost, false)]);
         made.push(BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(branch.ctor),
             names,
             hypotheses,
@@ -2722,17 +2735,16 @@ fn decision_match<'r>(
     }
     let branches = cx.store_mut().add_branches(&made);
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(dec),
         motive_name: Name(0),
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
@@ -2770,7 +2782,9 @@ fn reach_at<'r>(
             normal,
         });
     };
-    if *splits >= MAX_SPLITS {
+    // Each split is charged to the work of the definition: a question that
+    // spends it all is answered [`Reach::Limit`] (`lang.md` 4.6).
+    if *splits >= lus_term::error::MAX_DEPTH || cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
         let mut pairs: Vec<(Value, Value)> = cases.iter().map(|(a, b, _)| (*a, *b)).collect();
         pairs.push((left, right));
         return Ok(Reach::Limit { pairs });

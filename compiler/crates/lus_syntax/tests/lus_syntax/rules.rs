@@ -1487,6 +1487,24 @@ fn as_names_the_pattern_of_a_plain_binding() {
     syntax(&in_block("a as b as c = p;"), "found `as`, expected `=`");
 }
 
+// ---- or-patterns ------------------------------------------------------------------
+
+#[test]
+fn an_or_pattern_nests_to_the_left_and_as_takes_it_whole() {
+    same(
+        &in_block("x = match n { .A | .B(y) | .C { 0 } _ { 1 } };"),
+        "(def f (lambda (body (block (let (name x) (match (name n) (branch (or (or (ctor A) (ctor B (fields (field_pat (name y))))) (ctor C)) (block (tail (number 0)))) (branch (wildcard) (block (tail (number 1))))))))))",
+    );
+    same(
+        &in_block("x = match n { .Some(.A | .B) as w { 0 } _ { 1 } };"),
+        "(def f (lambda (body (block (let (name x) (match (name n) (branch (as w (ctor Some (fields (field_pat (or (ctor A) (ctor B)))))) (block (tail (number 0)))) (branch (wildcard) (block (tail (number 1))))))))))",
+    );
+    syntax(
+        &in_block("x = match n { | .A { 0 } };"),
+        "found `|`, expected a pattern",
+    );
+}
+
 // ---- the operators -----------------------------------------------------------------
 
 /// The flat tree of `lhs operation rhs`.
@@ -1536,12 +1554,13 @@ fn every_operator_is_read() {
 #[test]
 fn no_operator_of_bits_is_read() {
     // The operations of bits are functions of `fixed_integers.lus` (`lang.md`
-    // 2.12): `&`, `^` and `|` start no token, and `<<` and `>>` are two `<` and
-    // two `>`.
-    for op in ["&", "^", "|"] {
+    // 2.12): `&` and `^` start no token, `|` is the token of an or-pattern
+    // and no operator, and `<<` and `>>` are two `<` and two `>`.
+    for op in ["&", "^"] {
         let only = only_error(&format!("x = a {op} b;"));
         assert_eq!(only.code, codes::CHARACTER_STARTS_NO_TOKEN, "{op}");
     }
+    syntax("x = a | b;", "found `|`, expected `;`");
     syntax("x = a << b;", "found `<`, expected an expression");
     syntax("x = a >> b;", "found `>`, expected an expression");
 }

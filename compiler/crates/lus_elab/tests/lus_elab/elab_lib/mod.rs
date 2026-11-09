@@ -315,6 +315,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let level = ctx.fresh_level();
     let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
     let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: empty,
         own_indices: empty,
@@ -391,6 +392,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     let level = ctx.fresh_level();
     let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
     let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: empty,
         own_indices: empty,

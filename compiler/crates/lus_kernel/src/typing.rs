@@ -3255,8 +3255,11 @@ fn app_type<S: Terms>(
                 let checked = check(kernel, &arg_cx, arg, &expected);
                 // Where it stands erased, in the type of a token or of a
                 // fact stated of one, the address of a cell of a some-type
-                // stands at the full type a move or a view took it to
-                // (`lang.md` 2.10).
+                // stands at the full type its binder names (`lang.md` 2.10).
+                // The checker writes `At` with the values where it reads
+                // such an address; one that unification put in an erased
+                // argument carries none yet, and they are read off the type
+                // here (`compiler.md` 4.1).
                 if checked.is_err()
                     && !(arg_cx.position() == Position::Erased
                         && forms::full_address(kernel, &arg_cx, arg, &expected)?)
@@ -3332,18 +3335,16 @@ fn app_type<S: Terms>(
     }
     if let Some(id) = hole {
         let at = place(kernel, fun);
-        // A certificate is checked once over the binders of its goal; one
-        // that holds only with what the site refined is read there. What
-        // `readings_of` collects is the reading at the site.
-        crate::bound::as_they_are(kernel, |kernel| {
-            let once = kernel.readings.is_none()
-                && arith::is_certificate(kernel, id)
-                && arith::check_once(kernel, id, at).is_ok();
-            match once {
-                true => Ok(()),
-                false => arith::check_evidence_at(kernel, cx, id, &values, at),
-            }
-        })?;
+        // Every evidence is checked once, over the binders of its goal.
+        // Evidence that holds only with what the site defines, a local
+        // bound to the value of a statement before it, or what a branch on a
+        // call refined, is read there: the checker does not yet close a hole
+        // over those definitions.
+        let once =
+            crate::bound::as_they_are(kernel, |kernel| arith::check_once(kernel, id, at).is_ok());
+        if !once {
+            arith::check_evidence_at(kernel, cx, id, &values, at)?;
+        }
     }
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
@@ -4679,7 +4680,7 @@ pub(crate) struct Scopes {
     /// read instead of run, and the `match`es checked against a sort. The
     /// tree holds what was found under these, and is emptied when one of
     /// them changes.
-    under: Option<(GlobalId, bool, bool, BTreeMap<MatchId, SortClass>)>,
+    under: Option<(GlobalId, bool, BTreeMap<MatchId, SortClass>)>,
     /// The node under each node and one more binder.
     children: FxMap<(usize, Binder), usize>,
     /// The context of each node, the root first.
@@ -4689,10 +4690,9 @@ pub(crate) struct Scopes {
 impl Scopes {
     /// True when the tree holds what was found under the state of `kernel`.
     fn holds<S: Terms>(&self, kernel: &Kernel<'_, S>) -> bool {
-        matches!(&self.under, Some((global, in_evidence, reading, sorts))
+        matches!(&self.under, Some((global, in_evidence, sorts))
             if *global == kernel.global
                 && *in_evidence == (kernel.in_evidence > 0)
-                && *reading == kernel.readings.is_some()
                 && *sorts == kernel.sorts_asked)
     }
 
@@ -4727,7 +4727,6 @@ fn open_scope<S: Terms>(
         let under = (
             kernel.global,
             kernel.in_evidence > 0,
-            kernel.readings.is_some(),
             kernel.sorts_asked.clone(),
         );
         kernel.scopes = Scopes {
@@ -4875,6 +4874,9 @@ fn check_type_con_parts<S: Terms>(
     {
         return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
     }
+    // Which pairs of constructors may meet, which the layout reads
+    // (`lang.md` 3.3).
+    crate::size::check_tags(kernel, id)?;
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,

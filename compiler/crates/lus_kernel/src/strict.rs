@@ -1009,14 +1009,23 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     return Err(self.malformed(at));
                 };
                 let ty = self.lazy(&env, data.ty)?;
-                // The cut of a record gives the pieces its binding names.
-                if let Some(Term::Form(form)) = store.term(data.value)
-                    && let Some(Form::Cut(_)) = store.form(form)
-                {
-                    return match self.cut_record(&ty, at)? {
-                        Some(pieces) => Ok(Next::Go(Control::Eval(data.body, env.push(pieces)))),
-                        None => Ok(Next::Stuck(Stuck::Other)),
+                // The cut of a record gives the pieces its binding names, and
+                // so does the start of a constructor in an empty cell, once
+                // the cell holds that constructor with every field empty.
+                if let Some(Term::Form(form)) = store.term(data.value) {
+                    let cut = match store.form(form) {
+                        Some(Form::Cut(_)) => Some(self.cut_record(&ty, at)?),
+                        Some(Form::Begin(_, _, ctor)) => Some(self.begin_record(&ty, ctor, at)?),
+                        _ => None,
                     };
+                    if let Some(cut) = cut {
+                        return match cut {
+                            Some(pieces) => {
+                                Ok(Next::Go(Control::Eval(data.body, env.push(pieces))))
+                            }
+                            None => Ok(Next::Stuck(Stuck::Other)),
+                        };
+                    }
                 }
                 // A call that is no term runs where it is written, whatever
                 // it gives (`lang.md` 2.15): an action, and a loop that is
@@ -1117,8 +1126,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 Some(Form::Cell(_)) => return self.cell(at),
                 Some(Form::End(frame, _)) => return self.end(frame, &env, at),
                 Some(Form::Mend(_, parts)) => return self.mend_record(parts, &env, at),
-                // A cut stands where a binding names its pieces.
-                Some(Form::Cut(_)) => return Ok(Next::Stuck(Stuck::Other)),
+                // A cut and a start stand where a binding names their pieces.
+                Some(Form::Cut(_) | Form::Begin(..)) => return Ok(Next::Stuck(Stuck::Other)),
                 Some(_) => Control::Return(self.lazy(&env, term)?),
                 None => return Err(self.malformed(at)),
             },

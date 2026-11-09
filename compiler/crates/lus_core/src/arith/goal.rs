@@ -29,17 +29,26 @@ pub enum Order {
     PartLessOrEqual,
     /// `PartLess(p, q)`.
     PartLess,
+    /// `RationalLessOrEqual(x, y)`.
+    RationalLessOrEqual,
+    /// `RationalLess(x, y)`.
+    RationalLess,
 }
 
 impl Order {
-    /// The six orders with the name each is.
-    const KNOWN: [(Order, Known); 6] = [
+    /// The eight orders with the name each is.
+    const KNOWN: [(Order, Known); 8] = [
         (Order::NaturalLessOrEqual, Known::PreludeNaturalLessOrEqual),
         (Order::NaturalLess, Known::PreludeNaturalLess),
         (Order::IntegerLessOrEqual, Known::PreludeIntegerLessOrEqual),
         (Order::IntegerLess, Known::PreludeIntegerLess),
         (Order::PartLessOrEqual, Known::MemoryPartLessOrEqual),
         (Order::PartLess, Known::MemoryPartLess),
+        (
+            Order::RationalLessOrEqual,
+            Known::RationalsRationalLessOrEqual,
+        ),
+        (Order::RationalLess, Known::RationalsRationalLess),
     ];
 
     /// The order a global is, if it is one.
@@ -58,7 +67,7 @@ impl Order {
     pub fn is_strict(self) -> bool {
         matches!(
             self,
-            Order::NaturalLess | Order::IntegerLess | Order::PartLess
+            Order::NaturalLess | Order::IntegerLess | Order::PartLess | Order::RationalLess
         )
     }
 }
@@ -205,6 +214,8 @@ fn generic_order<'r>(
         [Order::IntegerLess, Order::IntegerLessOrEqual]
     } else if builtins.type_con(Known::MemoryPart) == Some(number) {
         [Order::PartLess, Order::PartLessOrEqual]
+    } else if builtins.type_con(Known::RationalsRational) == Some(number) {
+        [Order::RationalLess, Order::RationalLessOrEqual]
     } else {
         return Ok(None);
     };

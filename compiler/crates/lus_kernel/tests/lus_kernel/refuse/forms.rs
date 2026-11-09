@@ -204,7 +204,8 @@ pub fn ghost(name: &str, ty: E) -> Param<'_> {
 /// writes the one the kernel reads.
 pub fn unread(certificate: lus_term::arith::certificate::Certificate) -> Evidence {
     Evidence::Refuted(Box::new(lus_term::store::Refutation {
-        problem: Default::default(),
+        atoms: Vec::new(),
+        sources: Vec::new(),
         certificate,
     }))
 }
@@ -527,7 +528,8 @@ impl Fm {
                     let same = self.c.b.erased("#same", fact);
                     matched = self.c.b.with_hypotheses(matched, number, &[same]);
                 }
-                matched
+                let ty = self.term(scope, ty);
+                crate::fixture::traced(&mut self.c.b, matched, ty)
             }
             E::Fields(scrutinee, motive, names, body) => {
                 let scrutinee = self.term(scope, scrutinee);
@@ -649,8 +651,9 @@ impl Fm {
         call(E::Global(self.c.access), &[ty, at, content, part])
     }
 
-    /// `Shell(ty, at, content, part, taken)`, with `taken` the `List` of
-    /// `.Piece(T, x)` of each pair `(T, x)` in order.
+    /// `Shell(ty, at, content, part, taken, .None)`, with `taken` the `List`
+    /// of `.Piece(T, x)` of each pair `(T, x)` in order, keeping no
+    /// constructor beside its content.
     pub fn shell(&self, ty: E, at: E, content: E, part: E, taken: &[(E, E)]) -> E {
         let piece = E::Con(self.c.piece);
         let nil = call(E::Ctor(self.c.nil), std::slice::from_ref(&piece));
@@ -658,7 +661,11 @@ impl Fm {
             let head = call(E::Ctor(self.c.piece_of), &[token_ty.clone(), token.clone()]);
             call(E::Ctor(self.c.cons), &[piece.clone(), head, rest])
         });
-        call(E::Global(self.c.shell), &[ty, at, content, part, taken])
+        let kept = call(E::Ctor(self.c.option_none), &[E::Con(self.c.nat)]);
+        call(
+            E::Global(self.c.shell),
+            &[ty, at, content, part, taken, kept],
+        )
     }
 
     /// `Equal(ty, left, right)`.
@@ -794,12 +801,9 @@ impl Fm {
             [] => goal,
             binders => self.c.b.pi(binders, goal),
         };
-        // Each certificate gets the problem the kernel reads beside it.
-        let evidence = {
-            let info = self.info();
-            let mut kernel = lus_kernel::Kernel::new(&self.c.b.store, &self.c.b.signature, &info);
-            lus_kernel::arith::read(&mut kernel, goal, &hypotheses, evidence)
-        };
+        // Each certificate gets the atoms and the sources the checker reads.
+        let evidence =
+            super::fixture::read_with_checker(&mut self.c.b, goal, &hypotheses, evidence);
         let hypotheses = self.c.b.store.add_terms(&hypotheses);
         let certificate = Some(self.c.b.store.add_evidence(evidence));
         let id = self.c.b.store.add_decided(DecidedData {

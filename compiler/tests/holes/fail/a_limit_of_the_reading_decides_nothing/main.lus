@@ -3,27 +3,31 @@
 // past a limit: the hole is not decided, with a note that says which limit
 // bit, and no counterexample.
 
-(Natural, Equal, List) = std.prelude;
+(Natural, Equal, List, Unit, truncated_difference) = std.prelude;
 
-// The fact is a field of a field of a field of a field: a path is read three
-// fields deep.
-public Four = type (limit: Natural) { public Four(fits: 5 <= limit) };
-public Three = type (limit: Natural) { public Three(down: Four(limit)) };
-public Two = type (limit: Natural) { public Two(down: Three(limit)) };
-public One = type (limit: Natural) { public One(down: Two(limit)) };
+// A path through records goes as deep as the checker goes, and stops
+// there: `Tower` holds itself at the next depth, and only at depth 20000
+// does it say the fact.
+public Says = function (limit: Natural, depth: Natural) -> Type {
+    match truncated_difference(20000, depth) {
+        .Zero { 5 <= limit }
+        .Successor(_) { Unit }
+    }
+};
 
-past_the_fields = function (limit: Natural = _, box: One(limit)) -> 5 <= limit {
+public Tower = ghost type (limit: Natural, depth: Natural) {
+    public Tower(says: Says(limit, depth), up: Self(limit, .Successor(depth))),
+};
+
+past_the_fields = function (limit: Natural = _, box: ghost Tower(limit, 0)) -> 5 <= limit {
     _   //~ ERROR LUS9002
 };
 
-// Four fields deep there are only numbers, so the limit cut no fact, and a
-// goal that is false is refuted as it is anywhere.
-public Plain = type { public Plain(count: u64) };
-public Wrap3 = type { public Wrap3(down: Plain) };
-public Wrap2 = type { public Wrap2(down: Wrap3) };
-public Wrap1 = type { public Wrap1(down: Wrap2) };
+// Past the same stop there are only numbers, so the limit cut no fact, and
+// a goal that is false is refuted as it is anywhere.
+public Counts = ghost type { public Counts(count: Natural, up: Self) };
 
-only_numbers_past_the_fields = function (limit: Natural, box: Wrap1) -> 5 <= limit {
+only_numbers_past_the_fields = function (limit: Natural, box: Counts) -> 5 <= limit {
     _   //~ ERROR LUS3001
 };
 

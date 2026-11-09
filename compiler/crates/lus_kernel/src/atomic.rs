@@ -1053,7 +1053,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         match ty.kind() {
             ValueKind::TypeCon(..) => {
                 let matching::Reached { ctors, params } =
-                    matching::reached(self.kernel, cx, &data, &ty, at)?;
+                    matching::reached(self.kernel, &data, &ty, at)?;
                 fitting = ctors.len();
                 for branch in &branches {
                     let Some(ctor) = branch.ctor else {

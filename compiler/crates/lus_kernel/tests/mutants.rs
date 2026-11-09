@@ -3175,6 +3175,8 @@ fn a_solved_branch_given_its_index_equations_is_refused() {
         nat,
         &[(at_zero, zero_body), (at_succ, k_body)],
     );
+    let c_here = fixture::shift(&mut fx.b, c_ty, 1);
+    let matched = fx.traced(matched, c_here);
     // The type of the scrutinee in each branch is read under what the
     // branch solved: `Count(zero)`, `Count(successor(k))`.
     let zero = fx.ctor(fx.zero);

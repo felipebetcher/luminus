@@ -337,12 +337,19 @@ fn a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables()
             "a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables_{name}"
         )));
         assert_eq!(codes(&out), none(), "{name}");
-        // A product of two variables is one atom, which nothing bounds.
+        // A product of two variables is read as their product, and the
+        // facts of products decide neither that it fits nor that it does
+        // not: the hole is not decided (`lang.md` 3.1).
         let two = run(&lus_testkit::program!(&format!(
             "a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables_{name}_2"
         )));
-        assert_eq!(two.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(two.field("goal"), vec!["Fits(Product, a, b)"], "{name}");
+        assert_eq!(two.codes(), vec!["LUS3008"], "{name}");
+        // The goal shown is the half of `Fits` that is not decided.
+        let goal = two.field("goal");
+        assert!(
+            goal.iter().all(|goal| goal.ends_with("(Product, a, b)")),
+            "{name}: {goal:?}"
+        );
     }
 }
 

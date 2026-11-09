@@ -25,7 +25,7 @@
 
 mod rename;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_against, convert_in};
@@ -386,20 +386,27 @@ pub struct Unifier<'r> {
     /// would otherwise lose an equation that does not hold, and the value
     /// would stand at its place with no cast (`lang.md` 3.4).
     failed: Option<Box<Mismatch<'r>>>,
-    /// The metas that stand for a value the source wrote whose term is put
-    /// off: a cast of `lang.md` 3.4 that waits, or a literal whose type
-    /// waits (2.11). Another equation that gave one a value would put that
-    /// value where the source wrote its own. It is shared with the copies a
-    /// checkpoint takes, and copied only where a meta goes in or out while
-    /// one holds it.
-    reserved: Rc<BTreeSet<MetaId>>,
-    /// The holes of a goal the checker decides (`lang.md` 3.1): the search
-    /// fills them, at their site or at the end. An unknown that only stands
-    /// for an entry, as the one a call makes for each binder, takes the hole
-    /// as its value, so the hole stays open for the search and is not made
-    /// the copy of an unknown no search decides. Shared with the copies a
-    /// checkpoint takes, as `reserved` is.
-    searched: Rc<BTreeSet<MetaId>>,
+    /// What some metas stand for, which changes how an equation solves
+    /// them ([`MetaKind`]). It is shared with the copies a checkpoint
+    /// takes, and copied only where a meta goes in or out while one holds
+    /// it.
+    kinds: Rc<BTreeMap<MetaId, MetaKind>>,
+}
+
+/// What a meta stands for, where an equation does not solve it as any other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MetaKind {
+    /// A value the source wrote whose term is put off: a cast of `lang.md`
+    /// 3.4 that waits, or a literal whose type waits (2.11). Another
+    /// equation that gave it a value would put that value where the source
+    /// wrote its own, so no comparison solves it.
+    Reserved,
+    /// The hole of a goal the checker decides (`lang.md` 3.1): the search
+    /// fills it, at its site or at the end. An unknown that only stands for
+    /// an entry, as the one a call makes for each binder, takes the hole as
+    /// its value, so the hole stays open for the search and is not made the
+    /// copy of an unknown no search decides.
+    Searched,
 }
 
 impl<'r> Unifier<'r> {
@@ -428,8 +435,7 @@ impl<'r> Unifier<'r> {
             runtime: Rc::default(),
             reported: Vec::new(),
             failed: None,
-            reserved: Rc::default(),
-            searched: Rc::default(),
+            kinds: Rc::default(),
         }
     }
 
@@ -450,8 +456,7 @@ impl<'r> Unifier<'r> {
         self.runtime = Rc::default();
         self.reported.clear();
         self.failed = None;
-        self.reserved = Rc::default();
-        self.searched = Rc::default();
+        self.kinds = Rc::default();
     }
 
     /// Notes where a `Runtime` meta was made. The elaborator calls this for
@@ -557,7 +562,7 @@ impl<'r> Unifier<'r> {
         };
         let mut equation = equation;
         self.made = None;
-        let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
+        let mut solver = Solver::new(&self.runtime, &self.kinds);
         Read::begin(cx);
         let answer = equation.convert(cx, levels, &mut solver);
         let answer = answer.inspect_err(|_| {
@@ -571,8 +576,7 @@ impl<'r> Unifier<'r> {
             }
             Conv::Stuck(_) => {
                 equation.read = Some(Read::end(cx, levels));
-                self.made = Some(equation.mark);
-                self.postponed.push(equation);
+                return self.wait(cx, levels, equation, solved);
             }
             Conv::Different {
                 left,
@@ -590,8 +594,7 @@ impl<'r> Unifier<'r> {
                 let read = Read::end(cx, levels);
                 if waits? {
                     equation.read = Some(read);
-                    self.made = Some(equation.mark);
-                    self.postponed.push(equation);
+                    return self.wait(cx, levels, equation, solved);
                 } else {
                     return Err(UnifyError::Mismatch(equation.mismatch(Some(found))));
                 }
@@ -603,6 +606,86 @@ impl<'r> Unifier<'r> {
             self.round(cx, levels)?;
         }
         Ok(())
+    }
+
+    /// Keeps an equation that waits. One between two stuck calls of one
+    /// function whose unknowns are all erased first compares the two calls
+    /// argument by argument, first-order (`lang.md` 2.3): where every pair of
+    /// arguments is equal, solving what it meets, the equation holds by
+    /// those solutions, before anything later fixes an unknown of it
+    /// another way. Where a pair is not, every solution the attempt made is
+    /// taken back and the equation waits as it is.
+    fn wait(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        equation: Postponed<'r>,
+        solved: bool,
+    ) -> Result<(), UnifyError<'r>> {
+        if let Some(parts) = pinned_parts(cx, &equation)?
+            && self.first_order(cx, levels, &equation, &parts)?
+        {
+            self.made = None;
+            return Ok(self.round(cx, levels)?);
+        }
+        self.made = Some(equation.mark);
+        self.postponed.push(equation);
+        if solved {
+            self.round(cx, levels)?;
+        }
+        Ok(())
+    }
+
+    /// Whether each pair of `parts` converts, the solutions found kept. Where
+    /// one does not, nothing the attempt solved or joined is kept.
+    fn first_order(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        equation: &Postponed<'r>,
+        parts: &[(Value<'r>, Value<'r>)],
+    ) -> Result<bool, UnifyError<'r>> {
+        let metas = cx.metas_mut().mark();
+        let graph = levels.mark();
+        let mut owed = Vec::new();
+        let mut holds = true;
+        for (left, right) in parts {
+            let part = Postponed {
+                mark: equation.mark,
+                held: equation.held,
+                cumulative: false,
+                at: equation.at.clone(),
+                left: *left,
+                right: *right,
+                types: Rc::clone(&equation.types),
+                defs: equation.defs.clone(),
+                metas: Vec::new(),
+                read: None,
+            };
+            let mut solver = Solver::new(&self.runtime, &self.kinds);
+            Read::begin(cx);
+            let answer = part.convert(cx, levels, &mut solver);
+            let _ = Read::end(cx, levels);
+            match answer {
+                Ok(Conv::Equal) => owed.extend(solver.owed),
+                Ok(_) => {
+                    holds = false;
+                    break;
+                }
+                Err(error) => {
+                    cx.metas_mut().rewind(metas);
+                    levels.rewind(graph);
+                    return Err(error.into());
+                }
+            }
+        }
+        if !holds {
+            cx.metas_mut().rewind(metas);
+            levels.rewind(graph);
+            return Ok(false);
+        }
+        owe_levels(cx, levels, &owed)?;
+        Ok(true)
     }
 
     /// Solves an unknown that stands in its own scope with a term written
@@ -638,7 +721,7 @@ impl<'r> Unifier<'r> {
         if !spine.is_empty()
             || cx.metas().lookup(meta).is_some()
             || cx.metas().has_solution(meta)
-            || !Solver::new(&self.runtime, &self.reserved, &self.searched).may_solve(cx, meta)
+            || !Solver::new(&self.runtime, &self.kinds).may_solve(cx, meta)
         {
             return Ok(false);
         }
@@ -760,7 +843,7 @@ impl<'r> Unifier<'r> {
             // the source wrote goes in there, and one still out is reported.
             if cx.metas().is_solved(meta)
                 || cx.metas().mode(meta) != Some(MetaMode::Erased)
-                || self.reserved.contains(&meta)
+                || self.is_reserved(meta)
             {
                 continue;
             }
@@ -868,7 +951,7 @@ impl<'r> Unifier<'r> {
     ///
     /// `crate::ctx::Ctx::fresh_put_off_meta`.
     pub fn reserve(&mut self, meta: MetaId) {
-        Rc::make_mut(&mut self.reserved).insert(meta);
+        Rc::make_mut(&mut self.kinds).insert(meta, MetaKind::Reserved);
     }
 
     /// Gives a reserved meta back to the comparisons: the value it stood for
@@ -883,8 +966,8 @@ impl<'r> Unifier<'r> {
     ///
     /// `crate::ctx::Ctx::solve_for`.
     pub fn unreserve(&mut self, meta: MetaId) {
-        if self.reserved.contains(&meta) {
-            Rc::make_mut(&mut self.reserved).remove(&meta);
+        if self.is_reserved(meta) {
+            Rc::make_mut(&mut self.kinds).remove(&meta);
         }
     }
 
@@ -900,7 +983,9 @@ impl<'r> Unifier<'r> {
     ///
     /// `crate::ctx::Ctx::note_hole_site`.
     pub fn note_searched(&mut self, meta: MetaId) {
-        Rc::make_mut(&mut self.searched).insert(meta);
+        Rc::make_mut(&mut self.kinds)
+            .entry(meta)
+            .or_insert(MetaKind::Searched);
     }
 
     /// Whether a meta stands for a value put off, which nothing but that
@@ -914,7 +999,7 @@ impl<'r> Unifier<'r> {
     ///
     /// `crate::ctx::Ctx::decide_hole_turns`.
     pub fn is_reserved(&self, meta: MetaId) -> bool {
-        self.reserved.contains(&meta)
+        self.kinds.get(&meta) == Some(&MetaKind::Reserved)
     }
 
     /// Takes back one equation that waits.
@@ -1078,7 +1163,7 @@ impl<'r> Unifier<'r> {
                     continue;
                 }
                 let held = equation.held;
-                let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
+                let mut solver = Solver::new(&self.runtime, &self.kinds);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
                 let answer = equation.convert(cx, levels, &mut solver);
@@ -1397,11 +1482,10 @@ struct Solver<'a, 'r> {
     solved: bool,
     /// Where each `Runtime` meta of the definition was made.
     runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
-    /// The metas that stand for a value put off, which no comparison solves.
-    reserved: &'a BTreeSet<MetaId>,
-    /// The holes the search decides, which an equation with another unknown
-    /// leaves open.
-    searched: &'a BTreeSet<MetaId>,
+    /// What some metas stand for: a value put off, which no comparison
+    /// solves, or a hole the search decides, which an equation with another
+    /// unknown leaves open.
+    kinds: &'a BTreeMap<MetaId, MetaKind>,
     /// Each meta this run solved, with the use that solved it: what
     /// [`owe_levels`] reads once the comparison is over.
     owed: Vec<(MetaId, Origin)>,
@@ -1411,14 +1495,12 @@ impl<'a, 'r> Solver<'a, 'r> {
     /// A handler that has solved nothing yet.
     fn new(
         runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
-        reserved: &'a BTreeSet<MetaId>,
-        searched: &'a BTreeSet<MetaId>,
+        kinds: &'a BTreeMap<MetaId, MetaKind>,
     ) -> Solver<'a, 'r> {
         Solver {
             solved: false,
             runtime,
-            reserved,
-            searched,
+            kinds,
             owed: Vec::new(),
         }
     }
@@ -1433,7 +1515,7 @@ impl<'a, 'r> Solver<'a, 'r> {
     /// fine and entering one is not. One nobody announced may only when no
     /// definition is in force at all.
     fn may_solve(&self, cx: &Cx<'r>, meta: MetaId) -> bool {
-        if self.reserved.contains(&meta) {
+        if self.kinds.get(&meta) == Some(&MetaKind::Reserved) {
             return false;
         }
         if cx.metas().mode(meta) != Some(MetaMode::Runtime) {
@@ -1590,8 +1672,9 @@ impl<'r> FlexHandler<'r> for Solver<'_, 'r> {
             && let Some(other_pattern) = pattern_of(cx, *other_meta, other_spine)?
         {
             let theirs = (*other_meta, other_pattern, Value::Flex(meta, *spine));
-            let mine_searched = self.searched.contains(&meta);
-            let theirs_first = match mine_searched == self.searched.contains(other_meta) {
+            let searched = |id: &MetaId| self.kinds.get(id) == Some(&MetaKind::Searched);
+            let mine_searched = searched(&meta);
+            let theirs_first = match mine_searched == searched(other_meta) {
                 true => other_meta.index() > meta.index(),
                 false => mine_searched,
             };
@@ -1809,8 +1892,8 @@ mod tests {
         let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::integer(IntegerType::U64, 0));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
-        let none = BTreeSet::new();
-        let mut solver = Solver::new(&nowhere, &none, &none);
+        let none = BTreeMap::new();
+        let mut solver = Solver::new(&nowhere, &none);
         let at = ConvAt {
             depth: Lvl(0),
             mode: ConvMode::Full,
@@ -1849,8 +1932,8 @@ mod tests {
         let ty = Value::own_type_con(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
-        let none = BTreeSet::new();
-        let mut solver = Solver::new(&nowhere, &none, &none);
+        let none = BTreeMap::new();
+        let mut solver = Solver::new(&nowhere, &none);
         let at = ConvAt {
             depth: Lvl(1),
             mode: ConvMode::Full,

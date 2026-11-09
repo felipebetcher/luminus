@@ -20,11 +20,10 @@ keep = tracked function (
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Inside(at, id) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: SequentialCell(at, id, 0)),
         kind = .Atomic,
         fill = function () { },
+        Kept = (cell: SequentialCell(at, id, 0)),
         level = 1,
-        above = above,
     );
     (name = made, shared = fact)
 };

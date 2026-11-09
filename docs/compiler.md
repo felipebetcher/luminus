@@ -25,8 +25,8 @@ of our own where one exists, and a module with unsafe is run under Miri
 | A cache of checking, by content, for every process of the machine | What a check made is kept in a store of this compiler (`lus_cache`), each part under a key of what it is and with a record of what it read, and a later check takes a part whose reads read the same. The phases stay as they are: a part taken is what the phase would have made. Section 3.10 |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
-| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
-| The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
+| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_kernel::certificate`, which the checker calls too: one checker, in the kernel, which calls nothing above it. |
+| The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns. In the goal's component it tries the facts over the goal's own unknowns first, and the whole component where those do not refute it | `lang.md` 3.1 promises two outcomes for a problem with no product, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. A proof from fewer facts is a proof, and a goal among many facts that reach it only through others is refuted by its neighbours. The certificate does not name the search, so the search can be replaced. |
 | The checker knows the library by name | `Natural`, `Equal`, `Pointer`, `Access` and the rest are definitions of `std/`. `lus_term::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
@@ -59,7 +59,7 @@ asks every question of the checked program of the kernel (section 3.6).
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
 | `lus_term` | The data of the core: ids, terms, the store and its readers (`Terms`, `StoreCopy`), the signature with `Builtins` and what it holds (the level context of each block, the formula of a class, the index of the rules of computation), the table of the names of the library (`library`), the children of a term (`children`), what a read notes (`read_set`), the tables the passes fill (`check::CheckInfo`, `check::Kind`), the formats of a problem and a certificate of 3.1 (`arith`), and the names of the integer and float types and operations. It evaluates nothing and searches nothing | `lus_image`, `num-bigint`, `hashbrown` |
-| `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
+| `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `lus_term`, `num-bigint` |
 | `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes, makes every diagnostic of the checker and of the kernel (`kernel`), and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_kernel`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
@@ -97,7 +97,8 @@ The kernel shares all of `lus_term` and nothing else of the checker:
   under, `read_set`, what a read notes for the cache, and
   `library::Known` with `Found`, the names of the library;
 - the format of a problem and of a certificate: `arith::problem`,
-  `arith::linear`, `arith::rational`, `arith::certificate`;
+  `arith::linear`, `arith::rational`, `arith::certificate`, and the atoms and
+  sources a certificate reads, `arith::read`;
 - the names of the integer and float types and operations:
   `integer::IntegerType`, `Sign`, `Width`, `Operation`, `Named`,
   `float::Precision`, `FloatOp`;
@@ -105,9 +106,11 @@ The kernel shares all of `lus_term` and nothing else of the checker:
 
 It does not read `lus_core`'s values, evaluation, conversion, quoting,
 metavariables, level graph, class computation, index unification, strict
-evaluator, translation of arithmetic, checker of certificates, layout,
-`depth`, `objective`, or any pass of `check/`. It has its own of each,
-written from `lang.md` and not from the pass of `lus_core` it mirrors. It
+evaluator, translation of arithmetic, layout, `depth`, `objective`, or any
+pass of `check/`. It has its own of each, written from `lang.md` and not
+from the pass of `lus_core` it mirrors, but for the translation of
+arithmetic, which it does not need: a certificate holds its readings
+(section 3.5). It
 has no rule for `Filled`, `NoSize`, `Valid` or `Kept`: those are
 definitions of the library, and a proof of one is a term it types.
 
@@ -290,6 +293,33 @@ a scope entered again, a new definition) or a use is taken back, the index
 is made again at the next read. A read for an error still goes over every
 local.
 
+**The rows of a `match`** (`matching::rows`, `lang.md` 2.6). A `match`
+with an or-pattern, or with a row that tests inside a field followed by a
+row that takes the same constructor, goes through two passes over its rows;
+any other is elaborated one level at a time as before. A row is the
+patterns it still has to test, each on a column: the scrutinee, or a field
+a split opened. The plan opens the tree without elaborating a body: it
+counts the leaves of each row, keeps the first value no row takes, and,
+for each row, the names it binds with their types at its first leaf, written
+at the depth of the `Match` under the names before them. Then the body of
+each row with two leaves or more is elaborated once, at that depth, with
+the names as `Bound` locals and against the motive at the scrutinee as it
+is, and the build makes the tree: each split is a `walk` of its own, a
+branch for each constructor a row names, with its fields as locals no
+source name reaches, and the catch-all for the rest. A leaf of a row
+reached once binds its names as `as` binds one and elaborates the body
+there; a leaf of a shared row is a copy of the elaborated body, `Let`s of
+the names around it renamed past the locals of the leaf, after a check
+that each name has the type the body was checked with. The copies are kept
+on `Ctx` (`note_join`) and, once the body is zonked, found again in it
+(`matching::joins_after`) and written to `CheckInfo::joins`. The
+hypotheses of a shared row (`rows::hypotheses`) are its parameters before
+its names: the plan asks each one quietly at every leaf of the row, inside a
+`probe`, and keeps those every leaf proves; the copy binds the proof the
+leaf asks again. A split whose first catch-all row is done and has
+hypotheses gives each constructor that fits a branch of its own
+(`rows::each_constructor`), in the plan and in the build alike.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on
@@ -317,6 +347,24 @@ made alone, and kept when it is such an end (`memory::end_cells`).
 statement, as a move is written. Nothing is assumed that the library does
 not declare.
 
+**Problems that wait.** A problem that needs an unknown solved waits on
+it (`Ctx::wait_on`), as Agda postpones a constraint on a meta and Lean a
+problem until `synthesizeSyntheticMVars`. It names its blockers, the
+unknowns that wake it, and the statement it waits on. `Ctx::settle_waiting`
+tries again each problem one of whose blockers is solved where a statement
+settles its requests; a problem tried may wait again on what is still open.
+Where the next statement of the block starts, or the block ends, each
+problem of that statement takes its default, and where the definition ends
+each one left does. Where a question is stuck on an unknown, every problem
+takes its default and the question is asked again, as Lean takes its
+default instances: today a `match` that cannot tell which constructors fit
+(`matching::probe`). A checkpoint keeps the list whole, so a problem
+undone is no longer in it. The one problem today is an erased field of a
+mend that waits for the statement after it (`lang.md` 2.10): woken, it is
+what that statement fixed, and its default is the field of the shell. The
+mend is then decided and checked where it stands, once its body is
+elaborated (`moves::checked_after`).
+
 **The end of a definition.** `top::define` ends a definition in this order.
 Steps 2 to 7 are `Ctx::end_of_definition`.
 
@@ -325,11 +373,15 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
    call of a function the checker runs that waited is run. What it runs
    never reads a proof. One stuck only on a key stays as it is written, and
    each instance computes it.
-2. The last requests for tokens are asked.
+2. The last requests for tokens are asked, and a problem that waits on an
+   unknown takes its default.
 3. A literal whose type still waits is typed by what the definition fixed,
    or is LUS2002.
 4. The equations that wait are tried again, and the pinned step of 2.3 is
-   taken.
+   taken. An equation the step applies to was tried first-order already
+   when it came to wait (`Unifier::wait`): its arguments were compared
+   pairwise under a mark of the metas and the level graph, and kept only
+   where every pair converted.
 5. The casts that waited are settled.
 6. A measure is searched for each recursion that owes one
    (`measure_search::run`).
@@ -410,7 +462,7 @@ no counterexample (`holes.rs` `not_decided`).
 
 | Goal | Procedure | Evidence |
 |---|---|---|
-| `NaturalLessOrEqual`, `NaturalLess`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
+| `NaturalLessOrEqual`, `NaturalLess`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the atoms and the sources; `lus_decide::omega`, `fourier` and `products` search | the certificate with its atoms and sources (3.5) |
 | `Equal(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `transitivity`, `symmetry` and `congruence` |
 | `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
@@ -429,8 +481,9 @@ bound of an address, is a hole of 3.1 inside the term.
 The translation of 3.1 is exact or weaker than the truth: a term it does not
 interpret is an unknown number, and a hypothesis it cannot read is dropped.
 That can lose a proof and never makes one up. Every certificate is run
-through `lus_core::arith::certificate` before it leaves the search, and
-every counterexample is evaluated against the problem.
+through the kernel's checker of certificates, `lus_kernel::certificate`,
+before it leaves the search, and every counterexample is evaluated against
+the problem.
 
 **Names** (`indices`, `lus_core::eval::Names`, `lang.md` 4.2). Where a
 statement ends, each index of a token made since the last look that is
@@ -776,8 +829,9 @@ not end, the positive parameters), the definitions in the order they were
 elaborated, which name is the `self` of a some-type, and which definitions
 are `main`. It infers nothing, adds no term and searches nothing. It
 answers yes, or at most one refusal for each definition: the term it
-stopped at, the definition, a reason, `Why`, and for a rule of the program
-the error the writer is shown, with the data of its row of `lang.md` 8.
+stopped at, the definition, a reason, `Why`, one case for each rule it
+checks (53 cases), and for a rule of the program the error the writer is
+shown, with the data of its row of `lang.md` 8.
 
 **Whom a refusal blames** (`Why::blame`) decides what the writer sees
 (`lus_elab::kernel`, `lus_elab::passes::report`):
@@ -798,7 +852,7 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | Check | Module | `lang.md` | A refusal |
 |---|---|---|---|
 | The definition and the type former it is bound to are well typed, with their constructors; every written class fits its type | `typing`, `class`, `forms`, `cells` | 1.2, 1.3, 2.3, 2.4 | LUS7001 |
-| The branches of every `match` are exactly the constructors that fit, in the order of the type | `matching` | 2.6 | LUS7001 |
+| The branches of every `match` are exactly the constructors that fit, in the order of the type, each by the trace of its index unification that the `match` holds, replayed step by step; every other constructor is under the catch-all or omitted by a trace that ends in a clash or a cycle | `matching` | 2.6 | LUS7001 |
 | The evidence of every decided hole proves its goal | `arith`, `reading`, `formation`, `objective`, `depth` | 3, 3.1, 3.6 | LUS7001 |
 | Every `constant` computes to the value form it carries; a key is given a closed value form where code runs | `strict`, `memory` | 2.15 | LUS7001 |
 | A list given for an array stands bare only by conversion | `cells` | 2.10 | LUS7001 |
@@ -809,7 +863,7 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | The table of positive parameters, and positivity | `positivity` | 2.4 | LUS7001 |
 | Recursion against the checker's lists of decreasing positions; the tables of what may not end and of the records that hold it, and the polarity of a definition that calls itself, each table by `tables` | `ending`, `positivity`, `tables` | 2.4, 2.8, 2.14 | LUS7001 |
 | What may not end stands nowhere code has to end: in an erased position or in a tracked function | `ending` | 2.8 | LUS5003 |
-| A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask | `size`, `formation` | 2.2, 4.8 | LUS7001 |
+| A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask; the table of which pairs of constructors of a former may meet holds both ways: the trace of a pair said apart replays to a clash or a cycle, and of a pair said to meet each equation left fits no rule (`size::check_tags`) | `size`, `formation` | 2.2, 3.3, 4.8 | LUS7001 |
 | What the optimizer is told of each `Pointer` binder | `alias` | 5 | LUS7001 |
 | The table of actions | `action`, `running` | rule 6 of 1.3 | LUS7001 |
 | The sets of `Type` binders an instance may not all make `ghost` cover each read of a body where code runs; no call erases a set of its callee at every instance | `instances` | 5 | LUS7001; the call LUS6008 |
@@ -862,14 +916,217 @@ orders are judged; and, where code runs, the calls of an extern or of a
 definition with sets and the `match`es of two arms, with the locals they
 stand under, which the sets of `held` cover.
 
-**The evidence of an arithmetic hole.** The evidence holds a certificate and
-the problem the checker read. A certificate names unknowns and facts by
-number, so it means something only to a reader that numbers them the same
-way. The kernel reads the problem again from the goal and the hypotheses, by
-its own translation, and compares its reading with the checker's
-(`reading`). A difference is a refusal that names the first statement that
-differs, and the certificate is not run. When the two agree, the kernel's
-own checker of certificates runs the certificate on the kernel's reading.
+**The trace of a `match`.** Each branch holds the steps of the index
+unification of its constructor against the scrutinee's type, and the
+`match` holds, for each constructor it omits, `Omits` and that
+constructor's steps. The equations are numbered: the indices first, 0 to
+k-1, left to right, and the pairs of fields of an `Inject` after the last,
+in field order. A step names an equation and a rule: `Irrelevant`,
+`Delete`, `Solve(side)`, `Inject`, `Clash` or `Cycle(side)`, the left side
+being the scrutinee's. The kernel takes the equations again from the
+scrutinee's type, with the definitions of the context put in, and the
+constructor's result indices at fresh fields, and checks each step on its
+equation once the solutions so far are applied and both sides are in weak
+head normal form: the type has one value (`claims::all_one`); the sides
+convert; the side is a variable of the context with no definition or a
+field, the other side does not mention it, and the two types convert; the
+sides split; the sides are two constructors of one former, last in the
+trace; the variable stands under constructors only in a constructor, last
+in the trace. It never checks that an equation left fits no rule. The
+equations left whose two types convert are the hypotheses of the branch.
+The checker chooses the step: the first equation in number order that a
+rule fits, the rules tried in the order of `lang.md` 2.6, and an equation
+no rule fits read again only after a new solution. Two sides that convert
+in a type of one value are `Irrelevant`, since the kernel's conversion does
+not read the type. A definition the checker knows ahead of the `match`
+that teaches it (a read of memory knows its value before the `match` on
+the equation that says so) is not read by that unification, so its trace
+solves it as the kernel does.
+
+**Where a hole's evidence is read.** Every evidence is checked once, over
+the binders of its goal, and read at the arguments where it holds only
+with what its site defines (`lang.md` section 3). A proof term
+a decided hole holds is typed where the hole stands, with what the
+branches around it refined: a binding a `match` took apart, named or not,
+is its constructor there, and a term the checker typed under that
+refinement is typed again under it.
+
+**A certificate of 3.1** (`lus_term::arith::read::Refutation`) holds three
+things: a table of atoms, the sources of the facts it reads, and the steps.
+
+An atom is a term of a sort, `Natural`, `Integer` or `Part`, under the binders
+of the decided term: its goal's locals, then its parameters. Or it is an
+unknown a rule makes, the call of the head of the rule on readings of its
+arguments, with the proof the call takes where it takes one: the `fits` of
+`natural_difference`, and the `P` of a `depth(P)`. Or it is a product of
+unknowns, with no term. A reading is a term over the atoms: the atoms are its
+variables, the innermost the last atom, and every other part of it is a head
+3.1 interprets or a literal (`lus_kernel::read_form`).
+
+A source says what one fact list is read from: a hypothesis of the decided
+term, by its number, and the reading of its type; a hypothesis of function
+type, by its number, with the readings of its parameters and of its result,
+which is a guarded fact; the goal, whose negation is stated; or what the rule
+of an atom states.
+
+**How the kernel checks one** (`lus_kernel::arith::refutes_goal`). It gives
+each atom its value: a term is evaluated where the binders of the decided
+term were opened, a made atom is the call of its head, and a product has no
+value. It converts each source's reading, with those values put in, with the
+type of its hypothesis or with the goal; a guarded source converts each
+parameter and the result. It folds the readings into a problem by their
+heads (`read_form::fold`), the one fold the checker also runs. It types the
+proof of each made difference against what the rule reads of it, and
+computes the bounds each made `depth(P)` names from `P`, as 3.6 does, and
+converts each with the reading in its place. Then it runs the steps on the
+problem (`lus_kernel::certificate`). Nothing else is read and nothing is
+searched. The checker runs the same checker of certificates on its own fold
+before it writes the term.
+
+**Numbering.** The checker numbers what it reads, and the certificate's
+numbers mean that order. The unknowns are those of the atoms, in their order:
+one for each atom, and two for an atom of sort `Integer` and for an integer a
+rule makes, `u` then `v`, whose term is `u - v`. The facts, the differences and
+the guarded facts are those of the sources, in their order, each source
+stating its own in the order its rule gives. Facts are numbered from zero in
+one list, strict or not; differences and guarded facts each in their own.
+The checker reads the hypotheses in the order of the scope, then those it
+makes, then the bounds of the integers it read (`lang.md` 3.1, "Built in"),
+the bounds of the atoms those make in turn, and the negated goal last. The
+two sides of a proposition are read left, then right, and the arguments of a
+call left to right. A made atom is stated where it is made, before the facts
+of what is being read, and an atom met again is the same one and states
+nothing. That a part is above zero is stated last, for each `Part` atom and
+each product of parts, in the order of the unknowns. After the search the
+checker cuts the certificate to the atoms and sources its steps reach, and
+numbers what is kept again in the same order.
+
+**The problem.** A term is a constant and a coefficient for each unknown it names. The constant
+and the coefficients are whole numbers, in both sorts. A written term names
+each unknown once, in the order of their numbers, and gives none the
+coefficient zero. Two terms are the same when they have the same constant and
+the same coefficient for every unknown.
+
+**Problems that are refused.** A problem is refused before any step when:
+
+- a term names an unknown the problem does not have;
+- a term is not written as above: an unknown named twice, unknowns out of the
+  order of their numbers, or a coefficient zero;
+- the rational sort is given to an unknown the problem does not have, or a
+  fact the problem does not have is marked strict;
+- a fact or a difference names unknowns of both sorts;
+- a strict fact names an unknown of the integer sort;
+- the guard or a term of a guarded fact names an unknown of the rational sort.
+
+A refused problem has no proof and no counterexample. It is a fault of the
+compiler.
+
+A step names a fact in one of three ways: a fact of the problem by its number;
+the `x >= 0` of an unknown of the integer sort by the number of the unknown; a
+derived fact by its number. Derived facts are numbered from zero along a
+branch, from the root down. A step that derives `n` facts gives them the next
+`n` numbers, in order. Each side of a split starts with the facts derived above
+the split and with one more, which has the same number on both sides. What one
+side derives is not in scope on the other.
+
+**Facts in hand.** A fact in hand is a term, strict or not, and a sort.
+
+- A fact of the problem is of the rational sort when it is strict or names an
+  unknown of the rational sort. Otherwise it is of the integer sort. So a fact
+  with no unknown is of the integer sort when it is not strict, and of the
+  rational sort when it is. It is strict when the problem says so.
+- The `x >= 0` of an unknown of the integer sort is the term `x`, not strict,
+  of the integer sort. An unknown of the rational sort has none, and a step
+  that names one is refused.
+- A derived fact has the sort of the step that derived it.
+
+A fact of the integer sort has whole coefficients and a whole constant, and is
+never strict. A derived fact of the rational sort may have fractions as
+coefficients and as constant.
+
+A step over integers reads a fact of the integer sort and no other. A step over
+rationals reads a fact of the rational sort, and a fact of the problem that has
+no unknown. A step that names a fact that is not in scope, or one it does not
+read, is refused, even where it multiplies that fact by zero.
+
+**Steps over integers.** There are seven steps, five over integers and two over rationals, and three ways to end a branch.
+
+- *Add.* It names facts, each with a natural number. It derives one fact of the
+  integer sort: the sum of the terms, each times its number. With no fact named
+  it derives `0 >= 0`.
+- *Divide.* It names one fact and a natural number `d`. `d` is above zero and
+  divides every coefficient of the fact. It derives one fact of the integer
+  sort: each coefficient divided by `d`, and the constant divided by `d` and
+  rounded towards minus infinity. A fact with no unknown is divided by any `d`
+  above zero.
+- *Split.* It gives a term `t` and a whole number `c`. `t` names no unknown of
+  the rational sort. It has two sides. The low side starts with the fact `c - t
+  >= 0`, the high side with the fact `t - c - 1 >= 0`, both of the integer
+  sort. The certificate holds when both sides hold.
+- *Use.* It names a guarded fact of the problem and one fact in hand for
+  each of its guards, in their order, of the integer sort. Each fact in hand
+  is its guard itself, the same term. It derives each term of the guarded
+  fact, in order, as a fact of the integer sort.
+- *Multiply.* It names two facts in hand of the integer sort. It derives
+  one fact of the integer sort, their product multiplied out, with each
+  product of unknowns replaced by the unknown the problem says is that
+  product. A product the problem does not have refuses the certificate.
+
+**Steps over rationals.**
+
+- *Add over rationals.* It names facts, each with a rational that is not below
+  zero. It derives one fact of the rational sort. Its constant is the sum of
+  the constants, each times its multiplier, and its coefficient for an unknown
+  is the sum of the coefficients, each times its multiplier, exact. An unknown
+  whose coefficient comes to zero is not in the fact. Nothing is scaled back to
+  whole numbers. The fact is strict when one of the facts with a multiplier
+  above zero is strict. A fact with multiplier zero adds nothing and no
+  strictness. With no fact named it derives `0 >= 0`.
+- *Split over rationals.* It gives a term `t` and a rational `c`. `t` names no
+  unknown of the integer sort. The low side starts with the fact `c - t >= 0`,
+  not strict. The high side starts with the fact `t - c > 0`, strict. Both are
+  of the rational sort. Nothing is added to `c`.
+
+The term of a split, of either sort, is written as a term of the problem is. A
+split whose term is not so written, or names an unknown the problem does not
+have, refuses the certificate.
+
+No step over rationals rounds. *Divide* reads no fact of the rational sort, so
+a certificate that rounds an inequality with a rational unknown in it is
+refused.
+
+**Ends.** A branch ends in one of three ways. An end reads any fact in scope,
+of the sort it asks, and an end that names a fact that is not in scope is
+refused, as a step is.
+
+- *At a constant below zero.* It names one fact in hand, of either sort, strict
+  or not. The fact has no unknown and its constant is below zero.
+- *At `0 < 0`.* It names one fact in hand of the rational sort. The fact is
+  strict, has no unknown, and its constant is zero or below.
+- *At a difference.* It names a difference `t` of the problem and two facts in
+  hand, each of either sort, strict or not. The term of the first is `t` and
+  the term of the second is `-t`. The two are named in that order. Only the two
+  terms are compared: the two facts need not be of one sort, nor of the sort of
+  the difference.
+
+The root of a certificate is at depth 0, and each step is one deeper than the
+step it stands under. A certificate is nested at most 10,000 steps deep: a step
+at depth 10,001 is the first that is refused, as a limit of the compiler.
+
+**A difference over rationals.** `t != 0` over rationals holds when `t` is
+below zero or above zero. The procedure reads a difference only when the values
+it found make `t` zero. It then decides the problem twice, once with `-t > 0`
+and once with `t > 0`. A solution of either is a counterexample. When neither
+has one, the certificate is a split over rationals on `-t` at zero. Its high
+side holds `-t > 0` and is the first refutation. Its low side holds `t >= 0`
+and is a split over rationals on `t` at zero. The high side of that one holds
+`t > 0` and is the second refutation. Its low side holds `-t >= 0`, and ends at
+the difference, with `t >= 0` and `-t >= 0` in hand. A certificate may also end
+at a difference with no split, where both facts are in hand already.
+
+A problem with a product the search cannot settle is answered by one round of
+the facts of products (`lus_decide::products`, `lang.md` 3.1); each fact of the
+round is derived by *Multiply* in the certificate.
 
 **A list given for an array.** A list given where an erased `Array(T, n)`
 is expected stands bare only when `length(list)` converts with `n` (`lang.md`
@@ -1027,8 +1284,9 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. It also checks the type of `main` |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
+| `lower/trace` | The trace of index unification of a constructor at an instance, where a key or a `Type` binder the checker read as a variable is its value: the rules tried in the checker's order, each step kept where the kernel's replay holds it (`matching::listed`), an equation no rule fits left open. The kernel replays it to rule a branch out (`matching::enter_branch`) and to read which constructors fit a `match` |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle always a jump, the functions it joins of one convention that gives back in place the union of the fields any of them gives back so, a function with no binder for such a field taking a cell for it after its binders, found by a second walk where the first meets two conventions joined, and a call that still cannot jump a fault (LUS9003), a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle always a jump, the functions it joins of one convention that gives back in place the union of the fields any of them gives back so, a function with no binder for such a field taking a cell for it after its binders, found by a second walk where the first meets two conventions joined, and a call that still cannot jump a fault (LUS9003), a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do, and each copy of the body of a row reached on two paths lowered where it stands: the one block of `lang.md` 5 that the copies jump to (`CheckInfo::joins`) is not built yet |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
@@ -1469,16 +1727,22 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `End(frame, access)` | The end of the cell: it takes the frame mark and the whole access |
 | `Field(at, k, name)` | The address of field `k`, named `name`, of the record at `at` |
 | `Cut(access)` | The cut of an access to a record by field: the shell of the record, then the access to the cell of each field that is not erased, or the token the field is. Of the `Device` of a record, the `Device` of each field in the program and no shell (`lang.md` 4.6) |
+| `Outer(at, field, proof)` | `outer` of `memory.lus`, C's `container_of` (`lang.md` 2.10): `at` runs; `field`, erased, is the address of a field of a record written as the form `Field` or `Arm`, of the type of `at`, as the checker writes it once reduced; `proof`, erased, says `at` is it. Its type is a `Pointer` of the record, and it evaluates to the record's address. The backend lowers it to `at` less the offset of the field |
+| `Begin(at, access, C)` | The start of the constructor `C` in the empty cell at `at` (`lang.md` 2.10). The access is whole and empty, at `at`. It gives what the cut of that cell at `C` gives: the empty access to the cell of each field in the program, then the shell, which keeps `C` in its `kept`. The kernel checks that `C` is a constructor of the type of the cell, seen there. It is the one form of memory that runs: the backend stores the tag of `C` where the layout keeps one, and nothing at the niche shape or for a record. The strict machines of the checker and of the kernel run it as the cell coming to hold `C` with every field empty |
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content. Of a `Device`, the address of the record and the `Device` of each field in the program give back the `Device` of the record |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Text` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.pointer` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
 | `ValueRef(T, v)`, `ValueFrozen(T, v)` | `.pointer` of a key or of a local constant: the address of that closed value of type `T` in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. The value is checked against `T`, and the value form of an array is its list (`lang.md` 2.15). Two of one value are one address |
 | `Sized(list, proof)` | A list given for an array, with the proof of `Equal(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
+| `At(at, values)` | The address `at` of a cell of a some-type at its full type, at `values`, the values of the parameters the some-type leaves out (`lang.md` 2.10). Each value is checked, erased, against the type of its parameter, and the type is a `Pointer` of the type of the value at them. The checker writes the values where it reads such an address at a full type: in an erased position, from its unification, and in the tokens a cut or a cell taken at its full type gives, from the content stated. The kernel finds no value for it. It computes to `at`, and forcing sees through it, as through `Sized`; a quote keeps it. It lowers to `at` |
+| `View(at, access)` | The address `at` of a cell of a some-type viewed at the parameters `access` states: the access, or the shell its cut left, says the cell holds `.Initialized(value)`, and the type is a `Pointer` of the type of the field `self` of `value` at the fields `value` packs. The kernel projects those fields; it searches nothing, so a view carries no values of its own (`lang.md` 2.10). It computes to `at`, and the access stands erased |
 
-`Cell`, `End`, `Cut` and `Mend` make or take a token, so each stands in
-code only, as a call that is no term does. The shell is what a cut leaves
-of the record: it holds the fields that are erased, and the mend takes it
-back. A `Part` is data of `memory.lus`, and its literal is a value of it.
+Where the checker leaves an address of a cell of a some-type bare in a binder of a full type, the kernel reads the values off that type, first-order (`lus_kernel::forms::at_some_values`, `full_cell` and `full_address`). This is left only where unification filled an erased argument with the address, in `std/driver.lus` and the steps of async functions. Decided, not done yet: the checker writes `At` there too, when it writes the solved arguments of a call, where the type of the binder is known; the three functions then go.
+
+`Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token, so each
+stands in code only, as a call that is no term does. The shell is what a
+cut or a start leaves of the record: it holds the fields that are erased,
+and the constructor a start named, and the mend takes it back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 ### 4.2 Tokens
 
@@ -1658,7 +1922,7 @@ definition or a lemma of the library that it types, or an `external` of
 | The judgments read off the formation of a type: `depth`, `Splits`, `Objective`, `NoMask`, and that no field stores a mask | `formation`, `depth`, `objective`, `forms` |
 | Native numbers: a closed `Natural` in binary, the functions of the prelude on it, and the externs of `fixed_integers.lus` and of `floats.lus` on literals | `eval`, `integers`, `floats` |
 | A repeat of a closed count: `replicate(n, e)` kept as the call, with its `length` and its cells read off it, and two compared by count and copy | `eval`, `conv` |
-| The arithmetic of 3.1: the translation of a goal and the checker of certificates | `arith`, `reading` |
+| The arithmetic of 3.1: the readings of a certificate, their fold, and the checker of certificates | `arith`, `read_form`, `certificate` |
 | A `decided` term is compared by its goal | `conv` |
 | Arrays: `n` cells at consecutive addresses, and an erased array as the list of its contents with its length | `cells` |
 | `layout` and `rep` | `size` |
@@ -1757,7 +2021,7 @@ a rule of the language.
 | Nesting of calls not in tail position in one `constant` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements alive in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |
 | Turns of one `constant` that see through a definition, a solved unknown or a local before a step | 100,000 | `lus_core::strict` | LUS9005, named as the limit of depth |
-| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and a note says so. A goal not proved then is LUS9002, with the note and no counterexample |
+| Records on a path into a value, read for hypotheses or for a token | 10,000 deep (`lus_term::error::MAX_DEPTH`), each charged to the work of the definition (`lus_elab::path::Seen`) | `lus_elab::hypotheses`, `lus_elab::tokens` | deeper fields are not read. For hypotheses a note says so, and a goal not proved then is LUS9002, with the note and no counterexample; for a token, as the row below says |
 | Equations between constructors one hole takes apart | 64 | `lus_elab::holes` | the rest are not taken apart, and a note says so. A goal not proved then is LUS9002, with the note and no counterexample |
 | Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |

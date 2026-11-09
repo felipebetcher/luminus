@@ -611,6 +611,25 @@ table! {
     /// `Integer` (`lang.md` 2.11).
     FixedIntegersInteger: "fixed_integers" "integer" Global;
     ///
+    /// `integer_natural` of `fixed_integers.lus`: `integer(x)` of an unsigned
+    /// `x` is `.NonNegative(natural(x))`. Decided arithmetic holds it as a
+    /// hypothesis of every such `integer(x)` it reads (`lang.md` 3.1).
+    FixedIntegersIntegerNatural: "fixed_integers" "integer_natural" Global;
+    ///
+    /// `integer_range_low` of `fixed_integers.lus`: the lowest value of a
+    /// signed type, which decided arithmetic holds of every `integer(x)` of a
+    /// signed `x` it reads (`lang.md` 3.1, "Built in").
+    FixedIntegersIntegerRangeLow: "fixed_integers" "integer_range_low" Global;
+    ///
+    /// `integer_range_high` of `fixed_integers.lus`: one past the highest
+    /// value of a signed type, held as `integer_range_low` is.
+    FixedIntegersIntegerRangeHigh: "fixed_integers" "integer_range_high" Global;
+    ///
+    /// `unsigned_value_is_below_power_of_two` of `fixed_integers.lus`: the bound
+    /// of an unsigned type, which decided arithmetic holds of every
+    /// `natural(x)` it reads (`lang.md` 3.1, "Built in").
+    FixedIntegersUnsignedValueIsBelowPowerOfTwo: "fixed_integers" "unsigned_value_is_below_power_of_two" Global;
+    ///
     /// `natural_operation` of `fixed_integers.lus`, what an operation of arithmetic computes
     /// of two `Natural`: the function its `operation` names (`lang.md` 2.11).
     FixedIntegersNaturalOperation: "fixed_integers" "natural_operation" Global;
@@ -822,6 +841,23 @@ table! {
     /// `part_product` of `memory.lus`, the product of two parts: the part of a
     /// token held inside a content whose access has a part.
     MemoryPartProduct: "memory" "part_product" Global;
+    ///
+    /// `Rational` of `rationals.lus`, the rationals of either sign, which 3.1
+    /// reads in its rational sort (`lang.md` 3.1).
+    RationalsRational: "rationals" "Rational" Type;
+    ///
+    /// `Rational.Zero`, `Rational.Positive(part)` and `Rational.Negative(part)`.
+    RationalsRationalZero: "rationals" "Zero" Ctor(RationalsRational);
+    RationalsRationalPositive: "rationals" "Positive" Ctor(RationalsRational);
+    RationalsRationalNegative: "rationals" "Negative" Ctor(RationalsRational);
+    ///
+    /// The functions and the orders of `rationals.lus` that 3.1 reads.
+    RationalsRationalSum: "rationals" "rational_sum" Global;
+    RationalsRationalDifference: "rationals" "rational_difference" Global;
+    RationalsRationalNegation: "rationals" "rational_negation" Global;
+    RationalsRationalProduct: "rationals" "rational_product" Global;
+    RationalsRationalLessOrEqual: "rationals" "RationalLessOrEqual" Global;
+    RationalsRationalLess: "rationals" "RationalLess" Global;
     ///
     /// `PartLessOrEqual` of `memory.lus`, the order of parts.
     MemoryPartLessOrEqual: "memory" "PartLessOrEqual" Global;
@@ -1047,6 +1083,24 @@ table! {
     /// cell over some bytes are those bytes (`lang.md` 2.10).
     BytesBytesOfValueAtIsItself: "bytes" "bytes_of_value_at_is_itself" Global;
     ///
+    /// `prefix_is_retype` of `bytes.lus`: the first `size(U)` bytes of a cell
+    /// of `T`, as a cell of `U`, are the cell at `retype(U, at)` (`lang.md`
+    /// 2.10).
+    BytesPrefixIsRetype: "bytes" "prefix_is_retype" Global;
+    ///
+    /// `bytes_of_retype_is_prefix` of `bytes.lus`: the bytes of that cell are
+    /// that range of the bytes of the cell of `T`.
+    BytesBytesOfRetypeIsPrefix: "bytes" "bytes_of_retype_is_prefix" Global;
+    ///
+    /// `address_of_prefix_is_address` of `bytes.lus`: the first bytes of a
+    /// cell are at its address.
+    BytesAddressOfPrefixIsAddress: "bytes" "address_of_prefix_is_address" Global;
+    ///
+    /// `bytes_of_valid_value` of `bytes.lus`: the bytes of the value valid
+    /// bytes are, are those bytes, where no byte is free.
+    BytesBytesOfValidValue: "bytes" "bytes_of_valid_value" Global;
+    MemoryOuter: "memory" "outer" Global;
+    ///
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
     /// a value are is that value.
     BytesFromToBytes: "bytes" "from_to_bytes" Global;
@@ -1055,6 +1109,9 @@ table! {
     /// are aligned for its type where the cell is.
     BytesBytesKeepAlignment: "bytes" "bytes_keep_alignment" Global;
     ///
+    /// `from_bytes` of `bytes.lus`, the value that valid bytes are: its value
+    /// is filled by the field `filled` of the proof (`lang.md` 3.5).
+    BytesFromBytes: "bytes" "from_bytes" Global;    ///
     /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
     /// one constructor (`lang.md` 3.5).
     BytesValid: "bytes" "Valid" Type;
@@ -1427,6 +1484,11 @@ table! {
     /// `fixed_integer_maximum` as at an unsigned type.
     PreludeNaturalMinimum: "prelude" "natural_minimum" Global;
     PreludeNaturalMaximum: "prelude" "natural_maximum" Global;
+    ///
+    /// `integer_minimum` and `integer_maximum` of the prelude, which 3.1
+    /// reads where their call stands, as the natural forms are.
+    PreludeIntegerMinimum: "prelude" "integer_minimum" Global;
+    PreludeIntegerMaximum: "prelude" "integer_maximum" Global;
     ///
     /// `decided_is_double_negation` of the prelude: `P` from a decision of
     /// `P` and a proof of `Not(Not(P))`. A hole of a proposition of the

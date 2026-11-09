@@ -1,0 +1,67 @@
+// A file is read into the bytes of a page that its write left
+// `.Uninitialized`: the tag is stored, the bytes are filled where they lie
+// by `read_into`, which asks nothing of the cells it reads into, and no
+// zero is written first (lang.md 2.10, 6).
+
+(Event, Host, Blocking, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+system = std.system;
+(Descriptor, Open) = std.system;
+
+Message = type { Small(code: u64), Page(bytes: Array(u8, 64)) };
+
+// "hello\n".
+greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
+
+read_page = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Message).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Page(bytes = .Uninitialized);
+    (result) = system.read_into(file, buffer = p.bytes.pointer, size = 64);
+    match result {
+        .Ok(value = .Came(count)) {
+            match count == 6 {
+                .Yes { puts(text = "read six bytes into the page"); }
+                .No { puts(text = "read another count"); }
+            };
+        }
+        .Error { puts(text = "read failed"); }
+    };
+    deallocate(at = p);
+    close_heap();
+};
+
+// Opening a path waits on the file system, so it asks the Blocking that
+// `main` holds (lang.md 4.2).
+run = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _) -> (host: Host(append(_, done)) = _, may = _) {
+    made = system.open_file(
+        path = "page.txt",
+        purpose = .Writing,
+        creation = .CreateOrTruncate,
+        permissions = 420,
+    ).opened;
+    .Ok(value = .Opened(file = out)) = made else {
+        .Error { puts(text = "cannot make the file"); }
+    };
+    text = greeting;
+    system.write_bytes(file = out, buffer = text.pointer, count = 6);
+    system.close_descriptor(file = out);
+    again = system.open_file(
+        path = "page.txt",
+        purpose = .Reading,
+        creation = .Existing,
+        permissions = 0,
+    ).opened;
+    .Ok(value = .Opened(file = back)) = again else {
+        .Error { puts(text = "cannot open the file"); }
+    };
+    read_page(file = back);
+    system.close_descriptor(file = back);
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    run();
+};

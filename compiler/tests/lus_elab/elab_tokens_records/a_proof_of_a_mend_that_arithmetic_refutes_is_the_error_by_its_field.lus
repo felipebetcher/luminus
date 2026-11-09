@@ -1,0 +1,16 @@
+(Pointer, Access) = std.memory;
+
+Bounded = type { Bounded(n: ghost u64, x: u64, below: x < n) };
+
+// Asks the record whole, whatever its content.
+whole = function (at: Pointer(Bounded), content: ghost Bounded = _, access: Access(at, .Initialized(content)) = _)
+    -> (access: Access(at, .Initialized(content)) = _) {
+};
+
+// The proof of the field `below` changed type, `4 < n`, and nothing but
+// `3 < n` is known: 3.1 refutes it.
+f = function (at: Pointer(Bounded), n: ghost u64, c: 3 < n, access: Access(at, .Bounded(n, x = 3, below = c)) = _)
+    -> (access: Access(at, _) = _) {
+    mutable at.x = 4;
+    whole(at);
+};

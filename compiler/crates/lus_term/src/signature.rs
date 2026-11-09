@@ -14,7 +14,7 @@ use crate::level::LevelContext;
 use crate::library::{Found, Known};
 use crate::read_set::{Kept, Memo};
 use crate::store::TermStore;
-use crate::term::{Range, Term, Unfold};
+use crate::term::{Range, Step, Term, Unfold};
 
 /// How many globals deep a height is read before a deeper one counts as
 /// `ghost`: a bound on the walk, which only orders what conversion unfolds.
@@ -278,6 +278,58 @@ pub struct TypeConDecl {
     /// `#[tagged(W)]`: it then has the tag shape at that width, never the
     /// niche shape (`lang.md` 2.2, 5).
     pub tagged: Option<u32>,
+    /// For a type with indices, the trace of the unification of the result
+    /// types of each pair of its constructors `(i, j)`, `i < j`, in that
+    /// order, with the parameters and the fields of both as variables
+    /// (`lang.md` 3.3). A trace that ends in a `Clash` or a `Cycle` says the
+    /// two are apart; any other says they may meet, and the type needs a
+    /// tag. The checker fills it at the declaration, and the kernel checks
+    /// it both ways. Empty for a type with no index, whose constructors all
+    /// meet.
+    pub tags: Vec<Vec<Step>>,
+}
+
+impl TypeConDecl {
+    /// The trace of the pair of constructors at places `i < j`, from the
+    /// table of [`TypeConDecl::tags`], and `None` where it holds none.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn pair(&self, i: usize, j: usize) -> Option<&[Step]> {
+        let c = self.ctors.len();
+        if i >= j || j >= c {
+            return None;
+        }
+        // The pairs before row `i` are (c-1) + (c-2) + ... + (c-i).
+        let before = i * (2 * c - i - 1) / 2;
+        self.tags.get(before + (j - i - 1)).map(Vec::as_slice)
+    }
+
+    /// Whether the constructors at places `i` and `j` may meet: no trace
+    /// says they are apart (`lang.md` 3.3).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn may_meet(&self, i: usize, j: usize) -> bool {
+        let (i, j) = (i.min(j), i.max(j));
+        !self
+            .pair(i, j)
+            .and_then(<[Step]>::last)
+            .is_some_and(|step| step.omits())
+    }
+
+    /// Whether the type needs a tag: two of its constructors may meet
+    /// (`lang.md` 3.3).
+    ///
+    /// # Cost
+    ///
+    /// Quadratic in the constructors, at worst.
+    pub fn needs_tag(&self) -> bool {
+        let c = self.ctors.len();
+        (0..c).any(|i| (i + 1..c).any(|j| self.may_meet(i, j)))
+    }
 }
 
 /// One constructor of one type former.
@@ -1883,6 +1935,30 @@ impl Signature {
         Ok(())
     }
 
+    /// Sets the traces of the pairs of constructors of a type former
+    /// (`lang.md` 3.3), which the checker finds once its constructors are
+    /// added.
+    ///
+    /// # Cost
+    ///
+    /// As [`Signature::set_type_con_tagged`], and a move of the table.
+    pub fn set_type_con_tags(
+        &mut self,
+        id: TypeConId,
+        tags: Vec<Vec<Step>>,
+    ) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
+        decl.tags = tags;
+        Ok(())
+    }
+
     /// How many type formers the signature holds.
     pub fn type_con_count(&self) -> u32 {
         count(self.type_cons.len())
@@ -2536,7 +2612,8 @@ lus_image::image_struct!(TypeConDecl {
     class,
     ctors,
     tagged,
-    claim
+    claim,
+    tags
 });
 lus_image::image_enum!(GlobalKind { 0 = Def, 1 = Extern });
 lus_image::image_enum!(Inlining { 0 = Default, 1 = Always, 2 = Never });
@@ -2556,6 +2633,7 @@ mod tests {
     fn a_type(signature: &mut Signature, store: &mut TermStore, name: u32) -> TypeConId {
         let empty = store.add_telescope(&[]);
         signature.add_type_con(TypeConDecl {
+            tags: Vec::new(),
             name: Name(name),
             own_params: empty,
             own_indices: empty,

@@ -371,9 +371,12 @@ fn made_from<S: Terms>(store: &S, builtins: &Builtins, term: TermId, ix: u32, re
     match store.term(term) {
         Some(Term::Var(Ix(found))) => found == ix,
         Some(Term::Form(id)) => match store.form(id) {
-            Some(Form::Field(base, ..) | Form::Arm(base, ..) | Form::View(base, _)) => {
-                made_from(store, builtins, base, ix, next)
-            }
+            Some(
+                Form::Field(base, ..)
+                | Form::Arm(base, ..)
+                | Form::View(base, _)
+                | Form::At(base, _),
+            ) => made_from(store, builtins, base, ix, next),
             _ => false,
         },
         Some(Term::App(head, args)) => {
@@ -698,8 +701,9 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 Abs::Clean
             }
-            // A view is the address it views.
-            Form::View(base, _) => self.abs(base, rec),
+            // A view is the address it views, and the record of a field is
+            // an address made from the address of the field.
+            Form::View(base, _) | Form::Outer(base, ..) | Form::At(base, _) => self.abs(base, rec),
             Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
                 Abs::Clean => Abs::Clean,
                 Abs::Addr => Abs::Addr,
@@ -707,7 +711,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 _ => Abs::Mixed,
             },
             // The fields of a cut are told apart where it is bound.
-            Form::Cut(access) => match self.abs(access, rec) {
+            Form::Cut(access) | Form::Begin(_, access, _) => match self.abs(access, rec) {
                 Abs::Clean => Abs::Clean,
                 _ => Abs::Mixed,
             },
@@ -784,7 +788,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         };
         let cut = match self.store.term(data.value) {
             Some(Term::Form(form)) => match self.store.form(form) {
-                Some(Form::Cut(access)) => Some(access),
+                Some(Form::Cut(access) | Form::Begin(_, access, _)) => Some(access),
                 _ => None,
             },
             _ => None,

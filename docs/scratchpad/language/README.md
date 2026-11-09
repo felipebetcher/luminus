@@ -727,6 +727,16 @@ keeps a family an `await` gave.
 The rules of spelling stay: LUS2018, LUS2026, LUS2003, LUS2032, LUS2028,
 LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
 
+## The body of a row reached on two paths is one block
+
+`lang.md` 5 says the copies of such a body jump to one block. The backend
+lowers each copy where it stands for now. The first backend, on core values,
+renamed a copy into the scope of its `match` and compared copies as printed
+terms. The backend on kernel values holds the store read-only, so the copies
+are compared without building a term: a walk of two terms side by side, with
+each variable read through the move, or a body at the `match`'s scope written
+by the checker and checked by the kernel.
+
 ## Not in this round
 
 - Operators on a declared type or a generic `T`, and an instance found for

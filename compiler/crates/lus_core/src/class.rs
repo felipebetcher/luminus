@@ -294,10 +294,8 @@ pub fn class_of<'r>(
 ///
 /// # Cost
 ///
-/// One [`Walk::needs_tag`]: for each constructor it evaluates the result indices
-/// under the arguments, then unifies them with those of each constructor before
-/// it, so a former of `c` constructors costs `c * (c - 1) / 2` unifications of
-/// the index lists, each stopping at the first equation that no rule fits.
+/// One [`Walk::needs_tag`]: a read of the table of the declaration, which
+/// the checker filled once, quadratic in the constructors at worst.
 /// Nothing is kept: [`class_of`] asks it once for each application of such a
 /// former that is not already in the program.
 ///
@@ -316,117 +314,6 @@ pub fn needs_tag<'r>(
     args: &[Value<'r>],
 ) -> Result<bool, CoreError> {
     Walk::new(cx, locals, None).needs_tag(id, args, 0)
-}
-
-/// What the unification of the result indices of two constructors comes
-/// to, with the fields of both as the only unknowns (`lang.md` 2.10).
-#[derive(Clone, Debug)]
-pub(crate) enum Unified<'r> {
-    /// Two different constructors or numbers meet, or a field is set against
-    /// a term that holds it under a constructor: the two never unify.
-    Clash,
-    /// Every equation was solved or dropped, with none left open.
-    Done,
-    /// The first equation no rule decides, its two sides, and the fields
-    /// solved before it, each by its level.
-    Stopped(Value<'r>, Value<'r>, BTreeMap<Lvl, Value<'r>>),
-}
-
-/// The unification of two lists of result indices by the rules of `lang.md`
-/// 2.6, left to right, where only a variable at `fields` or above is solved:
-/// those are the fields of the two constructors. A variable below `fields`
-/// is one the parameters name, and stands as it is (`lang.md` 2.10). The
-/// unification stops at the first equation no rule decides, as
-/// `Walk::may_unify` does.
-///
-/// # Cost
-///
-/// One pass over the equations, each split at a constructor into one
-/// equation per field. Each step puts the definitions made so far into both
-/// sides, and an occurs check reads the side a field is set against once.
-/// The steps are bounded by `MAX_DEPTH`.
-///
-/// # Invariants
-///
-/// Every level in the map of [`Unified::Stopped`] is at `fields` or above,
-/// and no definition in it names its own level.
-///
-/// # Called by
-///
-/// [`crate::layout::decided`], whose mirror in the kernel checks this
-/// again.
-pub(crate) fn unify_fields<'r>(
-    cx: &Cx<'r>,
-    left: &[Value<'r>],
-    right: &[Value<'r>],
-    fields: Lvl,
-    depth: Lvl,
-) -> Result<Unified<'r>, CoreError> {
-    let walk = Walk::new(cx, Locals::closed(), None);
-    let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
-    let mut queue: std::collections::VecDeque<(Value, Value)> =
-        left.iter().cloned().zip(right.iter().cloned()).collect();
-    let solvable = |value: &Value<'r>| variable(value).filter(|level| level.0 >= fields.0);
-    let mut steps = 0u32;
-    while let Some((one, other)) = queue.pop_front() {
-        if steps >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        steps = steps.saturating_add(1);
-        let one = walk.put_in(&one, &made, steps)?;
-        let other = walk.put_in(&other, &made, steps)?;
-        if walk.equal(&one, &other, steps)? {
-            continue;
-        }
-        let (level, against) = match (solvable(&one), solvable(&other)) {
-            // Two fields: the one bound later takes the definition.
-            (Some(level), Some(theirs)) => {
-                match level.0 >= theirs.0 {
-                    true => made.insert(level, other),
-                    false => made.insert(theirs, one),
-                };
-                continue;
-            }
-            (Some(level), None) => (level, other),
-            (None, Some(level)) => (level, one),
-            (None, None) => {
-                // A variable of the parameters against anything but itself
-                // is decided by no rule.
-                if variable(&one).is_some() || variable(&other).is_some() {
-                    return Ok(Unified::Stopped(one, other, made));
-                }
-                if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
-                    return Ok(Unified::Clash);
-                }
-                let (Some(first), Some(second)) = (
-                    crate::index_unify::as_constructor(cx, &one),
-                    crate::index_unify::as_constructor(cx, &other),
-                ) else {
-                    return Ok(Unified::Stopped(one, other, made));
-                };
-                if first.ctor != second.ctor {
-                    return Ok(Unified::Clash);
-                }
-                if first.fields.len() != second.fields.len() {
-                    return Ok(Unified::Stopped(one, other, made));
-                }
-                for pair in first.fields.into_iter().zip(second.fields).rev() {
-                    queue.push_front(pair);
-                }
-                continue;
-            }
-        };
-        match crate::index_unify::occurs(cx, level, depth, &against, true, steps)? {
-            crate::index_unify::Occurs::Absent => {
-                made.insert(level, against);
-            }
-            crate::index_unify::Occurs::UnderCtor => return Ok(Unified::Clash),
-            crate::index_unify::Occurs::Elsewhere => {
-                return Ok(Unified::Stopped(Value::var(level), against, made));
-            }
-        }
-    }
-    Ok(Unified::Done)
 }
 
 /// A type that a sort does not hold, where a type of that sort is expected.
@@ -520,6 +407,34 @@ pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreErr
         walk.sort_ending(Head::Global(id, crate::region::Thin::empty()), &spine, 0)?
             == Some(SortClass::Prop),
     )
+}
+
+/// The global `ty` is a call of, where `ty`, unfolded no further, is a call
+/// of a global whose declared type ends in `proposition Type` and the call
+/// does not reduce to a type: a stuck call of such a function is a
+/// proposition, since what it would compute to is one (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One force with no unfolding, one [`is_claim_by_head`], and one force
+/// with unfolding where the head is such a call.
+pub fn stuck_proposition_call<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<GlobalId>, CoreError> {
+    let glued = force_at_with(cx, *ty, 0, Unfolding::No)?;
+    let Some((id, _)) = a_call(&glued) else {
+        return Ok(None);
+    };
+    if !is_claim_by_head(cx, &glued)? {
+        return Ok(None);
+    }
+    // A call that waits on an unknown is stuck until it is fixed, and is
+    // read as stuck now, as one that waits on a variable is.
+    let forced = force_at(cx, glued, 0)?;
+    let stuck = does_not_reduce(&forced)
+        || matches!(forced, Value::Flex(_, spine) if matches!(spine.last(), Some(Elim::Match(..))));
+    Ok(stuck.then_some(id))
 }
 
 /// Whether a closed type is the type of a lemma: past its function types it
@@ -2016,204 +1931,20 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         &mut self,
         id: TypeConId,
         args: &[Value<'r>],
-        rec: u32,
+        _rec: u32,
     ) -> Result<bool, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let ctors = decl.ctors.clone();
-        if ctors.len() < 2 {
+        if decl.ctors.len() < 2 {
             return Ok(false);
         }
         let params = self.cx.store().telescope_len(decl.own_params) as usize;
         // A former short of a parameter is no type yet.
-        let Some(given) = args.get(..params) else {
+        if args.len() < params {
             return Ok(true);
-        };
-        let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
-        // The fields of each constructor are variables of their own, above
-        // every variable the walk has opened.
-        let mut level = self.level().0;
-        for ctor in ctors {
-            let found = self.results_of(ctor, given, &mut level, rec)?;
-            for other in &results {
-                if self.may_unify(other, &found, Lvl(level), rec)? {
-                    return Ok(true);
-                }
-            }
-            results.push(found);
         }
-        Ok(false)
-    }
-
-    /// The result indices of a constructor under the parameters `given`,
-    /// with a fresh variable for each of its fields, the first at `level`.
-    fn results_of(
-        &self,
-        ctor: CtorId,
-        given: &[Value<'r>],
-        level: &mut u32,
-        rec: u32,
-    ) -> Result<Vec<Value<'r>>, CoreError> {
-        let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-        let mut env = Env::empty().extend(self.cx.region(), given.iter().cloned());
-        for _ in 0..self.cx.store().telescope_len(decl.own_fields) {
-            env = env.push(self.cx.region(), Value::var(Lvl(*level)));
-            *level = level.saturating_add(1);
-        }
-        let mut found = Vec::new();
-        for index in self.cx.store().terms(decl.own_result_indices).to_vec() {
-            found.push(eval_at(self.cx, &env, index, rec)?);
-        }
-        Ok(found)
-    }
-
-    /// Whether two lists of result indices unify or may unify, by the rules
-    /// of `lang.md` 2.6, left to right: a variable against a term that does
-    /// not mention it is solved, on either side; two applications of one
-    /// constructor give an equation for each field; two different
-    /// constructors, or a variable against a term that has it under a
-    /// constructor, do not unify; two terms that are equal are dropped. An
-    /// equation that no rule fits stops the unification, and that is "may
-    /// unify". The variables stand below `depth`.
-    ///
-    /// Equal is read on what the rules read, constructors, numbers and
-    /// variables: two other terms that only compute to one value are an
-    /// equation no rule fits, which keeps a tag.
-    ///
-    /// # Mirrors
-    ///
-    /// `lus_kernel::size::may_unify` checks this again: the result indices of
-    /// two constructors unify or may unify (`lang.md` 2.6).
-    fn may_unify(
-        &self,
-        left: &[Value<'r>],
-        right: &[Value<'r>],
-        depth: Lvl,
-        rec: u32,
-    ) -> Result<bool, CoreError> {
-        let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
-        let mut queue: std::collections::VecDeque<(Value, Value)> =
-            left.iter().cloned().zip(right.iter().cloned()).collect();
-        let mut steps = rec;
-        while let Some((one, other)) = queue.pop_front() {
-            if steps >= MAX_DEPTH {
-                return Err(CoreError::TooDeep);
-            }
-            steps = steps.saturating_add(1);
-            let one = self.put_in(&one, &made, steps)?;
-            let other = self.put_in(&other, &made, steps)?;
-            if self.equal(&one, &other, steps)? {
-                continue;
-            }
-            let (level, against) = match (variable(&one), variable(&other)) {
-                (Some(level), _) => (level, other),
-                (None, Some(level)) => (level, one),
-                (None, None) => {
-                    if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
-                        return Ok(false);
-                    }
-                    let (Some(one), Some(other)) = (
-                        crate::index_unify::as_constructor(self.cx, &one),
-                        crate::index_unify::as_constructor(self.cx, &other),
-                    ) else {
-                        return Ok(true);
-                    };
-                    if one.ctor != other.ctor {
-                        return Ok(false);
-                    }
-                    if one.fields.len() != other.fields.len() {
-                        return Ok(true);
-                    }
-                    for pair in one.fields.into_iter().zip(other.fields).rev() {
-                        queue.push_front(pair);
-                    }
-                    continue;
-                }
-            };
-            // Two variables: the one bound later takes the definition.
-            if let Some(theirs) = variable(&against) {
-                match level.0 >= theirs.0 {
-                    true => made.insert(level, against),
-                    false => made.insert(theirs, Value::var(level)),
-                };
-                continue;
-            }
-            match crate::index_unify::occurs(self.cx, level, depth, &against, true, steps)? {
-                crate::index_unify::Occurs::Absent => {
-                    made.insert(level, against);
-                }
-                crate::index_unify::Occurs::UnderCtor => return Ok(false),
-                crate::index_unify::Occurs::Elsewhere => return Ok(true),
-            }
-        }
-        Ok(true)
-    }
-
-    /// A value with the definitions a unification made put in, through the
-    /// constructors that hold them.
-    fn put_in(
-        &self,
-        value: &Value<'r>,
-        made: &BTreeMap<Lvl, Value<'r>>,
-        rec: u32,
-    ) -> Result<Value<'r>, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let next = rec.saturating_add(1);
-        match force_at(self.cx, *value, next)? {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => match made.get(&level) {
-                Some(defined) => self.put_in(defined, made, next),
-                None => Ok(Value::var(level)),
-            },
-            Value::Ctor(id, args, ..) => {
-                let mut held = Vec::with_capacity(args.len());
-                for arg in args.iter() {
-                    held.push(self.put_in(arg, made, next)?);
-                }
-                Ok(crate::make::ctor_value(
-                    self.cx,
-                    id,
-                    self.cx.region().run(held),
-                ))
-            }
-            other => Ok(other),
-        }
-    }
-
-    /// Whether two values are one by what the rules of `lang.md` 2.6 read: the
-    /// same variable, the same number, or one constructor over fields that
-    /// are. A closed number is read as its constructors (`lang.md` 2.11).
-    fn equal(&self, left: &Value<'r>, right: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let next = rec.saturating_add(1);
-        match (left, right) {
-            (Value::Nat(one), Value::Nat(other)) => Ok(one == other),
-            (Value::Integer(ty, one), Value::Integer(same, other)) => {
-                Ok(ty == same && one == other)
-            }
-            _ if variable(left).is_some() || variable(right).is_some() => {
-                Ok(variable(left).is_some() && variable(left) == variable(right))
-            }
-            _ => {
-                let (Some(one), Some(other)) = (
-                    crate::index_unify::as_constructor(self.cx, left),
-                    crate::index_unify::as_constructor(self.cx, right),
-                ) else {
-                    return Ok(false);
-                };
-                if one.ctor != other.ctor || one.fields.len() != other.fields.len() {
-                    return Ok(false);
-                }
-                for (one, other) in one.fields.iter().zip(&other.fields) {
-                    if !self.equal(one, other, next)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-        }
+        // Read off the declaration: whether two of its constructors may meet
+        // at some value of the parameters (`lang.md` 3.3).
+        Ok(decl.needs_tag())
     }
 
     /// A formula at the arguments it is applied to. An argument that is not
@@ -3023,15 +2754,6 @@ fn does_not_reduce<'r>(forced: &Value<'r>) -> bool {
                 || matches!(head, Head::Fix(..) | Head::Decided(..) | Head::Bound(..))
         }
         _ => false,
-    }
-}
-
-/// The level of a variable with nothing applied to it, the one form the rules
-/// of `lang.md` 2.6 solve.
-fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
-    match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
-        _ => None,
     }
 }
 

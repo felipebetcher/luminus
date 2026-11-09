@@ -45,7 +45,7 @@ last = function (
     above: Below(1, bound),
     stake: Stake(name, 1/2),
     seen: Seen(at, id, 1/2),
-    will: Acquires(v, thread),
+    will: Acquires(v, thread) = _,
     kept: At(Gone(at, id, name), v),
     mask: Mask(thread, bound),
 ) -> (value: ghost u64, access: Access(at, value), mask) {
@@ -53,6 +53,6 @@ last = function (
     (left = stake_given, right = seen_given) = atomic.pending_unpair(pending = given);
     // A Stake is objective: it needs no fence.
     atomic.pending_objective(pending = stake_given);
-    invariant.cancel(handle = shared, above = above);
+    invariant.cancel(handle = shared);
     atomic.unshare(at);   //~ ERROR LUS4019
 };

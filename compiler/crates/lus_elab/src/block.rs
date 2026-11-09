@@ -135,6 +135,7 @@ pub fn check_block<'r>(
         block: expr,
         outer,
         written: Vec::new(),
+        left: list.len(),
     });
     let made = statements(ctx, expr, &list, tail, expected);
     let at_end = ctx
@@ -322,6 +323,9 @@ pub struct BlockEnd<'r> {
     block: ExprId,
     outer: usize,
     written: Vec<(Symbol, Value<'r>)>,
+    /// How many statements are left from the one being elaborated, that
+    /// one included: none for the value of the block.
+    left: usize,
 }
 
 /// The innermost block whose statements are being elaborated.
@@ -331,6 +335,16 @@ pub struct BlockEnd<'r> {
 /// `crate::memory::bind_alloca`, `crate::hoist::cells_of_binding`.
 pub fn innermost_block<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<ExprId> {
     ctx.block_ends().last().map(|end| end.block)
+}
+
+/// The innermost block whose statements are being elaborated, and how many
+/// of them are left from the one being elaborated, that one included.
+///
+/// # Called by
+///
+/// [`Ctx::wait_on`].
+pub fn innermost_statement<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<(ExprId, usize)> {
+    ctx.block_ends().last().map(|end| (end.block, end.left))
 }
 
 /// Notes, at an end of `block`, the locals from outside it that it wrote,
@@ -1828,8 +1842,16 @@ fn statements_in_scope<'r>(
 ) -> Elab<'r, TermId> {
     // The statement before ends here: a token it asks that waited on an
     // unknown is found now (`lang.md` 4.6).
+    if let Some(end) = ctx.block_ends().last_mut()
+        && end.block == block
+    {
+        end.left = stmts.len();
+    }
     let floor = ctx.request_floor();
     crate::tokens::settle_statement(ctx, floor)?;
+    // What waited on that statement takes its default (`compiler.md` 3.3).
+    let ending = crate::ctx::Ending::Statement(block, stmts.len());
+    ctx.settle_waiting(ending)?;
     // What the statement before rebinds is bound right after it
     // (`lang.md` 2.7), and what it changed is read again from here.
     ctx.take_stale(StaleKind::Statement);
@@ -1888,6 +1910,7 @@ fn statements_in_scope<'r>(
                 }
                 let made = no_value(ctx, block, expected)?;
                 crate::tokens::settle_statement(ctx, floor)?;
+                ctx.settle_waiting(crate::ctx::Ending::Block(block))?;
                 tupled(ctx, block, made, expected)
             });
         };
@@ -1902,6 +1925,7 @@ fn statements_in_scope<'r>(
                     // found here (`lang.md` 2.5 and 4.6).
                     let floor = ctx.request_floor();
                     crate::tokens::settle_statement(ctx, floor)?;
+                    ctx.settle_waiting(crate::ctx::Ending::Block(block))?;
                     Ok(made)
                 })?;
                 tupled(ctx, block, made, expected)
@@ -2372,17 +2396,16 @@ fn no_branch_on<'r>(
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(exited),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }
@@ -2683,6 +2706,22 @@ fn one_statement<'r>(
                 return crate::memory::in_frame(ctx, name.sym, address, origin, &mut |ctx| {
                     statements(ctx, block, rest, tail, expected)
                 });
+            }
+            // A local bound to a constructor with fields left
+            // `.Uninitialized` is a cell from the start, and the constructor
+            // is started in it (`lang.md` 2.10).
+            if let Pat::Name(name) = ctx.pat(pat)
+                && exits.is_none()
+                && let Some(declared) = ty
+                && crate::memory::leaves_cells_empty(ctx, value)
+            {
+                return crate::memory::start_local(
+                    ctx,
+                    (name.sym, declared, value),
+                    (block, origin),
+                    &rest_ty,
+                    &mut |ctx| statements(ctx, block, rest, tail, expected),
+                );
             }
             let named = match ctx.pat(pat) {
                 Pat::Name(name) => Some(name.sym),

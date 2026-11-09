@@ -32,6 +32,7 @@ pub mod judge;
 pub mod leaves;
 pub mod names;
 pub mod shown;
+mod trace;
 pub mod types;
 
 /// What a program is lowered from: where it starts, what else its caller

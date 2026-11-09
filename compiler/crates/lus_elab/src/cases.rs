@@ -72,9 +72,6 @@ use crate::matching::{CheckerBranch, checker_branch_of};
 use crate::memory::{Rest, Same, same_address, with_tuple};
 use crate::moves::{Kind, Move, Token};
 
-/// The most scrutinees one request is split on (`lang.md` 4.6).
-pub const MAX_SCRUTINEES: usize = 8;
-
 /// What a message calls the binding that takes the tokens apart by case.
 pub const CASE: &str = "the split by case";
 
@@ -631,7 +628,6 @@ fn rebind<'r>(
     // The binding is the checker's, of a scrutinee that is no name.
     let on_binding = cx.store_mut().add_match(MatchData {
         scrutinee: binding,
-        on_a_binding: false,
         ..data
     });
     let body = cx.store_mut().add(Term::Match(on_binding), origin);
@@ -1063,8 +1059,12 @@ fn plan<'r>(
     let Some(on) = scrutinee(ctx, asked, held)? else {
         return Ok(Err(Stop::Nothing));
     };
+    // Each scrutinee is charged to the work of the definition (`lang.md`
+    // 4.6); the depth guards the stack of the checker.
     *count = count.saturating_add(1);
-    if *count > MAX_SCRUTINEES {
+    if *count > lus_term::error::MAX_DEPTH as usize
+        || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+    {
         return Ok(Err(Stop::TooMany));
     }
     let split = Split {
@@ -1657,6 +1657,7 @@ fn case_match<'r>(
             let CheckerBranch {
                 names,
                 hypotheses,
+                trace,
                 made: (body, ty),
             } = made;
             if motive.is_none() {
@@ -1665,7 +1666,9 @@ fn case_match<'r>(
             let names = ctx.cx_mut().store_mut().add_names(&names);
             let hypotheses: Vec<Binder> = hypotheses;
             let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+            let trace = ctx.cx_mut().store_mut().add_steps(&trace);
             branches.push(BranchData {
+                trace,
                 ctor: Some(*ctor),
                 names,
                 hypotheses,
@@ -1687,18 +1690,23 @@ fn case_match<'r>(
             Some(ty) if ctx.is_claim(&ty) => Some(ctx.quote(&ty)?),
             _ => None,
         };
+        let scrutinee_ty = ctx
+            .local_at(level)
+            .map(|local| local.ty)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let taken: Vec<CtorId> = split.cases.iter().map(|(ctor, _)| *ctor).collect();
+        let omitted = crate::matching::omitted_beside(ctx, &scrutinee_ty, &taken, origin)?;
         let id = ctx.cx_mut().store_mut().add_match(MatchData {
+            omitted,
             scrutinee,
             type_con: Some(type_con),
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of,
             respects: None,
-            invert: None,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;
@@ -1853,14 +1861,14 @@ fn cast_to<'r>(
 fn too_many<'r>(ctx: &mut Ctx<'_, 'r>, (at, binder): (Origin, &str)) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             ctx.loc(at),
             format!(
-                "`{binder}` is at an address stuck on more than {MAX_SCRUTINEES} scrutinees: \
-                 write a `match` on one of them around the statement"
+                "`{binder}` is at an address stuck on so many scrutinees that splitting on them \
+                 spent the work the checker gives a definition: write a `match` on one of them \
+                 around the statement"
             ),
         )
-        .with_data("binder", Data::str(binder))
-        .with_data("scrutinees", Data::str(MAX_SCRUTINEES.to_string())),
+        .with_data("binder", Data::str(binder)),
     )
 }

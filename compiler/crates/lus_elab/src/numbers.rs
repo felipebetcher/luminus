@@ -2269,12 +2269,14 @@ pub(crate) fn spelled_lambda<'r>(
     // A type not known yet, as the `T` of `Sorted(function (a, b) { a <
     // b }, items)` that `items` fixes, is asked again where the call ends.
     if let Value::Flex(..) = ctx.force(&ty)? {
-        ctx.defer_lambda(WaitingLambda {
+        let origin = ctx.origin_of_expr(expr);
+        let lambda = WaitingLambda {
             expr,
             params,
             body,
             expected: *expected,
-        });
+        };
+        ctx.wait_on(vec![ty], origin, crate::ctx::Waiter::Spelling(lambda));
         return Ok(());
     }
     let instance_ty =
@@ -2296,40 +2298,35 @@ pub(crate) fn spelled_lambda<'r>(
     }
     Ok(())
 }
+
 /// A lambda checked while the type of its binders was not known, asked of
-/// LUS2046 again where its call ends.
+/// LUS2046 again once that type is solved ([`crate::ctx::Waiter::Spelling`]).
 #[derive(Clone)]
-pub(crate) struct WaitingLambda<'r> {
+pub struct WaitingLambda<'r> {
     expr: ExprId,
     params: lus_syntax::ast::Range<lus_syntax::ast::FieldPat>,
     body: ExprId,
     expected: Value<'r>,
 }
 
-/// LUS2046 for each lambda that waited from `from` on, now that the call it
-/// stands in is checked: one whose binders are still of a type not known
-/// waits no more, and says nothing.
+/// LUS2046 for a lambda that waited for the type of its binders, now that
+/// the type is solved.
 ///
 /// # Cost
 ///
-/// One [`spelled_lambda`] of each lambda that waited.
+/// One [`spelled_lambda`].
 ///
 /// # Called by
 ///
-/// `crate::call::match_with`.
-pub(crate) fn lambdas_again<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
-    for lambda in ctx.take_lambdas_from(from) {
-        let len = ctx.lambdas_len();
-        spelled_lambda(
-            ctx,
-            lambda.expr,
-            lambda.params,
-            lambda.body,
-            &lambda.expected,
-        )?;
-        ctx.take_lambdas_from(len);
-    }
-    Ok(())
+/// `crate::ctx::Ctx::settle_waiting`.
+pub(crate) fn lambda_again<'r>(ctx: &mut Ctx<'_, 'r>, lambda: &WaitingLambda<'r>) -> Elab<'r, ()> {
+    spelled_lambda(
+        ctx,
+        lambda.expr,
+        lambda.params,
+        lambda.body,
+        &lambda.expected,
+    )
 }
 
 /// The sign and the width of a fixed integer, each `None` where it is not known.

@@ -604,7 +604,10 @@ impl<'r> Run<'_, '_, 'r> {
                     return Err(Stop::Stuck(Stuck::Var(*level)));
                 }
                 Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                    FormValue::Field(base, field, _) => {
+                    // A field of a constructor in a cell is a field of the
+                    // record of that constructor, which the access the
+                    // checker found there states (`lang.md` 2.10).
+                    FormValue::Field(base, field, _) | FormValue::Arm(base, _, field) => {
                         steps.push(Step::Field(*field));
                         current = *base;
                         continue;
@@ -2048,6 +2051,46 @@ impl<'r> Run<'_, '_, 'r> {
                 self.list_of(opened.ty, values)
             }
         }
+    }
+
+    /// The start of the constructor `ctor` in the empty cell at `at`
+    /// (`lang.md` 2.10): the place comes to hold `ctor` with every field
+    /// empty, so its fields are written one by one and it is read whole once
+    /// they are full. `id` is the function a stuck address is blamed on.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::Machine::begin_record`, the start of a
+    /// constructor in the kernel's run (`lang.md` 2.15).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::begin_of_let`].
+    pub(super) fn start_place(
+        &mut self,
+        id: GlobalId,
+        at: &Value<'r>,
+        ctor: CtorId,
+    ) -> Result<(), Stop> {
+        let (cell, steps) = self.place_of(id, at)?;
+        let opened = self.open(id, cell, &steps)?;
+        if opened.range.is_some() {
+            return Err(Stop::Core(CoreError::Malformed));
+        }
+        let Value::TypeCon(type_con, args, ..) = force(self.cx, opened.ty)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let decl = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .ok_or(CoreError::BadId)?;
+        let count = self.cx.store().telescope_len(decl.own_params) as usize;
+        let data = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let fields = self.cx.store().telescope_len(data.own_fields) as usize;
+        let params = args.get(..count).ok_or(CoreError::Malformed)?.to_vec();
+        let started = Content::Fields(Record::Ctor(ctor, params), vec![Content::Empty; fields]);
+        self.put(cell, &opened.path, started)
     }
 
     /// Writes `value` at the place `steps` names in a cell.

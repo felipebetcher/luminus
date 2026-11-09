@@ -435,6 +435,7 @@ impl<'r> Rename<'r> {
             FormValue::Field(_, field, name) => Form::Field(TermId::new(0), *field, *name),
             FormValue::Arm(_, ctor, field) => Form::Arm(TermId::new(0), *ctor, *field),
             FormValue::Cut(_) => Form::Cut(TermId::new(0)),
+            FormValue::Begin(.., ctor) => Form::Begin(TermId::new(0), TermId::new(0), *ctor),
             FormValue::ValueRef(..) => Form::ValueRef(TermId::new(0), TermId::new(0)),
             FormValue::ValueFrozen(..) => Form::ValueFrozen(TermId::new(0), TermId::new(0)),
             FormValue::Sized(..) => Form::Sized(TermId::new(0), TermId::new(0)),
@@ -445,6 +446,10 @@ impl<'r> Rename<'r> {
             FormValue::Empty(_, parts) => {
                 let holes = vec![TermId::new(0); parts.len()];
                 Form::Empty(TermId::new(0), cx.store_mut().add_terms(&holes))
+            }
+            FormValue::At(_, values) => {
+                let holes = vec![TermId::new(0); values.len()];
+                Form::At(TermId::new(0), cx.store_mut().add_terms(&holes))
             }
         };
         let parts = self.values(cx, depth, &form.values(), rec)?;
@@ -706,6 +711,8 @@ impl<'r> Rename<'r> {
             let body = eval_at(cx, &env, branch.body, rec)?;
             let body = self.value(cx, level, &body, next)?;
             out.push(BranchData {
+                // A step names equations by number and no node of the store.
+                trace: branch.trace,
                 ctor: branch.ctor,
                 // The names point into this same store, so they are kept as
                 // they are: the core never reads one.
@@ -747,31 +754,17 @@ impl<'r> Rename<'r> {
             }
             None => None,
         };
-        // The arguments of the scrutinee's type stand where it does.
-        let invert = match data.invert {
-            Some(invert) => {
-                let written: Vec<TermId> = cx.store().terms(invert).to_vec();
-                let mut made = Vec::with_capacity(written.len());
-                for term in written {
-                    let value = eval_at(cx, made_in, term, rec)?;
-                    made.push(self.value(cx, depth, &value, next)?);
-                }
-                Some(cx.store_mut().add_terms(&made))
-            }
-            None => None,
-        };
         let made = cx.store_mut().add_match(MatchData {
+            omitted: data.omitted,
             scrutinee,
             type_con: data.type_con,
             motive_name: data.motive_name,
             motive,
             branches: range,
             default,
-            on_a_binding: false,
             place,
             of,
             respects,
-            invert,
         });
         Ok(add(cx, Term::Match(made)))
     }

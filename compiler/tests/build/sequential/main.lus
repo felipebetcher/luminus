@@ -218,7 +218,6 @@ start = tracked function (
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Counter(at, counter_id, ticket_1, receipt_1, ticket_2, receipt_2) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: SequentialCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
         kind = Only(at),
         fill = function (kept = (cell = held, one = paid_1, two = paid_2)) {
             (
@@ -233,8 +232,8 @@ start = tracked function (
                 ),
             )
         },
+        Kept = (cell: SequentialCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
         level = 1,
-        above = above,
         kept = (cell = made_cell, one = first_receipt, two = second_receipt),
     );
     (

@@ -148,6 +148,13 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             ForContent::Infer => {
                 let (term, found) = infer(ctx, expr)?;
                 let origin = ctx.origin_of_expr(expr);
+                // A call whose type nothing but this place fixes gives a `T`,
+                // as any value there: `from_bytes(_, bytes = b)` reads the bytes at
+                // `T`, where a `Content(T)` has no bytes (`lang.md` 2.10, 3.5).
+                if matches!(ctx.force(&found)?, Value::Flex(..)) {
+                    ctx.unify(origin, &found, &elem)?;
+                    return crate::content::init_term(ctx, &elem, term, origin);
+                }
                 return check_against(ctx, term, &found, expected, origin);
             }
             ForContent::AsIs => {}

@@ -2567,7 +2567,7 @@ fn the_higher_of_two_constants_unfolds_first() {
 
 /// `Same(left)` indexed by `right`, with one constructor and no field,
 /// `Refl: Same(left, left)`, as `Eq` is; and `match p { Refl { v } }` in the
-/// scope `[a, b, p, v]`, keeping `args` as the arguments of `p`'s type.
+/// scope `[a, b, p, v]`, keeping `Same(args)` as `p`'s type.
 fn match_on_same(p: &mut Prelude, args: &[TermId]) -> TermId {
     let left = p.b.binder(Mark::Many, "left", p.nat_ty);
     let right = p.b.binder(Mark::Many, "right", p.nat_ty);
@@ -2578,7 +2578,9 @@ fn match_on_same(p: &mut Prelude, args: &[TermId]) -> TermId {
     let value = p.b.var(0);
     let motive = p.nat_ty;
     let term = p.b.match_on(scrutinee, same, motive, &[(refl, value)]);
-    p.b.with_invert(term, args)
+    let head = p.b.type_con(same);
+    let of = p.b.app(head, args);
+    p.b.with_of(term, of)
 }
 
 #[test]
@@ -2603,10 +2605,9 @@ fn a_match_on_a_type_of_one_constructor_and_no_field_is_its_branch_once_the_indi
         let Some(data) = p.b.store.match_data(id) else {
             panic!("its data");
         };
-        let id = p.b.store.add_match(lus_term::term::MatchData {
-            invert: None,
-            ..data
-        });
+        let id =
+            p.b.store
+                .add_match(lus_term::term::MatchData { of: None, ..data });
         p.b.store.add(Term::Match(id), Origin::CHECKER)
     };
     let v = p.b.var(0);
@@ -2616,9 +2617,15 @@ fn a_match_on_a_type_of_one_constructor_and_no_field_is_its_branch_once_the_indi
     let agree = run.value(agree, 4);
     let apart = run.value(apart, 4);
     let kept_nothing = run.value(kept_nothing, 4);
+    // The indices are plainly the constructor's, so evaluation takes the
+    // branch already, as it does for a proof.
     assert!(
-        matches!(&agree, Value::Rigid(Head::Var(_), spine) if spine.len() == 1),
-        "the match waits on `p` when it is evaluated: {agree:?}"
+        matches!(&agree, Value::Rigid(Head::Var(_), spine) if spine.is_empty()),
+        "the match is its branch when it is evaluated: {agree:?}"
+    );
+    assert!(
+        matches!(&apart, Value::Rigid(Head::Var(_), spine) if spine.len() == 1),
+        "the match waits on `p` where the indices differ: {apart:?}"
     );
     assert_eq!(run.both_ways(4, &agree, &v), "equal");
     assert_eq!(run.both_ways(4, &apart, &v), "different");

@@ -654,13 +654,12 @@ fn a_value_built_outside_its_module_is_refused() {
     );
 }
 
-/// The ninth build nested in one request is a limit of the compiler:
-/// LUS9006.
+/// Nine builds nested in one request are made: a build is charged to the
+/// work of the definition, and no count of builds binds it (`lang.md` 4.6).
 #[test]
-fn nine_builds_nested_in_one_request_are_refused() {
-    refused(
-        "nine_builds_nested_in_one_request_are_refused",
-        "LUS9006",
-        &lus_testkit::program!("nine_builds_nested_in_one_request_are_refused"),
+fn nine_builds_nested_in_one_request_are_made() {
+    accepted(
+        "nine_builds_nested_in_one_request_are_made",
+        &lus_testkit::program!("nine_builds_nested_in_one_request_are_made"),
     );
 }

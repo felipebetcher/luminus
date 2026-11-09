@@ -1,7 +1,7 @@
 external f: function (n: Natural) -> Natural;
 U = free type (i: Natural, j: Natural) {
     D1(a: Natural): Self(f(a), .Zero),
-    D2(c: Natural): Self(.Successor(c), 1),
+    D2(c: Natural): Self(.Successor(c), .Zero),
 };
 claim = function (x: Natural = _, y: Natural = _) -> NoSize(U(x, y)) {
     _

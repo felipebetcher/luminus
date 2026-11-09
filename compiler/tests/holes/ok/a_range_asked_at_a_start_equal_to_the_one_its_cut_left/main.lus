@@ -1,0 +1,21 @@
+// A callee asks the cell at `k` and the range after it, at a start `j`
+// that a hypothesis says is `k + 1`, with the count written
+// `truncated_difference(n, j)`. The cut around the cell leaves the range at
+// the start `k + 1` with `truncated_difference(truncated_difference(n, k), 1)`
+// cells. The two starts do not convert, and 3.1 proves them equal, so the
+// two counts are compared too, and the range is the one asked (lang.md 3.2,
+// "The same address").
+
+(Pointer, Access, at_cell, at_offset) = std.memory;
+
+public external look: function (
+    n: Natural = _, at: Pointer(Array(u64, n)), k: Natural, j: Natural, same: j == k + 1 = _, inside: k < n = _,
+    c: Content(u64) = _, d: ghost Array(u64, truncated_difference(n, j)) = _,
+    cell: Access(at_cell(at, k), c) = _,
+    rest: Access(at_offset(at, j, count = truncated_difference(n, j)), d) = _,
+) -> (cell, rest);
+
+public f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Natural, inside: k < n, j: Natural, same: j == k + 1)
+    -> (now: ghost Array(u64, n) = _, access: Access(at, now) = _) {
+    look(at, k, j);
+};
