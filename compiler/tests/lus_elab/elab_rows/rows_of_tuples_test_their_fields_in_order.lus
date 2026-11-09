@@ -1,0 +1,7 @@
+both = function (a: Option(u64), b: Option(u64)) -> u64 {
+    match (first = a, second = b) {
+        (first = .Some(value = x), second = .Some(value = y)) { y }
+        (first = .Some(value = x)) | (first = .None, second = .Some(value = x)) { x }
+        _ { 0 }
+    }
+};

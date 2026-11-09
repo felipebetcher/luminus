@@ -22,6 +22,7 @@ fn claim(fx: &mut Fx, name: &str, ctors: &[(&str, Vec<Binder>)]) -> (TypeConId, 
     let indices = fx.b.telescope(&[]);
     let level = fx.b.level();
     let id = fx.b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,
@@ -531,6 +532,7 @@ fn on_a_proof_variable(same_index: bool) -> (Fx, GlobalId) {
     let indices = fx.b.telescope(&[m]);
     let level = fx.b.level();
     let same = fx.b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,
@@ -943,6 +945,7 @@ fn small(fx: &mut Fx) -> TypeConId {
     let indices = fx.b.telescope(&[]);
     let level = fx.b.level();
     let id = fx.b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,

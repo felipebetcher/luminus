@@ -12,7 +12,7 @@
 //! When 3.1 decides neither `Equal(i, j)` nor its negation at a read over a
 //! write, [`reach`] checks the goal twice, once under each, and it holds when
 //! both sides give the constructor it needs. A read in a goal of another
-//! shape is the value both sides give, when they give one. More than [`MAX_SPLITS`] such
+//! shape is the value both sides give, when they give one. More such than the work of a definition allows
 //! splits is a limit of the compiler, not of the language. The proof of a
 //! split is an erased `match` on `decide_natural_equal(i, j)` of the prelude, whose two
 //! branches are the two sides, each under its hypothesis ([`join`]).
@@ -45,10 +45,6 @@ use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
 use crate::proof::{Reasons, Terms, computed, curry, proof, refl_at, refl_of};
 use crate::{app, apply};
-
-/// The most splits on an undecided equality one question may take
-/// (`lang.md` 3.1). Past it the answer is [`Reach::Limit`].
-pub const MAX_SPLITS: u32 = 8;
 
 /// How deep a step may ask for another normalization: a condition on a
 /// `length` normalizes that `length` first, and its own steps may ask again.
@@ -272,7 +268,7 @@ pub struct Scope<'a, 'r> {
     close: Option<Close<'a, 'r>>,
     /// What 3.1 makes of the hypotheses, when the caller reads them so.
     made: Option<Made<'r>>,
-    /// The pairs of indices of a read that took more than [`MAX_SPLITS`]
+    /// The pairs of indices of a read that took more splits than the work allowed
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
     limit: Option<Vec<(Value<'r>, Value<'r>)>>,
@@ -388,7 +384,7 @@ impl<'a, 'r> Scope<'a, 'r> {
     }
 
     /// The pairs of indices whose equality was not decided, when a read
-    /// under this scope stopped at [`MAX_SPLITS`] splits. Each pair stands
+    /// under this scope stopped where its splits spent the work allowed. Each pair stands
     /// in the scope the scope was made with.
     pub fn limit(&self) -> Option<&[(Value<'r>, Value<'r>)]> {
         self.limit.as_deref()
@@ -2380,7 +2376,7 @@ pub enum Reach<'r> {
         /// The term on that side.
         normal: Normal<'r>,
     },
-    /// More than [`MAX_SPLITS`] splits: the pairs of indices whose equality
+    /// More splits than the work allowed: the pairs of indices whose equality
     /// was not decided, which the caller reports as a limit of the compiler.
     Limit {
         /// The indices of each split, the last one being the one refused.
@@ -2730,6 +2726,7 @@ fn decision_match<'r>(
             cx.store_mut()
                 .add_telescope(&[Binder::new(Name(0), ty, Written::Ghost, false)]);
         made.push(BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(branch.ctor),
             names,
             hypotheses,
@@ -2738,17 +2735,16 @@ fn decision_match<'r>(
     }
     let branches = cx.store_mut().add_branches(&made);
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(dec),
         motive_name: Name(0),
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
@@ -2786,7 +2782,9 @@ fn reach_at<'r>(
             normal,
         });
     };
-    if *splits >= MAX_SPLITS {
+    // Each split is charged to the work of the definition: a question that
+    // spends it all is answered [`Reach::Limit`] (`lang.md` 4.6).
+    if *splits >= lus_term::error::MAX_DEPTH || cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
         let mut pairs: Vec<(Value, Value)> = cases.iter().map(|(a, b, _)| (*a, *b)).collect();
         pairs.push((left, right));
         return Ok(Reach::Limit { pairs });

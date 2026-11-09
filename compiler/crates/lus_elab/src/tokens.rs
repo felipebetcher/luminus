@@ -54,9 +54,6 @@ pub(crate) use scope::{
     keep_fact, keep_fields, kept_fact, kept_fields,
 };
 
-/// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
-pub const MAX_BUILDS: u32 = 8;
-
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
@@ -432,6 +429,9 @@ pub fn settle_call<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
 /// `crate::loops::ends`.
 pub fn settle_statement<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
     settle(ctx, from, true)?;
+    // What waited on an unknown the statement solved is tried again
+    // (`compiler.md` 3.3).
+    ctx.settle_waiting(crate::ctx::Ending::Nothing)?;
     // A proof that a cell is full, left out of a call, is decided once the
     // token the call asks is found (`lang.md` 3.1).
     crate::memory::pending_full(ctx)
@@ -1639,6 +1639,34 @@ pub fn token_at<'r>(
 ///
 /// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
 /// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
+/// The steps from the local at `root` through the fields numbered
+/// `fields`, with the name of each field.
+pub fn steps_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    root: Lvl,
+    fields: &[u32],
+) -> Elab<'r, Vec<(u32, Name)>> {
+    let Some(local) = ctx.local_at(root).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut value = match &local.kind {
+        crate::ctx::LocalKind::Defined(defined) if !fields.is_empty() => *defined,
+        _ => Value::var(root),
+    };
+    let mut ty = local.ty;
+    let mut steps = Vec::with_capacity(fields.len());
+    for number in fields {
+        let forced = ctx.force(&ty)?;
+        let found = crate::path::fields_of(ctx, &forced, &value)?
+            .and_then(|all| all.into_iter().find(|field| field.number == *number))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        value = lus_core::eval::project(ctx.cx(), value, *number, found.name)?;
+        ty = found.ty;
+        steps.push((*number, found.name));
+    }
+    Ok(steps)
+}
+
 pub fn at_path<'r>(
     ctx: &mut Ctx<'_, 'r>,
     root: Lvl,
@@ -1753,6 +1781,9 @@ fn note_use<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: Vec<u32>, at: Loc, by:
     {
         return;
     }
+    // A body read for the tokens it takes of the scope around it notes
+    // each one (`lang.md` 4.8).
+    ctx.note_kept_taken(root, &fields);
     let known = ctx
         .token_uses()
         .iter()
@@ -3486,17 +3517,16 @@ fn stopped_trace<'r>(
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(lus_term::term::MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(stopped.1),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
-        invert: None,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;
@@ -3525,17 +3555,16 @@ fn stopped_answers<'r>(
         let store = ctx.cx_mut().store_mut();
         let branches = store.add_branches(&[]);
         let id = store.add_match(lus_term::term::MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con: Some(exited),
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         Ok(Term::Match(id))
     };
@@ -3691,7 +3720,11 @@ fn build<'r>(
         }
         _ => return Ok(Built::No),
     };
-    if request.builds >= MAX_BUILDS {
+    // Each build is charged to the work of the definition (`lang.md` 4.6);
+    // the depth guards the stack of the checker.
+    if request.builds >= lus_term::error::MAX_DEPTH
+        || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+    {
         return Err(built_too_deep(ctx, request));
     }
     let was = ctx.set_builds(request.builds.saturating_add(1));
@@ -4243,7 +4276,7 @@ fn inside_a_token<'r>(
 /// Whether a field of a constructor has the type former a request asks, as
 /// its declaration writes it, or holds a value that has one.
 fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec: u32) -> bool {
-    if rec >= MAX_BUILDS {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
@@ -4302,8 +4335,8 @@ pub fn open<'r>(
     crate::matching::open_token(ctx, (term, &ty, &text), ctor, made.at, expected, body)
 }
 
-/// LUS9006: a request nested in more builds than the checker makes
-/// (`lang.md` 4.6).
+/// LUS9002: a request whose nested builds spent the work the checker gives a
+/// definition (`lang.md` 4.6).
 fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError<'r> {
     let asked = request.ty;
     let ty = asked_text(ctx, &asked);
@@ -4311,15 +4344,14 @@ fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError
     let name = &request.name;
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             loc,
             format!(
-                "`{name}`, a `{ty}`, would be the ninth build nested in one request: write the constructor at the call"
+                "`{name}`, a `{ty}`, is built in so many nested builds that they spent the work the checker gives a definition: write the constructor at the call"
             ),
         )
         .with_data("binder", Data::str(name))
-        .with_data("request", Data::str(ty))
-        .with_data("builds", Data::str(MAX_BUILDS.to_string())),
+        .with_data("request", Data::str(ty)),
     )
 }
 

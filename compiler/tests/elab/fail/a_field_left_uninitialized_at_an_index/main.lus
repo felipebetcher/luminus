@@ -1,0 +1,15 @@
+// A cell of an array is written whole: a field is left `.Uninitialized`
+// only in a write of a cell that a path names (lang.md 2.10).
+
+(Event, Host, puts) = std.effects;
+(Pointer, Access) = std.memory;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+
+fill = function (at: Pointer(Array(Pair, 2)), access: Access(at, .Uninitialized) = _) -> (access: Access(at, _) = _) {
+    mutable at[0] = .Pair(left = 1, right = .Uninitialized);   //~ ERROR LUS4002
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    puts(text = "unreached");
+};

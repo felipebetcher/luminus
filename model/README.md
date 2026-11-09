@@ -251,6 +251,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `decide_address_equal` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `decide_address_not_equal` | instruction | | | none | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
+| `outer` | instruction | `outer_spec`, with `at_field` | `numbers.v` | the form `Outer` the checker writes: `at` is `at_field l o`, the field at the offset `o` of the record at `l`, as `field` and `is` say, and the result is `l` | `field`, `is` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |

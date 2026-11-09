@@ -558,26 +558,17 @@ pub fn in_hand<'r>(
             };
             (Value::Rigid(Head::Var(level), Spine::new()), spine, ty)
         }
-        // A call of a function that runs, given values, gives values
+        // A global applied is a call of a function, read below by its type
         // (`lang.md` 2.10).
         Value::Rigid(Head::Global(id, levels), spine)
         | Value::Unfold(UnfoldHead::Global(id, levels), spine, _)
             if matches!(spine.first(), Some(Elim::App(_))) =>
         {
-            let Some(Elim::App(args)) = spine.first() else {
+            let Some(decl) = cx.signature().global(id) else {
                 return Ok(false);
             };
-            let Some(ty) = given_values(cx, locals, held, id, args, rec)? else {
-                return Ok(false);
-            };
-            let call = Spine::one(Elim::App(*args));
-            let head = crate::eval::global_value(cx, id, levels)?;
-            let base = crate::eval::apply_spine(cx, head, call, rec)?;
-            (
-                base,
-                Spine::of(cx.region(), spine.get(1..).unwrap_or_default()),
-                ty,
-            )
+            let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
+            (crate::eval::global_value(cx, id, levels)?, spine, ty)
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
@@ -591,8 +582,20 @@ pub fn in_hand<'r>(
         _ => return Ok(false),
     };
     for elim in &spine {
-        let Elim::Proj(field, name) = elim else {
-            return Ok(false);
+        // A call of a function that runs, given values, gives values,
+        // whatever its head: a global, a local function, a function value
+        // or a field of a key. Its type says it runs (`lang.md` 2.10).
+        let (field, name) = match elim {
+            Elim::Proj(field, name) => (field, name),
+            Elim::App(args) => {
+                let Some(given) = given_values(cx, locals, held, ty, args, rec)? else {
+                    return Ok(false);
+                };
+                base = crate::eval::apply_spine(cx, base, Spine::one(Elim::App(*args)), rec)?;
+                ty = given;
+                continue;
+            }
+            _ => return Ok(false),
         };
         let at = *field as usize;
         let (binders, env) = match force_at(cx, ty, rec)? {
@@ -735,23 +738,19 @@ pub fn in_hand_typed<'r>(
     Ok(true)
 }
 
-/// The type of what a call of the global `id` gives, where the call is a
-/// value in hand (`lang.md` 2.10): the global is a function that runs, no
-/// `ghost` or `tracked` function, what it gives is held in the program, and
-/// each argument for a binder held in the program is in hand or a number.
-/// `None` for any other call.
+/// The type of what a call of a function of the type `ty` gives, where the
+/// call is a value in hand (`lang.md` 2.10): `ty` is a function type that
+/// runs, no `ghost` or `tracked` function, what it gives is held in the
+/// program, and each argument for a binder held in the program is in hand
+/// or a number. `None` for any other call.
 fn given_values<'r>(
     cx: &Cx<'r>,
     locals: Locals<'_, 'r>,
     held: &dyn Fn(Lvl) -> bool,
-    id: GlobalId,
+    ty: Value<'r>,
     args: &[Value<'r>],
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Some(decl) = cx.signature().global(id) else {
-        return Ok(None);
-    };
-    let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
     let Value::Pi(closure, PiClass::Computed) = force_at(cx, ty, rec)? else {
         return Ok(None);
     };
@@ -950,6 +949,9 @@ impl<'r> Read<'_, 'r> {
         ty: &Value<'r>,
         value: &Value<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
+        if let Some(proof) = self.of_valid_bytes(ty, value)? {
+            return Ok(Some(proof));
+        }
         for fact in self.known {
             match fact {
                 Known::Value(of, held, proof) => {
@@ -966,6 +968,76 @@ impl<'r> Read<'_, 'r> {
             }
         }
         Ok(None)
+    }
+
+    /// The proof that `from_bytes(valid)` at `ty` is filled: the field
+    /// `filled` of `valid`, which says it of the value it holds (`lang.md`
+    /// 3.5). The value is read as it is written, a call of `from_bytes`.
+    fn of_valid_bytes(
+        &mut self,
+        ty: &Value<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let (Some(from_bytes), Some(valid)) = (
+            builtins.global(library::Known::BytesFromBytes),
+            builtins.ctor(library::Known::BytesValidValid),
+        ) else {
+            return Ok(None);
+        };
+        let (id, spine) = match force_at_with(self.cx, *value, 0, Unfolding::No)? {
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (id, spine),
+            _ => return Ok(None),
+        };
+        if id != from_bytes {
+            return Ok(None);
+        }
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let [of, _, proof] = &args[..] else {
+            return Ok(None);
+        };
+        if !self.same(of, ty)? {
+            return Ok(None);
+        }
+        let Some(fields) = self
+            .cx
+            .signature()
+            .ctor(valid)
+            .and_then(|decl| self.cx.store().telescope(decl.own_fields))
+            .map(<[Binder]>::to_vec)
+        else {
+            return Ok(None);
+        };
+        // The field whose type is a `Filled`: `filled: Filled(value)`.
+        let Some(filled) = self
+            .cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeFilled)
+        else {
+            return Ok(None);
+        };
+        let store = self.cx.store();
+        let is_filled = |term: lus_term::ids::TermId| match store.term(term) {
+            Some(lus_term::term::Term::App(head, _)) => {
+                matches!(store.term(head), Some(lus_term::term::Term::Global(id, _)) if id == filled)
+            }
+            _ => false,
+        };
+        let Some((number, field)) = fields
+            .iter()
+            .enumerate()
+            .find(|(_, field)| is_filled(field.ty))
+        else {
+            return Ok(None);
+        };
+        let number = u32::try_from(number).unwrap_or(u32::MAX);
+        Ok(Some(crate::eval::project(
+            self.cx, *proof, number, field.name,
+        )?))
     }
 
     /// The proof a fact in scope gives of an array that is this list of

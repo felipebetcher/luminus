@@ -1,6 +1,6 @@
 (View, In) = std.atomic;
 Below = function (n: u64) -> Type { function (y: u64) -> natural(n) < 5 };
-fielded = function (v: View, pair: (n: u64, seen: In(v)), small: natural(pair.n) < 4)
+fielded = function (v: View, pair: (n: u64, seen: In(v) = _), small: natural(pair.n) < 4)
     -> Below(pair.n) {
     function (y) { _ }
 };

@@ -1015,7 +1015,7 @@ Seat = type (thread: ThreadId) {
         step: StepOf(cell, n, view(first), mirror),
         head: Pointer(Header),
         ender: Ender(mirror, head.waiter.pointer) = _,
-        saw: atomic.In(view(first)),
+        saw: atomic.In(view(first)) = _,
         stake: Stake(n, 1) = _,
         fresh: DriverHalf(mirror, .Fresh) = _,
     ),
@@ -1337,7 +1337,7 @@ cell_in = function (n: Natural = _, at: Pointer(Array(u64, n)), fresh: u64, i: u
 
 // The word of the seat `i`, which is in use, written.
 put_in = function (n: Natural = _, at: Pointer(Array(u64, n)), fresh: u64, i: u64, below: natural(i) < natural(fresh) = _, value: u64, table: Seated(at, fresh)) -> (table: Seated(at, fresh)) {
-    (old, seated = after) = swap_cell(at, fresh, seated = table, i, value, below = below);
+    (old, seated = after) = swap_cell(at, fresh, seated = table, i, value);
     (table = after)
 };
 
@@ -1807,7 +1807,7 @@ who_of = function (i: u64) -> u64 { wrapping_sum(a = i, b = 2).sum };
 mine_of = function (who: u64) -> (mine: u64, low: 1 < natural(mine) = _) {
     (sum = m) = wrapping_sum(a = who, b = 1);
     match 1 < m {
-        .Yes(proof = low) { (mine = m, low = low) }
+        .Yes(proof = low) { (mine = m) }
         .No { (mine = 2) }
     }
 };
@@ -2840,7 +2840,7 @@ visit = function (
     match seat {
         .Free { .Ok(value = (counts, tasks = out, over = 0, joiner = 0)) }
         .Fresh(cell, step, head, size = size, n = n, first = first, mirror = mirror, ender = ender, saw = saw, stake = stake, fresh = given) {
-            .Ok(value = (stepped)) = step(at = cell, same = .Reflexivity, woken = .First(saw, stake, fresh = given)) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (stepped)) = step(at = cell, same = .Reflexivity, woken = .First(stake, fresh = given)) else { .Error(reason) { .Error(reason) } };
             settle(ring, counts, tasks = out, i, size, cell, n, first, mirror, step, head, ender, stepped)
         }
         .Woke(cell, step, head, size = size, n = n, first = first, mirror = mirror, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {

@@ -80,6 +80,27 @@ Section numbers.
     with_address (with_address l a) b = with_address l b.
   Proof. apply with_address_twice. Qed.
 
+  (** [outer]: the record whose field at the offset [o] is at
+      [at_field l o]. The checker writes the call as the form [Outer],
+      which is the address of the record by conversion. The backend gives
+      the address [o] bytes before the field, in its allocation: the number
+      of the address of the field, less [o], as an address of that
+      allocation. It asks no token and touches no cell. *)
+  Lemma outer_spec tid E l (o : nat) Φ :
+    ▷ Φ #l ⊢
+      vlwp tid E (#(at_field l o) withnumber: ((numberof: #(at_field l o)) - #(Z.of_nat o))) Φ.
+  Proof.
+    iIntros "H".
+    vlwp_bind (UnOp _ _). iApply address_spec. iNext.
+    vlwp_pure (BinOp _ _ _).
+    iApply with_address_spec. iIntros "!>" (l' [-> _]).
+    assert (with_address (at_field l o) (addr (at_field l o) - Z.of_nat o) = l) as ->;
+      [|done].
+    rewrite /at_field addr_shift.
+    replace (addr l + o - o)%Z with (addr l) by lia.
+    destruct l as [b i]. rewrite /with_address /addr /=. f_equal. lia.
+  Qed.
+
   (** [Exposed(T, at)]: the address [l] of a cell of [T], which has a size,
       was exposed. The machine keeps the addresses it exposed, and this is
       the part of that set that holds [l]. It is ghost state, so it holds

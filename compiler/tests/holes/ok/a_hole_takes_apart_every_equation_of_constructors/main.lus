@@ -1,0 +1,21 @@
+// A hole takes apart every equation between constructors it reads, each
+// charged to the work of the definition (lang.md 3.2, 4.6): the equation
+// that proves the goal is the 66th, and the hole is decided.
+
+(Natural, Equal, List) = std.prelude;
+
+// `n` zeros, and then `x`.
+wrap = function (n: Natural, x: u64) -> List(u64) {
+    match n {
+        .Zero { .Prepend(x, .Nil) }
+        .Successor(m) { .Prepend(0, self(m, x)) }
+    }
+};
+
+past_the_steps = function (
+    a: u64 = _,
+    b: u64 = _,
+    same: List.Prepend(0, wrap(64, a)) == List.Prepend(0, wrap(64, b)),
+) -> a == b {
+    _
+};

@@ -262,7 +262,9 @@ fn minimize<'r>(
         return Ok(None);
     }
     let ty = lus_core::instance::rename(ctx.cx_mut(), decl.ty, &renamed)?;
+    let written = body;
     let body = lus_core::instance::rename(ctx.cx_mut(), body, &renamed)?;
+    ctx.body_moved(global, written, body);
     let signature = ctx.cx_mut().signature_mut();
     signature.set_global_terms(global, ty, Some(body))?;
     Ok(signature.global(global).copied())
@@ -631,6 +633,9 @@ fn rename_statement<'r>(
         None => None,
     };
     if ty != decl.ty || body != decl.body() {
+        if let (Some(written), Some(body)) = (decl.body(), body) {
+            ctx.body_moved(global, written, body);
+        }
         ctx.cx_mut()
             .signature_mut()
             .set_global_terms(global, ty, body)?;

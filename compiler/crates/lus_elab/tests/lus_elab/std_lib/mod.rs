@@ -50,6 +50,11 @@ pub struct Out {
     /// mention writes an instance (`lang.md` 1.4), so each count is zero.
     /// [`run`] asserts it of a program it accepts.
     pub at_own_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus` with a row of a `match` reached on
+    /// two paths, its name and, for each such row, how many copies of the
+    /// body its leaves hold and how many names the row binds, `2x1`
+    /// (`lang.md` 2.6).
+    pub joins: Vec<(String, Vec<String>)>,
 }
 
 impl Out {
@@ -282,6 +287,52 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             }
             false => Vec::new(),
         };
+        let joins: Vec<(String, Vec<String>)> = run
+            .definitions()
+            .iter()
+            .filter_map(|defined| {
+                let rows = run
+                    .check_info()
+                    .joins
+                    .get(defined.global.index() as usize)?;
+                if rows.is_empty() {
+                    return None;
+                }
+                // Each copy is a term of the body the backend lowers, a `Let`
+                // where the row binds a name or has a hypothesis.
+                let store = run.ctx().cx().store();
+                let signature = run.ctx().cx().signature();
+                let mut terms = Vec::new();
+                let mut todo: Vec<TermId> = signature
+                    .global(defined.global)
+                    .and_then(|decl| decl.body())
+                    .into_iter()
+                    .collect();
+                while let Some(term) = todo.pop() {
+                    if terms.contains(&term) {
+                        continue;
+                    }
+                    terms.push(term);
+                    if let Some(node) = store.term(term)
+                        && let Ok(parts) = lus_term::children::children(store, signature, node)
+                    {
+                        todo.extend(parts.iter().map(|child| child.term));
+                    }
+                }
+                let shown = rows
+                    .iter()
+                    .map(|join| {
+                        let lost = join.copies.iter().any(|copy| {
+                            let is_let = matches!(store.term(*copy), Some(Term::Let(_)));
+                            !terms.contains(copy) || (join.params > 0 && !is_let)
+                        });
+                        let lost = if lost { " lost" } else { "" };
+                        format!("{}x{}{lost}", join.copies.len(), join.params)
+                    })
+                    .collect();
+                Some((run.ctx().text_of(defined.name), shown))
+            })
+            .collect();
         // A mention the checker wrote of another statement with no instance
         // is a fault of the compiler (`lang.md` 1.4).
         if diagnostics.is_empty() {
@@ -305,6 +356,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             own_levels,
             inner_levels,
             at_own_levels,
+            joins,
         }
     })
 }

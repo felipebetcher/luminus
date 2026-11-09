@@ -131,6 +131,7 @@ impl Lexer<'_> {
                 b'+' => self.punctuation(TokenKind::Plus, 1),
                 b'%' => self.punctuation(TokenKind::Percent, 1),
                 b'#' => self.punctuation(TokenKind::Hash, 1),
+                b'|' => self.punctuation(TokenKind::Bar, 1),
                 // A `//` was taken for a comment already, so this is a slash.
                 b'/' => self.punctuation(TokenKind::Slash, 1),
                 // The longest token wins: `<=` is one token, and `<<` is two
@@ -410,6 +411,7 @@ fn starts_a_token(c: char) -> bool {
             | '/'
             | '%'
             | '#'
+            | '|'
             | '"'
             | '_'
     ) || c.is_ascii_alphanumeric()
@@ -479,7 +481,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . ... = == -> => * < <= > >= != + - / % #"),
+            clean("( ) { } [ ] , : ; . ... = == -> => * < <= > >= != + - / % # |"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -507,6 +509,7 @@ mod tests {
                 TokenKind::Slash,
                 TokenKind::Percent,
                 TokenKind::Hash,
+                TokenKind::Bar,
             ]
         );
     }
@@ -578,7 +581,8 @@ mod tests {
             ]
         );
         // No operator of bits is a token (`lang.md` 2.12): `<<` is two `<`,
-        // `>>` two `>`, and `&`, `^`, `|` and `!` alone start no token.
+        // `>>` two `>`, and `&`, `^` and `!` alone start no token. `|` is the
+        // token of an or-pattern, and no operator.
         assert_eq!(
             clean("a<<b"),
             vec![
@@ -597,7 +601,16 @@ mod tests {
                 TokenKind::Name
             ]
         );
-        for text in ["a&b", "a^b", "a|b", "a!b"] {
+        assert_eq!(
+            clean("a||b"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Bar,
+                TokenKind::Bar,
+                TokenKind::Name
+            ]
+        );
+        for text in ["a&b", "a^b", "a!b"] {
             assert_eq!(
                 kinds(text),
                 vec![TokenKind::Name, TokenKind::Error, TokenKind::Name],

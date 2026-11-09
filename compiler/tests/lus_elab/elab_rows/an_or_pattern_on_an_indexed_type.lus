@@ -1,0 +1,15 @@
+Vec = type (length: Natural) {
+    Nil: Self(.Zero),
+    Cons(head: Natural, n: Natural = _, tail: Self(n)): Self(.Successor(n)),
+};
+second = function (m: Natural, v: Vec(m)) -> Natural {
+    match v {
+        .Cons(_, .Cons(x, _)) { x }
+        _ { 0 }
+    }
+};
+one_or_two = function (m: Natural, v: Vec(.Successor(m))) -> Natural {
+    match v {
+        .Cons(x, .Nil) | .Cons(_, .Cons(x, _)) { x }
+    }
+};

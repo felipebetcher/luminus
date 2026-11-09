@@ -8,5 +8,5 @@
 (View, In) = std.atomic;
 
 Saw = proposition type (v: View) {
-    Saw(seen: In(v)),   //~ ERROR LUS2047
+    Saw(seen: In(v) = _),   //~ ERROR LUS2047
 };

@@ -495,11 +495,14 @@ fn by_case<'r>(
         let CheckerBranch {
             names,
             hypotheses,
+            trace,
             made: body,
         } = made;
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+        let trace = ctx.cx_mut().store_mut().add_steps(&trace);
         branches.push(BranchData {
+            trace,
             ctor: Some(ctor),
             names,
             hypotheses,
@@ -513,17 +516,16 @@ fn by_case<'r>(
     let branches = ctx.cx_mut().store_mut().add_branches(&branches);
     let motive_name = ctx.no_name();
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(type_con),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

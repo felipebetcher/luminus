@@ -2925,8 +2925,10 @@ fn app_type<S: Terms>(
                 let checked = check(kernel, &arg_cx, arg, &expected);
                 // Where it stands erased, in the type of a token or of a
                 // fact stated of one, the address of a cell of a some-type
-                // stands at the full type a move or a view took it to
-                // (`lang.md` 2.10).
+                // stands at the full type a view took it to (`lang.md`
+                // 2.10). The checker writes `At` with the values everywhere
+                // else; a view does not carry them yet, so they are read off
+                // the type here.
                 if checked.is_err()
                     && !(arg_cx.position() == Position::Erased
                         && forms::full_address(kernel, &arg_cx, arg, &expected)?)
@@ -2998,16 +3000,17 @@ fn app_type<S: Terms>(
     }
     if let Some(id) = hole {
         let at = place(kernel, fun);
-        // A certificate is checked once over the binders of its goal; one
-        // that holds only with what the site refined is read there.
-        crate::bound::as_they_are(kernel, |kernel| {
-            let once =
-                arith::is_certificate(kernel, id) && arith::check_once(kernel, id, at).is_ok();
-            match once {
-                true => Ok(()),
-                false => arith::check_evidence_at(kernel, cx, id, &values, at),
-            }
-        })?;
+        // Every evidence is checked once, over the binders of its goal.
+        // Evidence that holds only with what the site defines, a local
+        // bound to the value of a statement before it, or what a branch on a
+        // call refined, is read there: the checker does not yet close a hole
+        // over those definitions.
+        let once = crate::bound::as_they_are(kernel, |kernel| {
+            arith::check_once(kernel, id, at).is_ok()
+        });
+        if !once {
+            arith::check_evidence_at(kernel, cx, id, &values, at)?;
+        }
     }
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
@@ -4450,6 +4453,9 @@ fn check_type_con_parts<S: Terms>(
     {
         return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
     }
+    // Which pairs of constructors may meet, which the layout reads
+    // (`lang.md` 3.3).
+    crate::size::check_tags(kernel, id)?;
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,

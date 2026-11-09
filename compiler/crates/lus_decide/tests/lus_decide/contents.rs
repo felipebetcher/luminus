@@ -17,8 +17,8 @@ use lus_core::region::Region;
 use lus_core::testing::Builder;
 use lus_core::value::Value;
 use lus_decide::contents::{
-    ContentNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_content,
-    normalize, proof_of, reach,
+    ContentNames, Lemma, Normal, Reach, Rule, Scope, Tree, full, full_content, normalize, proof_of,
+    reach,
 };
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
@@ -1929,25 +1929,34 @@ fn splits_of(tree: &Tree) -> u32 {
 }
 
 #[test]
-fn eight_splits_are_allowed() {
+fn nine_splits_are_taken_under_the_work_of_a_definition() {
     let region = Region::new();
-    let (mut fx, read, init) = many_writes(&region, MAX_SPLITS as usize);
+    let (mut fx, read, init) = many_writes(&region, 9);
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
     let Reach::Holds { tree, .. } = answer else {
-        panic!("eight splits are refused: {answer:?}");
+        panic!("nine splits are refused: {answer:?}");
     };
-    assert_eq!(splits_of(&tree), MAX_SPLITS);
+    assert_eq!(splits_of(&tree), 9);
 }
 
 #[test]
-fn a_ninth_split_is_the_limit() {
+fn a_split_past_the_work_of_a_definition_is_the_limit() {
+    // Each split is charged to the work of the definition (`lang.md` 4.6):
+    // with work for three, the fourth is the limit.
     let region = Region::new();
-    let (mut fx, read, init) = many_writes(&region, MAX_SPLITS as usize + 1);
-    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
-    let Reach::Limit { pairs } = answer else {
-        panic!("a ninth split is taken: {answer:?}");
-    };
-    assert_eq!(pairs.len(), MAX_SPLITS as usize + 1);
+    let (mut fx, read, init) = many_writes(&region, 9);
+    // The work runs out in a split, or in the evaluation that reads one:
+    // either way the question is not answered.
+    let limited = fx.scoped(|cx, scope| {
+        cx.set_work(3 * lus_core::eval::SEARCH_STEP);
+        match reach(cx, scope, &read, init) {
+            Ok(Reach::Limit { pairs }) => Ok(!pairs.is_empty()),
+            Err(CoreError::TooDeep) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(other) => Err(other),
+        }
+    });
+    assert!(limited, "a split past the work is taken");
 }
 
 #[test]

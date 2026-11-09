@@ -1,0 +1,10 @@
+Heap = linear type { Heap };
+drop = function (heap: Heap) { .Heap = heap; };
+Pair = linear type { Two(left: Heap, right: Heap), One(only: Heap), None };
+
+f = function (p: Pair) {
+    match p {
+        .Two(left = h, right = .Heap) | .One(only = h) { drop(heap = h); }
+        .None { }
+    }
+};

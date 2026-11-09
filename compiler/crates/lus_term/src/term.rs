@@ -222,7 +222,7 @@ pub struct CastData {
 /// 2.11). Everything else of memory is a declaration of the library, typed
 /// as any call is.
 ///
-/// `Cell`, `End`, `Cut` and `Mend` make or take a token: each stands in code
+/// `Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token: each stands in code
 /// only, as a call that is no term does, and what it gives is a new value
 /// (rule 6 of `lang.md` 1.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -255,12 +255,27 @@ pub enum Form {
     /// itself: the parameters are erased, and the layout is the same at every
     /// one (section 5). The access stands erased and is not used.
     View(TermId, TermId),
+    /// The address of the record whose field is at an address, C's
+    /// `container_of` (`lang.md` 2.10): that address, then the address of
+    /// the field, a `Field` or an `Arm` of the record, then a proof that the
+    /// two are equal. The two last stand erased. Its type is a `Pointer` of
+    /// the record, and it is the record's address, by conversion: what runs
+    /// is the first address less the offset of the field.
+    Outer(TermId, TermId, TermId),
     /// The cut by field of that access to a record. It gives the shell of
     /// the record, then, for each field that is not erased, in order, the
     /// access to its cell or the token it is. Of the `Device` of a record
     /// it gives the `Device` of each field in the program, in order, and
     /// no shell (`lang.md` 4.6).
     Cut(TermId),
+    /// The start of a constructor in an empty cell: the address of the
+    /// cell, the whole access to it, empty, and the constructor (`lang.md`
+    /// 2.10). It stores the tag of the constructor where the layout keeps
+    /// one, and nothing else. It gives what the cut of the cell at that
+    /// constructor gives: for each field that is not erased, in order, the
+    /// access to its cell, empty, then the shell, which keeps the
+    /// constructor.
+    Begin(TermId, TermId, CtorId),
     /// The mend of an access to a record: the content it has then, and the
     /// shell followed by what the cut of that content gives for each field
     /// that is not erased, in order. The mend of the `Device` of a record
@@ -302,6 +317,13 @@ pub enum Form {
     /// 2.10). It stands in an erased position only, and is the list: the
     /// proof is carried and nothing computes on it.
     Sized(TermId, TermId),
+    /// The address of a cell of a some-type at the full type, at some values
+    /// of the parameters it leaves out: the address, then those values, in
+    /// order (`lang.md` 2.10). Its type is a `Pointer` of the type of the
+    /// value at them. It is the address itself: the parameters are erased,
+    /// and the layout is the same at every one (section 5). The checker
+    /// writes the values it found, so whoever checks it finds none.
+    At(TermId, Range<TermId>),
 }
 
 /// A mention with an empty instance stands at the levels of its own
@@ -365,7 +387,12 @@ impl Form {
     pub fn acts(self) -> bool {
         matches!(
             self,
-            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..)
+            Form::Cell(_)
+                | Form::End(..)
+                | Form::Cut(_)
+                | Form::Begin(..)
+                | Form::Mend(..)
+                | Form::Empty(..)
         )
     }
 }
@@ -669,21 +696,25 @@ pub struct MatchData {
     /// The body of a catch-all branch, under no binder. A constructor with no
     /// branch of its own takes this one.
     pub default: Option<TermId>,
-    /// True when the scrutinee is a name the program bound to a value. In
-    /// each branch the value it was bound to is the constructor too
-    /// (`lang.md` 2.6, 2.7). The binding the checker makes of a scrutinee
-    /// that is no name is not one: the types in scope keep its value.
-    pub on_a_binding: bool,
+    /// The constructors whose indices do not unify with the scrutinee's
+    /// type, each as `Step::Omits` and then its trace, which ends in a
+    /// `Clash` or a `Cycle` (`lang.md` 2.6). A constructor that is neither
+    /// here nor a branch is under the catch-all.
+    pub omitted: Range<Step>,
     /// Where the scrutinee lies, for a `match` on an address (`lang.md`
     /// 2.6): the scrutinee is the value in that cell, erased, and the tag
     /// is read from the cell. `None` for a `match` on a value.
     pub place: Option<InPlace>,
-    /// The type of the scrutinee as the checker found it, in the scope of
-    /// the `match`, where that type is a claim, and `None` where it is not.
-    /// A proof says nothing by its value, so a `match` on one reads the
-    /// indices it takes apart from here: it takes the branch of the one
-    /// constructor where those indices convert with the constructor's, as
-    /// Cast-Reflexivity does (`lang.md` 1.5).
+    /// The type the scrutinee was checked at, in the scope of the `match`,
+    /// where one rule reads it: where that type is a claim, and where it has
+    /// one constructor with no field. A `match` on a value of a type of one
+    /// constructor, where the value is a proof or the constructor has no
+    /// field, is that constructor's branch once the indices of this type
+    /// convert with those the constructor gives, its fields read as the
+    /// projections of the scrutinee (`lang.md` 1.5, 2.3): which proof, or
+    /// which value of one value, stands is never read. Two `match`es stuck on
+    /// proofs are compared by it, not by their scrutinees. `None` for any
+    /// other type.
     pub of: Option<TermId>,
     /// For a `match` on a quotient, in the scope of the `match`: the proof
     /// that its branch gives one value for two related values, of
@@ -691,12 +722,6 @@ pub struct MatchData {
     /// branch(b))` (`lang.md` 2.6). `None` for any other `match`, and where
     /// the result is a claim, which asks for no proof.
     pub respects: Option<TermId>,
-    /// The arguments of the type the scrutinee was checked at, its
-    /// parameters and then its indices, where the scrutinee stands: kept
-    /// for a type of one constructor with no field, whose `match` is that
-    /// constructor's branch once these indices are the constructor's
-    /// (`lang.md` 2.3). `None` takes nothing from the rule.
-    pub invert: Option<Range<TermId>>,
 }
 
 /// The cell a `match` on an address reads its tag from (`lang.md` 2.6).
@@ -729,6 +754,59 @@ pub struct BranchData {
     /// The body, under every field of the constructor, in order, and then
     /// under every hypothesis.
     pub body: TermId,
+    /// The steps of the index unification of this branch's constructor
+    /// against the scrutinee's type (`lang.md` 2.6), which the kernel
+    /// replays. Empty for the tuple branch.
+    pub trace: Range<Step>,
+}
+
+/// One side of an equation of index unification: the left one is the
+/// scrutinee's side, the right one the constructor's.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Side {
+    /// The scrutinee's side.
+    Left,
+    /// The constructor's side.
+    Right,
+}
+
+/// One step of index unification (`lang.md` 2.6), on the equation of that
+/// number. The equations of the indices are numbered 0 to k-1, left to
+/// right, and an `Inject` gives the equations of its pairs of fields the
+/// next numbers, in field order. A trace is a run of steps; one that ends
+/// in a `Clash` or a `Cycle` omits the constructor. Each step is an
+/// equivalence of the telescope of equations (Cockx and Devriese, JFP
+/// 2018), so the trace is the unifier, and the kernel checks each step
+/// where it stands.
+///
+/// In the run of a `match`'s omitted constructors, `Omits` begins the trace
+/// of each.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Step {
+    /// The equation's type has one value, so it says nothing and is dropped.
+    Irrelevant(u32),
+    /// The two sides convert, so the equation is dropped: the K rule.
+    Delete(u32),
+    /// The variable on this side is defined as the other side.
+    Solve(u32, Side),
+    /// The two sides are one constructor applied, or two tuples: one
+    /// equation for each pair of fields.
+    Inject(u32),
+    /// The two sides are two different constructors of one type.
+    Clash(u32),
+    /// The variable on this side stands under constructors only in the
+    /// other side.
+    Cycle(u32, Side),
+    /// The trace of this constructor follows, in a `match`'s run of the
+    /// constructors it omits.
+    Omits(CtorId),
+}
+
+impl Step {
+    /// Whether the step ends a trace by omitting the constructor.
+    pub fn omits(self) -> bool {
+        matches!(self, Step::Clash(_) | Step::Cycle(..))
+    }
 }
 
 /// Which statement made a `Fix`. Neither fact can be read off the term, and
@@ -777,7 +855,7 @@ lus_image::image_struct!(Binder {
     default_found,
     declared
 });
-lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1) });
+lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2), 17 = Outer(a0, a1, a2), 18 = At(a0, a1) });
 lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
 lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });
 lus_image::image_enum!(PiClass { 0 = Computed, 1 = Zero, 2 = Tracked });
@@ -789,8 +867,11 @@ lus_image::image_struct!(BranchData {
     ctor,
     names,
     hypotheses,
-    body
+    body,
+    trace
 });
+lus_image::image_enum!(Side { 0 = Left, 1 = Right });
+lus_image::image_enum!(Step { 0 = Irrelevant(a0), 1 = Delete(a0), 2 = Solve(a0, a1), 3 = Inject(a0), 4 = Clash(a0), 5 = Cycle(a0, a1), 6 = Omits(a0) });
 lus_image::image_struct!(DecidedData {
     goal,
     hypotheses,
@@ -818,9 +899,8 @@ lus_image::image_struct!(MatchData {
     motive,
     branches,
     default,
+    omitted,
     place,
-    on_a_binding,
-    invert,
     of,
     respects
 });
@@ -843,7 +923,9 @@ mod tests {
         // The widest holds a term and a run of terms, as `App` does.
         assert!(size_of::<Form>() <= size_of::<Term>());
         assert!(Form::Cut(TermId::new(0)).acts());
+        assert!(Form::Begin(TermId::new(0), TermId::new(1), CtorId::new(2)).acts());
         assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
+        assert!(!Form::Outer(TermId::new(0), TermId::new(1), TermId::new(2)).acts());
         assert!(!Form::Arm(TermId::new(0), CtorId::new(1), 2).acts());
     }
 

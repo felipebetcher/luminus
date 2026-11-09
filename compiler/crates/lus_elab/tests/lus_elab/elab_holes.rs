@@ -1228,20 +1228,18 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
 }
 
 #[test]
-fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
-    // `c` against `.Zero` comes after the stuck equation and its two sides
-    // are two `Natural`: it is kept, in order (`lang.md` 2.6).
+fn a_later_index_after_a_stuck_one_is_solved() {
+    // `c` against `.Zero` comes after the stuck equation, and unification goes
+    // on past it: `c` is solved, and the branch keeps the stuck one alone
+    // (`lang.md` 2.6).
     let out = run(&lus_testkit::program!(
-        "a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too"
+        "a_later_index_after_a_stuck_one_is_solved"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec![
-            "the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)".to_string(),
-            "the hypothesis of the branch `.Mk(k)` at line 6: c == 0".to_string(),
-        ]
+        vec!["the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)".to_string()]
     );
 }
 

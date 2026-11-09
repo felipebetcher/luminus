@@ -121,6 +121,7 @@ fn match_on(
             let names: Vec<Name> = case.names.iter().map(|text| b.name(text)).collect();
             let hypotheses = b.store.add_telescope(&[]);
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(case.ctor),
                 names: b.store.add_names(&names),
                 hypotheses,
@@ -130,17 +131,16 @@ fn match_on(
         .collect();
     let range = b.store.add_branches(&branches);
     let id = b.store.add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(type_con),
         motive_name,
         motive,
         branches: range,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     b.add(Term::Match(id))
 }

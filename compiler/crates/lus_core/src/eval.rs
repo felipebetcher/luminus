@@ -49,6 +49,10 @@ struct Def<'r> {
     /// For a binding a branch defines as its constructor, the value it was
     /// bound to, which computes to no constructor, in weak head normal form.
     bound: Option<Value<'r>>,
+    /// Whether the checker knows it ahead of a `match` that teaches it: the
+    /// index unification of that `match` does not read it, so that its
+    /// trace is one the kernel replays (`lang.md` 2.6).
+    ahead: bool,
 }
 
 /// What a cached value rests on: one local definition, by its place on the
@@ -597,6 +601,14 @@ pub struct Inners {
     /// The name of each pair.
     names: IdMap<(LevelId, LevelId), LevelId>,
 }
+
+/// What one step of a search of the checker charges against the work of a
+/// definition besides the calls it evaluates: a split by case, a split of a
+/// read, a move, a build, an equation of constructors taken apart. It is one
+/// call, so a step that evaluates nothing still spends the budget and a
+/// search ends. Every search of a definition spends this one budget
+/// (`lang.md` 4.6, LUS9002), so none has a count of its own.
+pub const SEARCH_STEP: u64 = 1;
 
 impl<'r> Cx<'r> {
     /// The level the body of a definition names as `level`, read at the
@@ -1150,6 +1162,7 @@ impl<'r> Cx<'r> {
             number,
             glue: None,
             bound: None,
+            ahead: false,
         });
     }
 
@@ -1165,6 +1178,37 @@ impl<'r> Cx<'r> {
         if let Some(def) = self.defs.last_mut() {
             def.glue = Some(glue);
         }
+    }
+
+    /// Gives a variable a definition the checker knows ahead of a `match`
+    /// that teaches it, whose index unification does not read it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::push_def`].
+    pub fn push_def_ahead(&mut self, level: Lvl, value: Value<'r>) {
+        self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.ahead = true;
+        }
+    }
+
+    /// The definitions in force less the ones known ahead of a `match`, when
+    /// there is one: what index unification reads. `None` when every
+    /// definition is read.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the stack; where one is known ahead, a copy of the rest.
+    pub fn defs_unification_reads(&self) -> Option<SavedDefs<'r>> {
+        if !self.defs.iter().any(|def| def.ahead) {
+            return None;
+        }
+        self.ask_defs();
+        Some(SavedDefs {
+            defs: self.defs.iter().filter(|def| !def.ahead).cloned().collect(),
+            names: self.names.at,
+        })
     }
 
     /// Marks the innermost definition as one a branch gave a binding whose
@@ -1578,6 +1622,33 @@ impl<'r> Cx<'r> {
     /// How many more calls are allowed, `u64::MAX` when nothing limits them.
     pub fn work_left(&self) -> u64 {
         self.work.get().unwrap_or(u64::MAX)
+    }
+
+    /// Counts `units` against the work allowed, and is `TooDeep` when not
+    /// that much is left: what a search of the checker charges for each
+    /// step that evaluates nothing, so that every search of a definition
+    /// spends one budget (`lang.md` 4.6, LUS9002).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn charge(&self, units: u64) -> Result<(), CoreError> {
+        match self.work.get() {
+            None => Ok(()),
+            Some(left) if left < units => {
+                self.work.set(Some(0));
+                self.lowest.set(0);
+                Err(CoreError::TooDeep)
+            }
+            Some(left) => {
+                let now = left - units;
+                self.work.set(Some(now));
+                if now < self.lowest.get() {
+                    self.lowest.set(now);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Counts one call against the work allowed, and is `TooDeep` when none
@@ -2133,6 +2204,18 @@ pub fn eval_at<'r>(
             if let Form::View(at, _) = form {
                 return eval_at(cx, env, at, next);
             }
+            // The record whose field is at an address is the record the
+            // address of the field names (`lang.md` 2.10).
+            if let Form::Outer(_, field, _) = form {
+                let field = eval_at(cx, env, field, next)?;
+                return match force_at(cx, field, next)? {
+                    Value::Rigid(Head::Form(form), _) => match *form {
+                        FormValue::Field(record, ..) | FormValue::Arm(record, ..) => Ok(record),
+                        _ => Err(CoreError::Malformed),
+                    },
+                    _ => Err(CoreError::Malformed),
+                };
+            }
             Ok(form_value(cx.region(), form_parts(cx, env, form, next)?))
         }
         Term::Cast(parts) => {
@@ -2238,30 +2321,59 @@ fn cast_fields<'r>(
     if source.len() != target.len() || source.len() != fields.len() {
         return Ok(None);
     }
-    let mut cast = Vec::with_capacity(fields.len());
-    for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(
+    let cast = cast_telescope(
+        cx,
+        (&mine.env, &source),
+        (&theirs.env, &target),
+        eq,
+        fields,
+        depth,
+    )?;
+    Ok(Some(cx.region().run(cast)))
+}
+
+/// Each of `values` cast from the type its binder has in `from`, at the
+/// values before it, to the type its binder has in `to`, at the values
+/// before it cast, along the field of `eq` at its place, named as in `from`
+/// and applied to the values before it (`lang.md` 1.5). It is the walk of a
+/// cast through a telescope that the rows of two tuple types, of two
+/// applications of one `type` and of two function types share.
+///
+/// # Cost
+///
+/// For each value, its two types evaluated, one projection and one
+/// application of `eq`, and one [`cast_of`].
+fn cast_telescope<'r>(
+    cx: &Cx<'r>,
+    (from_env, from): (&Env<'r>, &[lus_term::term::Binder]),
+    (to_env, to): (&Env<'r>, &[lus_term::term::Binder]),
+    eq: Value<'r>,
+    values: &[Value<'r>],
+    depth: u32,
+) -> Result<Vec<Value<'r>>, CoreError> {
+    let mut cast = Vec::with_capacity(values.len());
+    for (place, ((value, mine), theirs)) in values.iter().zip(from).zip(to).enumerate() {
+        let before = values.get(..place).unwrap_or_default();
+        let source = eval_at(
             cx,
-            &mine
-                .env
-                .extend(cx.region(), fields[..place].iter().cloned()),
-            source[place].ty,
+            &from_env.extend(cx.region(), before.iter().cloned()),
+            mine.ty,
             depth,
         )?;
-        let to = eval_at(
+        let target = eval_at(
             cx,
-            &theirs.env.extend(cx.region(), cast.iter().cloned()),
-            target[place].ty,
+            &to_env.extend(cx.region(), cast.iter().cloned()),
+            theirs.ty,
             depth,
         )?;
-        let proof = project_at(cx, eq, count(place), source[place].name, depth)?;
+        let proof = project_at(cx, eq, count(place), mine.name, depth)?;
         let proof = match place {
             0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
+            _ => apply_at(cx, proof, cx.region().run(before.to_vec()), depth)?,
         };
-        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
+        cast.push(cast_of(cx, (source, target), proof, *value, depth)?);
     }
-    Ok(Some(cx.region().run(cast)))
+    Ok(cast)
 }
 
 /// A constructor cast between two applications of its `type`: the
@@ -2311,27 +2423,14 @@ pub(crate) fn cast_constructor<'r>(
         former_env(cx, *id, *mine_levels).extend(cx.region(), mine[..params].iter().cloned());
     let target =
         former_env(cx, *other, *their_levels).extend(cx.region(), theirs[..params].iter().cloned());
-    let mut cast = Vec::with_capacity(binders.len());
-    for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(
-            cx,
-            &source.extend(cx.region(), fields[..place].iter().cloned()),
-            binders[place].ty,
-            depth,
-        )?;
-        let to = eval_at(
-            cx,
-            &target.extend(cx.region(), cast.iter().cloned()),
-            binders[place].ty,
-            depth,
-        )?;
-        let proof = project_at(cx, of_ctor, count(place), binders[place].name, depth)?;
-        let proof = match place {
-            0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
-        };
-        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
-    }
+    let cast = cast_telescope(
+        cx,
+        (&source, &binders),
+        (&target, &binders),
+        of_ctor,
+        fields,
+        depth,
+    )?;
     // The indices the constructor fixes at the target's parameters and the
     // cast fields, against the target's own.
     let under = target.extend(cx.region(), cast.iter().cloned());
@@ -2387,29 +2486,15 @@ fn cast_applied<'r>(
     if one != other || source.len() != target.len() || args.len() != source.len() {
         return Ok(None);
     }
-    let mut back = Vec::with_capacity(args.len());
-    for (place, arg) in args.iter().enumerate() {
-        let from = eval_at(
-            cx,
-            &theirs
-                .env
-                .extend(cx.region(), args[..place].iter().cloned()),
-            target[place].ty,
-            depth,
-        )?;
-        let to = eval_at(
-            cx,
-            &mine.env.extend(cx.region(), back.iter().cloned()),
-            source[place].ty,
-            depth,
-        )?;
-        let proof = project_at(cx, cast.eq, count(place), target[place].name, depth)?;
-        let proof = match place {
-            0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(args[..place].to_vec()), depth)?,
-        };
-        back.push(cast_of(cx, (from, to), proof, *arg, depth)?);
-    }
+    // Each argument goes back, from the target's binder to the source's.
+    let back = cast_telescope(
+        cx,
+        (&theirs.env, &target),
+        (&mine.env, &source),
+        cast.eq,
+        args,
+        depth,
+    )?;
     let back = cx.region().run(back);
     let from = close_body(cx, &mine, &back, depth)?;
     let to = close_body(cx, &theirs, args, depth)?;
@@ -2527,8 +2612,13 @@ fn form_parts<'r>(
         Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
         Form::Arm(at, ctor, field) => FormValue::Arm(eval_at(cx, env, at, depth)?, ctor, field),
         // Read by `eval_at`, which gives the address itself.
-        Form::View(..) => return Err(CoreError::Malformed),
+        Form::View(..) | Form::Outer(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
+        Form::Begin(at, access, ctor) => FormValue::Begin(
+            eval_at(cx, env, at, depth)?,
+            eval_at(cx, env, access, depth)?,
+            ctor,
+        ),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,
@@ -2552,6 +2642,10 @@ fn form_parts<'r>(
         Form::Sized(list, proof) => FormValue::Sized(
             eval_at(cx, env, list, depth)?,
             eval_at(cx, env, proof, depth)?,
+        ),
+        Form::At(at, values) => FormValue::At(
+            eval_at(cx, env, at, depth)?,
+            eval_list(cx, env, cx.store.terms(values), depth)?,
         ),
     })
 }
@@ -6087,10 +6181,11 @@ pub fn match_value<'r>(
         }
         // A tuple has one branch, which binds every field.
         Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
-        // A proof says nothing by its value: the `match` takes its one
-        // branch where the indices it is at are plainly the constructor's
-        // (`lang.md` 1.5).
-        proof if let Some(taken) = proof_branch(cx, &data, proof, &env, next)? => Ok(taken),
+        // A proof says nothing by its value, and a type of one constructor
+        // with no field has one value: the `match` takes its one branch
+        // where the indices it is at are plainly the constructor's
+        // (`lang.md` 1.5, 2.3).
+        other if let Some(taken) = branch_by_indices(cx, &data, other, &env, next)? => Ok(taken),
         // A constructor under a cast is that constructor, with the cast
         // pushed through its fields: its branch is taken whatever the indices
         // the cast gives it, since the equality the cast holds makes them the
@@ -6119,39 +6214,37 @@ pub fn match_value<'r>(
     }
 }
 
-/// The branch a `match` on a proof takes whatever the proof is, where the
-/// claim has one constructor and the indices the scrutinee is at are those
-/// the constructor gives at the projections of the proof (`lang.md` 1.5):
-/// Cast-Reflexivity at the indices, where evaluation sees it with no comparison
-/// ([`plainly_same`]). `None` where it does not take it: the `match` waits,
-/// and conversion compares the indices in full.
+/// The branch a `match` takes by the indices of the type its scrutinee was
+/// checked at, whatever the scrutinee is ([`by_indices`]), where evaluation
+/// sees each index plainly the constructor's ([`plainly_same`]). `None`
+/// where it does not take it: the `match` waits, and conversion compares the
+/// indices in full.
 ///
 /// # Cost
 ///
-/// The type of the scrutinee evaluated, one projection per field, the
-/// result indices of the constructor evaluated and each compared by
-/// [`plainly_same`]; the branch evaluated where they agree.
-pub(crate) fn proof_branch<'r>(
+/// One [`fields_by_indices`]; the branch evaluated where it takes it.
+pub(crate) fn branch_by_indices<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     scrutinee: Value<'r>,
     env: &Env<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Some((ctor, fields)) = proof_fields(cx, data, scrutinee, env, depth, plainly_same)? else {
+    let Some((ctor, fields)) = fields_by_indices(cx, data, scrutinee, env, depth, plainly_same)?
+    else {
         return Ok(None);
     };
     take_branch(cx, data, Some(ctor), fields, env, depth).map(Some)
 }
 
-/// The one constructor of the claim a `match` on a proof takes apart, with
-/// the projections of the proof as its fields, where `same` finds each index
-/// the scrutinee is at equal to the one the constructor gives there.
+/// The one constructor a `match` takes by its indices, with the projections
+/// of the scrutinee as its fields, where `same` finds each index the
+/// scrutinee is at equal to the one the constructor gives there.
 ///
 /// # Cost
 ///
-/// One [`proof_indices`], and one `same` for each index.
-pub(crate) fn proof_fields<'r>(
+/// One [`by_indices`], and one `same` for each index.
+pub(crate) fn fields_by_indices<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     scrutinee: Value<'r>,
@@ -6159,10 +6252,7 @@ pub(crate) fn proof_fields<'r>(
     depth: u32,
     same: fn(&Cx<'r>, &Value<'r>, &Value<'r>, u32) -> Result<bool, CoreError>,
 ) -> Result<Option<(CtorId, Vec<Value<'r>>)>, CoreError> {
-    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
-        return Ok(None);
-    };
-    let Some(indices) = proof_indices(cx, (of, type_con), scrutinee, env, depth)? else {
+    let Some(indices) = by_indices(cx, data, scrutinee, env, depth)? else {
         return Ok(None);
     };
     for (written, at) in indices.pairs {
@@ -6173,47 +6263,49 @@ pub(crate) fn proof_fields<'r>(
     Ok(Some((indices.ctor, indices.fields)))
 }
 
-/// What [`proof_indices`] reads off a `match` on a proof: its one
-/// constructor, the projections of the proof as its fields, and each index
-/// the constructor gives beside the one the scrutinee is at.
-pub(crate) struct ProofIndices<'r> {
-    /// The one constructor of the claim.
+/// What [`by_indices`] reads off a `match`: the one constructor of the type
+/// its scrutinee was checked at, the projections of the scrutinee as its
+/// fields, and each index the constructor gives beside the one the
+/// scrutinee is at.
+pub(crate) struct ByIndices<'r> {
+    /// The one constructor of the type.
     pub ctor: CtorId,
-    /// The fields of the proof, as its projections.
+    /// The fields of the scrutinee, as its projections.
     pub fields: Vec<Value<'r>>,
     /// Each index the constructor gives at the fields, and the one the
     /// scrutinee is at.
     pub pairs: Vec<(Value<'r>, Value<'r>)>,
 }
 
-/// The parts of a `match` on a proof that the indices are compared by:
-/// `None` where the claim is not one of one constructor, or the type the
-/// `match` holds is no application of it.
+/// The parts a `match` is taken by its indices with (`lang.md` 1.5, 2.3):
+/// a `match` on a value of a type of one constructor, where the type is a
+/// claim or the constructor has no field, is that constructor's branch
+/// once the indices of the type it holds ([`MatchData::of`]) convert with
+/// those the constructor gives at the projections of the scrutinee. Which
+/// proof, or which value of one value, stands is never read. `None` where
+/// the `match` holds no type, the type has more than one constructor, or a
+/// constructor of fields of a type that is no claim.
 ///
 /// # Cost
 ///
-/// The type the `match` holds forced, one projection of the proof for each
-/// field, and each index the constructor gives evaluated at them.
-pub(crate) fn proof_indices<'r>(
+/// The type the `match` holds forced, one projection of the scrutinee for
+/// each field, and each index the constructor gives evaluated at them.
+pub(crate) fn by_indices<'r>(
     cx: &Cx<'r>,
-    (of, type_con): (TermId, TypeConId),
+    data: &MatchData,
     scrutinee: Value<'r>,
     env: &Env<'r>,
     depth: u32,
-) -> Result<Option<ProofIndices<'r>>, CoreError> {
+) -> Result<Option<ByIndices<'r>>, CoreError> {
+    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(None);
+    };
     let decl = cx.signature.type_con(type_con).ok_or(CoreError::BadId)?;
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let ctor = *ctor;
+    let (ctor, claim) = (*ctor, decl.claim);
     let params = cx.store.telescope_len(decl.own_params) as usize;
-    let Value::TypeCon(found, args, levels) = force_at(cx, eval_at(cx, env, of, depth)?, depth)?
-    else {
-        return Ok(None);
-    };
-    if found != type_con || args.len() < params {
-        return Ok(None);
-    }
     let ctor_decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
     let names: Vec<Name> = cx
         .store
@@ -6222,6 +6314,18 @@ pub(crate) fn proof_indices<'r>(
         .iter()
         .map(|binder| binder.name)
         .collect();
+    // The fields of a value that is no proof are data: only a constructor
+    // with none is all there is of its type.
+    if !claim && !names.is_empty() {
+        return Ok(None);
+    }
+    let Value::TypeCon(found, args, levels) = force_at(cx, eval_at(cx, env, of, depth)?, depth)?
+    else {
+        return Ok(None);
+    };
+    if found != type_con || args.len() < params {
+        return Ok(None);
+    }
     let mut fields = Vec::with_capacity(names.len());
     for (place, name) in names.into_iter().enumerate() {
         fields.push(project_at(cx, scrutinee, count(place), name, depth)?);
@@ -6237,7 +6341,7 @@ pub(crate) fn proof_indices<'r>(
     for (term, at) in written.into_iter().zip(args.iter().skip(params)) {
         pairs.push((eval_at(cx, &under, term, depth)?, *at));
     }
-    Ok(Some(ProofIndices {
+    Ok(Some(ByIndices {
         ctor,
         fields,
         pairs,
@@ -6286,20 +6390,6 @@ fn under_cast<'r>(
     eval_at(cx, &env, branch.body, depth).map(Some)
 }
 
-/// The branch of a constructor of a `match`, with its fields: what
-/// conversion takes where Cast-Reflexivity holds at a `match` on a proof
-/// (`lang.md` 1.5).
-pub(crate) fn branch_of<'r>(
-    cx: &Cx<'r>,
-    data: &MatchData,
-    ctor: CtorId,
-    fields: Vec<Value<'r>>,
-    env: &Env<'r>,
-    depth: u32,
-) -> Result<Value<'r>, CoreError> {
-    take_branch(cx, data, Some(ctor), fields, env, depth)
-}
-
 /// The branch of this constructor, or the catch-all when it has none. The body
 /// stands under the fields of the constructor, not under the parameters of its
 /// type.
@@ -6311,7 +6401,7 @@ pub(crate) fn branch_of<'r>(
 ///
 /// # Called by
 ///
-/// [`match_value`], `crate::conv::Conversion::branch_by_its_indices`.
+/// [`match_value`], `crate::conv::Conversion::taken_by_its_indices`.
 pub(crate) fn take_branch<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
@@ -6703,7 +6793,7 @@ pub fn force_borrowed<'a, 'r>(
             cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
         Value::Rigid(Head::Form(form), _) => {
-            !(through_lengths && matches!(&**form, FormValue::Sized(..)))
+            !(through_lengths && matches!(&**form, FormValue::Sized(..) | FormValue::At(..)))
         }
         _ => true,
     };
@@ -6783,13 +6873,15 @@ fn force_loop<'r>(
             }
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
+            // An address at the full type is the address: the values are
+            // carried for the types that name them.
             Value::Rigid(Head::Form(form), spine)
-                if through_lengths && matches!(*form, FormValue::Sized(..)) =>
+                if through_lengths && matches!(*form, FormValue::Sized(..) | FormValue::At(..)) =>
             {
-                let FormValue::Sized(list, _) = *form else {
+                let (FormValue::Sized(inner, _) | FormValue::At(inner, _)) = *form else {
                     return Err(CoreError::Malformed);
                 };
-                current = apply_spine(cx, list, spine, step)?;
+                current = apply_spine(cx, inner, spine, step)?;
             }
             other => return Ok(other),
         }

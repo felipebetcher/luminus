@@ -1,0 +1,14 @@
+(Pointer, Access) = std.memory;
+
+Bounded = type { Bounded(n: ghost u64, x: u64, below: x < n) };
+
+// Asks the record whole at a bound of 20.
+widen = function (at: Pointer(Bounded), x: ghost u64 = _, below: x < 20 = _, access: Access(at, .Bounded(n = 20, x, below)) = _)
+    -> (access: Access(at, .Bounded(n = 20, x, below)) = _) {
+};
+
+f = function (at: Pointer(Bounded), n: ghost u64, b: 3 < n, access: Access(at, .Bounded(n, x = 3, below = b)) = _)
+    -> (access: Access(at, _) = _) {
+    mutable at.x = 4;
+    widen(at);
+};

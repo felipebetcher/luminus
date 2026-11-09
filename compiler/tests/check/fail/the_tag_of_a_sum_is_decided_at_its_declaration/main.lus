@@ -1,0 +1,18 @@
+// Whether `Two` needs a tag is decided at its declaration, with the
+// parameters as variables (lang.md 3.3): `.A` and `.B` meet where `n` is
+// `0`, so the type has a tag, sixteen bytes, at every `n`, a variable among
+// them.
+
+(size) = std.memory;
+
+Two = type (n: Natural, k: Natural) {
+    A(x: u64): Self(n, n),
+    B(y: u64): Self(n, 0),
+};
+
+at_zero: size(Two(0, 0)) == 16 = .Reflexivity;
+at_one: size(Two(1, 1)) == 16 = .Reflexivity;
+
+anywhere = function (n: Natural) -> size(Two(n, n)) == 16 { .Reflexivity };
+
+nowhere = function (n: Natural) -> size(Two(n, n)) == 8 { .Reflexivity };   //~ ERROR LUS2001

@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `Access(a, x)` is in scope for `first`: `first` went to `placed` at line 14, `placed(first).access` was used at line 11, `first` was used at line 14
+  --> main.lus:13:85
+   |
+13 |         back: Trade(Access(b, y), (first: Access(a, x), second: Access(b, y))) = _) {
+   |                                                                                     ^
+   = binder: first
+   = request: Access(a, x)
+   = went: `first` went to `placed` at line 14, `placed(first).access` was used at line 11, `first` was used at line 14

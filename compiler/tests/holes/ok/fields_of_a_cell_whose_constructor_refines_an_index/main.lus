@@ -46,6 +46,16 @@ recount_at = function (m: u64, at: Pointer(Counted(m)), held: ghost Counted(m),
     mutable at.count = n;
 };
 
+// A field the index does not read, written in place, at an index written
+// out that the value taken apart does not define: the mend owes
+// `held.count == m`, which the type of `held` says, and the checker proves
+// it by a `match` on `held` with one case.
+extra_at = function (m: u64, at: Pointer(Counted(m)), held: ghost Counted(m),
+                     write: Access(at, .Initialized(held)), e: u64)
+    -> (written: ghost Counted(m) = _, write: Access(at, .Initialized(written)) = _) {
+    mutable at.extra = e;
+};
+
 // A cell of `Counted`, of some size: the mend finds the size at the fields.
 recount_some = function (at: Pointer(Counted), held: ghost Counted, write: Access(at, .Initialized(held)), n: u64)
     -> (written: ghost Counted = _, write: Access(at, .Initialized(written)) = _, same: written.count == n = _) {

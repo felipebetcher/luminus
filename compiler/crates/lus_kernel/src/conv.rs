@@ -571,9 +571,6 @@ pub(crate) fn full<S: Terms>(
     compare(kernel, depth, left, right, Mode::Unfold)
 }
 
-/// `value` read as the branch of the first `match` it waits on that
-/// [`branch_by_its_indices`] takes, with the rest of its spine run on that
-/// branch; `None` where it waits on no such `match`.
 /// The `match` a value waits on last, with its environment and the
 /// proposition its scrutinee proves, where that scrutinee is a proof: the
 /// `match` holds the type of a scrutinee that is one (`lang.md` 1.5).
@@ -599,13 +596,31 @@ fn on_a_proof<S: Terms>(
         return Ok(None);
     };
     let (id, env) = (*id, env.clone());
-    let Some(of) = kernel.store.match_data(id).and_then(|data| data.of) else {
+    let Some(data) = kernel.store.match_data(id) else {
         return Ok(None);
     };
+    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(None);
+    };
+    if !kernel
+        .signature
+        .type_con(type_con)
+        .is_some_and(|decl| decl.claim)
+    {
+        return Ok(None);
+    }
     let claim = eval::eval(kernel, &env, of)?;
     Ok(Some((id, env, claim)))
 }
 
+/// `value` read as the branch of the first `match` it waits on that is
+/// taken by its indices, with the rest of its spine run on that branch;
+/// `None` where it waits on no such `match`. A `match` on a value of a type
+/// of one constructor, where the value is a proof or the constructor has no
+/// field, is that constructor's branch once the indices of the type the
+/// scrutinee was checked at convert with those the constructor gives at the
+/// projections of the scrutinee (`lang.md` 1.5, 2.3). The equalities of
+/// levels the indices asked for stay only where they are the constructor's.
 fn by_its_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -618,6 +633,7 @@ fn by_its_indices<S: Terms>(
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine) => spine,
+        ValueKind::Proof(proof) => &proof.spine,
         _ => return Ok(None),
     };
     if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
@@ -628,82 +644,41 @@ fn by_its_indices<S: Terms>(
         let Elim::Match(id, env) = elim else {
             continue;
         };
-        let Some(branch) = branch_by_its_indices(kernel, depth, *id, env)? else {
+        let Some(data) = kernel.store.match_data(*id) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if data.of.is_none() {
+            continue;
+        }
+        let Some(scrutinee) = eval::spine_prefix(value, place) else {
             continue;
         };
+        let Some(found) = eval::by_indices(kernel, &data, &scrutinee, env, Origin::CHECKER)? else {
+            continue;
+        };
+        let levels = kernel.cache.levels.len();
+        let mut all = true;
+        for (index, constructor) in &found.pairs {
+            if compare(kernel, depth, index, constructor, Mode::Unfold)? != Answer::Equal {
+                kernel.cache.levels.truncate(levels);
+                all = false;
+                break;
+            }
+        }
+        if !all {
+            continue;
+        }
+        let branch = eval::take_ctor(
+            kernel,
+            (*id, env),
+            found.ctor,
+            found.fields,
+            Origin::CHECKER,
+        )?;
         let rest = spine.get(place.saturating_add(1)..).unwrap_or_default();
         return eval::replay(kernel, branch, rest, Origin::CHECKER).map(Some);
     }
     Ok(None)
-}
-
-/// The branch of the one constructor of a `match`'s scrutinee type, in
-/// `env`, where that constructor has no field and the indices the `match`
-/// keeps of its scrutinee's type are the constructor's (`lang.md` 2.3).
-/// The equalities of levels the indices asked for stay only where they
-/// are the constructor's.
-fn branch_by_its_indices<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
-    id: MatchId,
-    env: &Env,
-) -> Result<Option<Value>, Refusal> {
-    let store = kernel.store;
-    let Some(data) = store.match_data(id) else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    let (Some(invert), Some(type_con)) = (data.invert, data.type_con) else {
-        return Ok(None);
-    };
-    let Some(decl) = kernel.signature.type_con(type_con) else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    let [ctor] = decl.ctors.as_slice() else {
-        return Ok(None);
-    };
-    let (ctor, params) = (*ctor, decl.own_params);
-    let Some(made) = kernel.signature.ctor(ctor).copied() else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    if store.telescope_len(made.own_fields) != 0 {
-        return Ok(None);
-    }
-    let arity = store.telescope_len(params) as usize;
-    let written = store.terms(invert);
-    let wanted = store.terms(made.own_result_indices);
-    if written.len() != arity.saturating_add(wanted.len()) {
-        return Ok(None);
-    }
-    let mut args = Vec::with_capacity(written.len());
-    for term in written {
-        args.push(eval::eval(kernel, env, *term)?);
-    }
-    let (given, indices) = args.split_at(arity);
-    let under = Env::new().extend(given);
-    let mut own = Vec::with_capacity(wanted.len());
-    for term in wanted {
-        own.push(eval::eval(kernel, &under, *term)?);
-    }
-    let levels = kernel.cache.levels.len();
-    for (index, constructor) in indices.iter().zip(&own) {
-        if compare(kernel, depth, index, constructor, Mode::Unfold)? != Answer::Equal {
-            kernel.cache.levels.truncate(levels);
-            return Ok(None);
-        }
-    }
-    let branch = store
-        .branches(data.branches)
-        .iter()
-        .find(|branch| branch.ctor == Some(ctor))
-        .copied();
-    match (branch, data.default) {
-        (Some(branch), _) => {
-            let proofs = crate::matching::proofs(kernel, env, branch.hypotheses, Origin::CHECKER)?;
-            eval::eval(kernel, &env.extend(&proofs), branch.body).map(Some)
-        }
-        (None, Some(default)) => eval::eval(kernel, env, default).map(Some),
-        (None, None) => Ok(None),
-    }
 }
 
 /// [`compare_values`], with every value read as it is.
@@ -2107,10 +2082,13 @@ fn taken<S: Terms>(
             // value it reads: two such `match`es are compared by the
             // proposition, the motive and the branches (`lang.md` 1.5).
             let on_a_proof = match node {
-                Term::Match(id) => kernel
-                    .store
-                    .match_data(id)
-                    .is_some_and(|data| data.of.is_some()),
+                Term::Match(id) => kernel.store.match_data(id).is_some_and(|data| {
+                    data.of.is_some()
+                        && data
+                            .type_con
+                            .and_then(|type_con| kernel.signature.type_con(type_con))
+                            .is_some_and(|decl| decl.claim)
+                }),
                 _ => false,
             };
             for child in children.iter().skip(usize::from(on_a_proof)).copied() {

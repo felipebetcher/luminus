@@ -156,8 +156,8 @@ public natural_less_or_equal_is_transitive = tracked function (
     a: View = _,
     b: View = _,
     c: View = _,
-    left: ViewLessOrEqual(a, b),
-    right: ViewLessOrEqual(b, c),
+    left: ViewLessOrEqual(a, b) = _,
+    right: ViewLessOrEqual(b, c) = _,
 ) -> (less_or_equal: ViewLessOrEqual(a, c)) {
     (less_or_equal = .ViewLessOrEqual(function (at) {
         below = left.at_each(at);
@@ -225,9 +225,9 @@ public right_view_is_at_most_join = tracked function (a: View, b: View = _) -> (
 };
 
 public external in_none: tracked function () -> (saw: In(none));
-public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b))
+public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b) = _)
     -> (saw: In(a));
-public external in_join: tracked function (a: View = _, b: View = _, left: In(a), right: In(b))
+public external in_join: tracked function (a: View = _, b: View = _, left: In(a) = _, right: In(b) = _)
     -> (saw: In(join(a, b)));
 
 // Sees(v) is In(v) held as a token: its thread has seen `v`. A fact is copied
@@ -236,7 +236,7 @@ public external in_join: tracked function (a: View = _, b: View = _, left: In(a)
 // invariant, and each of those synchronizes. So a value that crosses to a
 // task keeps what its thread has seen in a Sees. It is not objective.
 public external Sees: function (v: View) -> tracked Type;
-public external sees_introduction: tracked function (v: View = _, saw: In(v)) -> (sees: Sees(v));
+public external sees_introduction: tracked function (v: View = _, saw: In(v) = _) -> (sees: Sees(v));
 public external sees_elimination: tracked function (v: View = _, sees: Sees(v)) -> (sees, saw: In(v));
 public external sees_forget: tracked function (v: View = _, sees: Sees(v));
 
@@ -299,16 +299,16 @@ public external acquires_join: tracked function (
     a: View,
     b: View,
     thread: ThreadId,
-    left: Acquires(a, thread),
-    right: Acquires(b, thread),
+    left: Acquires(a, thread) = _,
+    right: Acquires(b, thread) = _,
 ) -> (will: Acquires(join(a, b), thread));
 
 public external releases_join: tracked function (
     a: View,
     b: View,
     thread: ThreadId,
-    left: Releases(a, thread),
-    right: Releases(b, thread),
+    left: Releases(a, thread) = _,
+    right: Releases(b, thread) = _,
 ) -> (did: Releases(join(a, b), thread));
 
 // What is under a stamp is pending for a thread that will have seen the view
@@ -344,7 +344,7 @@ public pending_pair = tracked function (
 ) -> (pending: Pending((left: P, right: Q), thread)) {
     (v = a, will = left_will, kept = left_kept) = left;
     (v = b, will = right_will, kept = right_kept) = right;
-    (will = both) = acquires_join(a, b, thread, left = left_will, right = right_will);
+    (will = both) = acquires_join(a, b, thread);
     (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b = b);
     (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b = b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
@@ -378,7 +378,7 @@ public external releases_in: tracked function (
     v: View,
     thread: ThreadId,
     bound: Bound,
-    did: Releases(v, thread),
+    did: Releases(v, thread) = _,
     mask: Mask(thread, bound) = _,
 ) -> (saw: In(v), mask);
 
@@ -386,7 +386,7 @@ public released_at = tracked function (
     P: tracked Type,
     v: View,
     thread: ThreadId,
-    did: Releases(v, thread),
+    did: Releases(v, thread) = _,
     kept: At(P, v),
 ) -> (released: Released(P, thread)) {
     (released = (v, did, kept))
@@ -414,7 +414,7 @@ public released_objective = tracked function (
 ) -> (released: Released(P, thread)) {
     (did = nothing) = released_none(thread);
     (kept = stamped) = at_plain(P, v = none, objective = objective, held = held);
-    released_at(P, v = none, thread, did = nothing, kept = stamped)
+    released_at(P, v = none, thread, kept = stamped)
 };
 
 // Two released are released at the join of their views, which the thread
@@ -428,7 +428,7 @@ public released_pair = tracked function (
 ) -> (released: Released((left: P, right: Q), thread)) {
     (v = a, did = left_did, kept = left_kept) = left;
     (v = b, did = right_did, kept = right_kept) = right;
-    (did = both) = releases_join(a, b, thread, left = left_did, right = right_did);
+    (did = both) = releases_join(a, b, thread);
     (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b = b);
     (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b = b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
@@ -989,7 +989,7 @@ public external sequential_load: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
@@ -1015,7 +1015,7 @@ public external sequential_store: function (
     before: View = _,
     cell: SequentialCell(at, id, old) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     now: View,
@@ -1055,7 +1055,7 @@ public external sequential_compare_exchange: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     found: u64,
@@ -1085,7 +1085,7 @@ public external sequential_read_modify_write: function (
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     old: u64,
@@ -1246,9 +1246,9 @@ public external rise_store: function (
     cell: RiseCell(at, id, old, w) = _,
     seen: Seen(at, id, part) = _,
     turn: Turn(at, id, w) = _,
-    saw: In(before),
+    saw: In(before) = _,
     grows: natural(old) < natural(value) = _,
-    knows: ViewLessOrEqual(view(w), before),
+    knows: ViewLessOrEqual(view(w), before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     next: Write,

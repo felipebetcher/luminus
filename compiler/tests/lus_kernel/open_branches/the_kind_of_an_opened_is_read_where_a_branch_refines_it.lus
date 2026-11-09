@@ -37,7 +37,7 @@ twice = function (
     match flag {
         .Yes {
 (saw = start) = atomic.in_none();
-            invariant.open(handle = shared, above = above, runs = runs);
+            invariant.open(handle = shared, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
             atomic.at_elimination(saw = here);
             (got = second, saw = there) = atomic.load(at, order = .Relaxed, saw = here);
@@ -46,7 +46,7 @@ twice = function (
         }
         .No {
 (saw = start) = atomic.in_none();
-            invariant.open(handle = shared, above = above, runs = runs);
+            invariant.open(handle = shared, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
             invariant.close(handle = shared, objective = objective);
             atomic.at_elimination(saw = here);

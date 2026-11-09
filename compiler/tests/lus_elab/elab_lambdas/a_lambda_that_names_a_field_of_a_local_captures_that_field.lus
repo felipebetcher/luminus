@@ -2,7 +2,7 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-open = tracked function (v: View, w: View, pair: (n: Natural, seen: In(v)),
+open = tracked function (v: View, w: View, pair: (n: Natural, seen: In(v) = _),
     stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {
     at_step(held = stamped, step = function (held = inner) {
         same: pair.n == pair.n = .Reflexivity;

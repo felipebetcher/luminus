@@ -445,106 +445,10 @@ impl Rows {
         if source.len() != target.len() {
             return Ok(Some(empty));
         }
-        let count = source.len();
-        let outer = self.outer();
-        let mut fields = Vec::with_capacity(count.saturating_add(1));
-        for at in 0..=count {
-            // The field stands under the fields before it.
-            let here = Lvl(self.depth.0.saturating_add(crate::count(at)));
-            let params = if at < count { at } else { count };
-            // The parameters of the target, then the parameters of the
-            // source cast back to them, as `let`s.
-            let ys: Vec<Lvl> = (0..params)
-                .map(|place| Lvl(here.0.saturating_add(crate::count(place))))
-                .collect();
-            let mut binders = Vec::with_capacity(params);
-            for (place, y) in ys.iter().enumerate() {
-                let mut scope = outer.clone();
-                scope.extend_from_slice(&ys[..place]);
-                let ty = self.place(cx, target[place].ty, &scope, *y)?;
-                binders.push(Binder::new(target[place].name, ty, Written::None, false));
-            }
-            let lets = Lvl(here.0.saturating_add(crate::count(params)));
-            let xs: Vec<Lvl> = (0..params)
-                .map(|place| Lvl(lets.0.saturating_add(crate::count(place))))
-                .collect();
-            let inner = Lvl(lets.0.saturating_add(crate::count(params)));
-            let body = if at < count {
-                let mut there = outer.clone();
-                there.extend_from_slice(&ys);
-                let mut back = outer.clone();
-                back.extend_from_slice(&xs);
-                let one = self.place(cx, target[at].ty, &there, inner)?;
-                let other = self.place(cx, source[at].ty, &back, inner)?;
-                self.equation(cx, (one, other), inner)?
-            } else {
-                let mut back = outer.clone();
-                back.extend_from_slice(&xs);
-                let mut there = outer.clone();
-                there.extend_from_slice(&ys);
-                let one = self.place(cx, result, &back, inner)?;
-                let other = self.place(cx, result_there, &there, inner)?;
-                self.equation(cx, (one, other), inner)?
-            };
-            // The `let`s, innermost first: `x_j` is the target's parameter
-            // `y_j` cast back along the field `d_j` at the earlier ones.
-            let mut body = body;
-            for place in (0..params).rev() {
-                let at_let = xs[place];
-                let mut there = outer.clone();
-                there.extend_from_slice(&ys[..place]);
-                let mut back = outer.clone();
-                back.extend_from_slice(&xs[..place]);
-                let from = self.place(cx, target[place].ty, &there, at_let)?;
-                let to = self.place(cx, source[place].ty, &back, at_let)?;
-                let field = Self::var(
-                    cx,
-                    Lvl(self.depth.0.saturating_add(crate::count(place))),
-                    at_let,
-                )?;
-                let earlier: Vec<TermId> = ys[..place]
-                    .iter()
-                    .map(|y| Self::var(cx, *y, at_let))
-                    .collect::<Result<_, _>>()?;
-                let proof = Self::applied(cx, field, &earlier);
-                let value = Self::var(cx, ys[place], at_let)?;
-                let cast = cx.store_mut().add_cast(
-                    lus_term::term::CastData {
-                        from,
-                        to,
-                        eq: proof,
-                        value,
-                    },
-                    Origin::CHECKER,
-                );
-                let id = cx.store_mut().add_let(lus_term::term::LetData {
-                    name: source[place].name,
-                    ty: to,
-                    written: Written::None,
-                    value: cast,
-                    body,
-                });
-                body = cx.store_mut().add(Term::Let(id), Origin::CHECKER);
-            }
-            let ty = match params {
-                0 => body,
-                _ => {
-                    let telescope = cx.store_mut().add_telescope(&binders);
-                    cx.store_mut()
-                        .add(Term::Pi(telescope, body, PiClass::Zero), Origin::CHECKER)
-                }
-            };
-            let name = match target.get(at) {
-                Some(binder) => binder.name,
-                None => Name(0),
-            };
-            fields.push(Binder::new(name, ty, Written::None, false));
-        }
-        let telescope = cx.store_mut().add_telescope(&fields);
-        Ok(Some(
-            cx.store_mut()
-                .add(Term::TupleTy(telescope, None), Origin::CHECKER),
-        ))
+        // The parameters of the target, each cast back to the source's,
+        // then the results.
+        self.telescope_row(cx, (&target, &source), Some((result_there, result)))
+            .map(Some)
     }
 
     /// The row of two tuple types of one length: the equality of each field
@@ -577,71 +481,110 @@ impl Rows {
         if source.len() != target.len() {
             return Ok(Some(empty));
         }
+        // The fields of the source, each cast forward to the target's.
+        self.telescope_row(cx, (&source, &target), None).map(Some)
+    }
+
+    /// The row of two telescopes of one length, `from` and `to`: for each
+    /// place, the equality of its type in `from`, under the earlier binders
+    /// of `from`, and its type in `to`, under those binders cast to `to` as
+    /// `let`s along the earlier fields of the row; then, where `results` is
+    /// given, the equality of the result of `to` under the casts and the
+    /// result of `from` under the binders. The rows of two function types
+    /// (from the target to the source) and of two tuple types (from the
+    /// source to the target) are this one row (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// For each field, the binders before it and their casts placed again:
+    /// quadratic in the length of the telescopes.
+    fn telescope_row(
+        &self,
+        cx: &mut Cx<'_>,
+        (from, to): (&[Binder], &[Binder]),
+        results: Option<(TermId, TermId)>,
+    ) -> Result<TermId, CoreError> {
+        let count = from.len();
         let outer = self.outer();
-        let mut fields = Vec::with_capacity(source.len());
-        for at in 0..source.len() {
+        let rows = count.saturating_add(usize::from(results.is_some()));
+        let mut fields = Vec::with_capacity(rows);
+        for at in 0..rows {
+            // The field stands under the fields before it.
             let here = Lvl(self.depth.0.saturating_add(crate::count(at)));
-            // The earlier fields of the source, then their casts forward.
-            let xs: Vec<Lvl> = (0..at)
+            let params = at.min(count);
+            // The binders of `from`, then each cast to `to`, as `let`s.
+            let ys: Vec<Lvl> = (0..params)
                 .map(|place| Lvl(here.0.saturating_add(crate::count(place))))
                 .collect();
-            let mut binders = Vec::with_capacity(at);
-            for (place, x) in xs.iter().enumerate() {
+            let mut binders = Vec::with_capacity(params);
+            for (place, y) in ys.iter().enumerate() {
                 let mut scope = outer.clone();
-                scope.extend_from_slice(&xs[..place]);
-                let ty = self.place(cx, source[place].ty, &scope, *x)?;
-                binders.push(Binder::new(source[place].name, ty, Written::None, false));
+                scope.extend_from_slice(&ys[..place]);
+                let ty = self.place(cx, from[place].ty, &scope, *y)?;
+                binders.push(Binder::new(from[place].name, ty, Written::None, false));
             }
-            let lets = Lvl(here.0.saturating_add(crate::count(at)));
-            let forth: Vec<Lvl> = (0..at)
+            let lets = Lvl(here.0.saturating_add(crate::count(params)));
+            let xs: Vec<Lvl> = (0..params)
                 .map(|place| Lvl(lets.0.saturating_add(crate::count(place))))
                 .collect();
-            let inner = Lvl(lets.0.saturating_add(crate::count(at)));
-            let mut mine_scope = outer.clone();
-            mine_scope.extend_from_slice(&xs);
-            let mut theirs_scope = outer.clone();
-            theirs_scope.extend_from_slice(&forth);
-            let one = self.place(cx, source[at].ty, &mine_scope, inner)?;
-            let other = self.place(cx, target[at].ty, &theirs_scope, inner)?;
-            let mut body = self.equation(cx, (one, other), inner)?;
-            for place in (0..at).rev() {
-                let at_let = forth[place];
+            let inner = Lvl(lets.0.saturating_add(crate::count(params)));
+            let mut there = outer.clone();
+            there.extend_from_slice(&ys);
+            let mut back = outer.clone();
+            back.extend_from_slice(&xs);
+            let mut body = match (from.get(at), to.get(at), results) {
+                (Some(one), Some(other), _) => {
+                    let one = self.place(cx, one.ty, &there, inner)?;
+                    let other = self.place(cx, other.ty, &back, inner)?;
+                    self.equation(cx, (one, other), inner)?
+                }
+                (None, None, Some((from_result, to_result))) => {
+                    let one = self.place(cx, to_result, &back, inner)?;
+                    let other = self.place(cx, from_result, &there, inner)?;
+                    self.equation(cx, (one, other), inner)?
+                }
+                _ => return Err(CoreError::Malformed),
+            };
+            // The `let`s, innermost first: `x_j` is `y_j` cast to `to` along
+            // the field at `j` applied to the earlier `y`s.
+            for place in (0..params).rev() {
+                let at_let = xs[place];
                 let mut mine = outer.clone();
-                mine.extend_from_slice(&xs[..place]);
+                mine.extend_from_slice(&ys[..place]);
                 let mut theirs = outer.clone();
-                theirs.extend_from_slice(&forth[..place]);
-                let from = self.place(cx, source[place].ty, &mine, at_let)?;
-                let to = self.place(cx, target[place].ty, &theirs, at_let)?;
+                theirs.extend_from_slice(&xs[..place]);
+                let source = self.place(cx, from[place].ty, &mine, at_let)?;
+                let target = self.place(cx, to[place].ty, &theirs, at_let)?;
                 let field = Self::var(
                     cx,
                     Lvl(self.depth.0.saturating_add(crate::count(place))),
                     at_let,
                 )?;
-                let earlier: Vec<TermId> = xs[..place]
+                let earlier: Vec<TermId> = ys[..place]
                     .iter()
-                    .map(|x| Self::var(cx, *x, at_let))
+                    .map(|y| Self::var(cx, *y, at_let))
                     .collect::<Result<_, _>>()?;
                 let proof = Self::applied(cx, field, &earlier);
-                let value = Self::var(cx, xs[place], at_let)?;
+                let value = Self::var(cx, ys[place], at_let)?;
                 let cast = cx.store_mut().add_cast(
                     lus_term::term::CastData {
-                        from,
-                        to,
+                        from: source,
+                        to: target,
                         eq: proof,
                         value,
                     },
                     Origin::CHECKER,
                 );
                 let id = cx.store_mut().add_let(lus_term::term::LetData {
-                    name: target[place].name,
-                    ty: to,
+                    name: to[place].name,
+                    ty: target,
                     written: Written::None,
                     value: cast,
                     body,
                 });
                 body = cx.store_mut().add(Term::Let(id), Origin::CHECKER);
             }
-            let ty = match at {
+            let ty = match params {
                 0 => body,
                 _ => {
                     let telescope = cx.store_mut().add_telescope(&binders);
@@ -649,13 +592,13 @@ impl Rows {
                         .add(Term::Pi(telescope, body, PiClass::Zero), Origin::CHECKER)
                 }
             };
-            fields.push(Binder::new(source[at].name, ty, Written::None, false));
+            let name = from.get(at).map_or(Name(0), |binder| binder.name);
+            fields.push(Binder::new(name, ty, Written::None, false));
         }
         let telescope = cx.store_mut().add_telescope(&fields);
-        Ok(Some(
-            cx.store_mut()
-                .add(Term::TupleTy(telescope, None), Origin::CHECKER),
-        ))
+        Ok(cx
+            .store_mut()
+            .add(Term::TupleTy(telescope, None), Origin::CHECKER))
     }
 }
 

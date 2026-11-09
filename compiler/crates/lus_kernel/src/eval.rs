@@ -822,9 +822,12 @@ fn eval_form<S: Terms>(
         // A form that makes or takes a token gives a new value, as a call
         // that is no term does, and the same form read again under values
         // that convert gives that value again (rule 6 of `lang.md` 1.3).
-        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
-            new_value_for(kernel, at, term, env)?
-        }
+        Form::Cell(_)
+        | Form::End(..)
+        | Form::Cut(_)
+        | Form::Begin(..)
+        | Form::Mend(..)
+        | Form::Empty(..) => new_value_for(kernel, at, term, env)?,
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
@@ -832,8 +835,19 @@ fn eval_form<S: Terms>(
         Form::Arm(cell, ctor, field) => {
             Value::new(ValueKind::ArmAt(eval(kernel, env, cell)?, ctor, field))
         }
-        // A view is the address it views (`lang.md` 2.10).
-        Form::View(place, _) => eval(kernel, env, place)?,
+        // A view is the address it views, and an address at the full type
+        // is the address (`lang.md` 2.10).
+        Form::View(place, _) | Form::At(place, _) => eval(kernel, env, place)?,
+        // The record whose field is at an address is the record the address
+        // of the field names (`lang.md` 2.10).
+        Form::Outer(_, field, _) => {
+            let field = eval(kernel, env, field)?;
+            let field = whnf(kernel, &field)?;
+            match field.kind() {
+                ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
+                _ => return Err(kernel.refuse(at, Why::Malformed)),
+            }
+        }
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
@@ -1331,9 +1345,10 @@ pub fn take_apart<S: Terms>(
             .iter()
             .find(|branch| branch.ctor.is_none())
             .map(|branch| (branch.body, branch.hypotheses, fields.clone())),
-        // A proof that is no constructor is taken as the one constructor of
-        // its claim, where its indices convert with that constructor's
-        // (`lang.md` 1.5, 2.6): which proof stands is never read.
+        // A proof that is no constructor, or a value of a type of one
+        // constructor with no field, is taken as that constructor where its
+        // indices convert with the constructor's (`lang.md` 1.5, 2.3, 2.6):
+        // which proof, or which value of one value, stands is never read.
         // A constructor under a cast is taken apart as that constructor of
         // the type it is cast to, its fields cast there, whatever the
         // indices: the branch is the value of the `match` (`lang.md` 1.5).
@@ -1344,13 +1359,9 @@ pub fn take_apart<S: Terms>(
                 }
                 _ => None,
             };
-            let taken = match (under_cast, data.of) {
-                (Some((ctor, fields)), _) => Some((ctor, fields.into())),
-                (None, Some(of)) => {
-                    let of = eval(kernel, env, of)?;
-                    proof_taken(kernel, scrutinee, &of, at)?
-                }
-                (None, None) => None,
+            let taken = match under_cast {
+                Some((ctor, fields)) => Some((ctor, fields.into())),
+                None => taken_by_indices(kernel, &data, scrutinee, env, at)?,
             };
             let Some((ctor, fields)) = taken else {
                 return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
@@ -1373,7 +1384,7 @@ pub fn take_apart<S: Terms>(
 /// # Cost
 ///
 /// As [`take_apart`] once it found the constructor.
-fn take_ctor<S: Terms>(
+pub(crate) fn take_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     (id, env): (MatchId, &Env),
     ctor: CtorId,
@@ -1419,39 +1430,93 @@ fn run_branch<S: Terms>(
     }
 }
 
-/// The constructor and the fields a `match` takes a proof as, where the
-/// proof is no constructor (`lang.md` 1.5, 2.6): with `of`, the type of the
-/// scrutinee, an application of a claim of one constructor, that
-/// constructor, with the projections of the scrutinee as its fields, where
-/// the indices of `of` convert with those the constructor gives at them.
-/// Which proof stands is never read: two proofs of one claim are one.
-/// `None` where an index does not convert, and the `match` waits.
+/// The constructor and the fields a `match` takes its scrutinee as by the
+/// indices of the type it holds ([`by_indices`]), where each index converts
+/// with the one the constructor gives, no two levels made one. `None` where
+/// an index does not convert, and the `match` waits.
 ///
 /// # Cost
 ///
-/// One `whnf` of `of`, one projection of the scrutinee for each field, one
-/// evaluation of each result index of the constructor, and one
-/// [`crate::conv::conv`] for each index.
-pub(crate) fn proof_taken<S: Terms>(
+/// One [`by_indices`], and one [`crate::conv::conv_fixed`] for each index.
+pub(crate) fn taken_by_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
+    data: &lus_term::term::MatchData,
     scrutinee: &Value,
-    of: &Value,
+    env: &Env,
     at: Origin,
 ) -> Result<Option<(CtorId, Few<Value>)>, Refusal> {
-    let of = whnf(kernel, of)?;
-    let ValueKind::TypeCon(id, args, ..) = of.kind() else {
+    let Some(found) = by_indices(kernel, data, scrutinee, env, at)? else {
         return Ok(None);
     };
-    let Some(decl) = kernel.signature.type_con(*id) else {
+    for (index, given) in &found.pairs {
+        let depth = index.reach().join_end(given.reach());
+        if !crate::conv::conv_fixed(kernel, depth, index, given)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some((found.ctor, found.fields)))
+}
+
+/// What [`by_indices`] reads off a `match`: the one constructor of the type
+/// its scrutinee was checked at, the projections of the scrutinee as its
+/// fields, and each index of that type beside the one the constructor
+/// gives at the fields.
+pub(crate) struct ByIndices {
+    /// The one constructor of the type.
+    pub ctor: CtorId,
+    /// The fields of the scrutinee, as its projections.
+    pub fields: Few<Value>,
+    /// Each index of the type, and the one the constructor gives there.
+    pub pairs: Vec<(Value, Value)>,
+}
+
+/// The parts a `match` is taken by its indices with (`lang.md` 1.5, 2.3):
+/// a `match` on a value of a type of one constructor, where the type is a
+/// claim or the constructor has no field, is that constructor's branch
+/// once the indices of the type it holds, `of`, convert with those the
+/// constructor gives at the projections of the scrutinee. Which proof, or
+/// which value of one value, stands is never read. `None` where the
+/// `match` holds no type, or its type has more than one constructor, or one
+/// of fields and is no claim.
+///
+/// # Cost
+///
+/// One evaluation and one `whnf` of `of`, one projection of the scrutinee
+/// for each field, and one evaluation of each result index of the
+/// constructor.
+pub(crate) fn by_indices<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    data: &lus_term::term::MatchData,
+    scrutinee: &Value,
+    env: &Env,
+    at: Origin,
+) -> Result<Option<ByIndices>, Refusal> {
+    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(None);
+    };
+    let Some(decl) = kernel.signature.type_con(type_con) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let ctor = *ctor;
+    let (ctor, claim) = (*ctor, decl.claim);
     let Some((params, count)) = ctor_shape(kernel, ctor) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
+    // The fields of a value that is no proof are data: only a constructor
+    // with none is all there is of its type.
+    if !claim && count != 0 {
+        return Ok(None);
+    }
+    let of = eval(kernel, env, of)?;
+    let of = whnf(kernel, &of)?;
+    let ValueKind::TypeCon(id, args, ..) = of.kind() else {
+        return Ok(None);
+    };
+    if *id != type_con {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
     let (Some(params), Some(indices)) = (args.get(..params), args.get(params..)) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -1464,13 +1529,41 @@ pub(crate) fn proof_taken<S: Terms>(
     if fixed.len() != indices.len() {
         return Err(kernel.refuse(at, Why::Malformed));
     }
-    for (index, given) in indices.iter().zip(&fixed) {
-        let depth = index.reach().join_end(given.reach());
-        if !crate::conv::conv_fixed(kernel, depth, index, given)? {
-            return Ok(None);
+    let pairs = indices.iter().cloned().zip(fixed).collect();
+    Ok(Some(ByIndices {
+        ctor,
+        fields,
+        pairs,
+    }))
+}
+
+/// `value`, stuck, with only the first `len` eliminations of its spine;
+/// `None` where it is not stuck.
+pub(crate) fn spine_prefix(value: &Value, len: usize) -> Option<Value> {
+    let cut = |spine: &Spine| -> Spine {
+        let mut kept = Few::with_capacity(len);
+        kept.extend_from_slice(spine.get(..len).unwrap_or_default());
+        kept
+    };
+    let kind = match value.kind() {
+        ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, cut(spine)),
+        ValueKind::Global(id, spine, instance) => {
+            ValueKind::Global(*id, cut(spine), instance.clone())
         }
-    }
-    Ok(Some((ctor, fields)))
+        ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), cut(spine)),
+        ValueKind::Decided(id, spine) => ValueKind::Decided(*id, cut(spine)),
+        ValueKind::Cast(cast) => ValueKind::cast(
+            cast.from.clone(),
+            cast.to.clone(),
+            cast.value.clone(),
+            cut(&cast.spine),
+        ),
+        ValueKind::Proof(proof) => {
+            ValueKind::proof(proof.term, proof.env.clone(), cut(&proof.spine))
+        }
+        _ => return None,
+    };
+    Some(Value::new(kind))
 }
 
 /// What `cast(from, to, _, value)` computes to on the structure of its two

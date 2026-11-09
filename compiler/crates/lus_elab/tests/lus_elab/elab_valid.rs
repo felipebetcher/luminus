@@ -988,6 +988,18 @@ fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
+/// A cell a call filled with valid bytes, `from_bytes(valid)` at a type that
+/// holds an array, is read whole (`lang.md` 3.5): the content is full by
+/// `valid.filled`, which the checker writes as the proof of `Filled`, and
+/// `from_bytes` in the content is taken at `Pair` and not at `Content(Pair)`
+/// (2.10).
+#[test]
+fn a_cell_filled_with_valid_bytes_is_read_whole() {
+    accepted(&lus_testkit::program!(
+        "a_cell_filled_with_valid_bytes_is_read_whole"
+    ));
+}
+
 // ---- `to_bytes` of a value whose type has a tag -------------------------------
 
 /// Where the value computes to a constructor, the tag is the bytes of its

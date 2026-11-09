@@ -15,12 +15,12 @@ read = function (
     wide: Invariant(outer, Inside(b, idb), .Sequential(.Prepend(a, .Prepend(b, .Nil))), 2),
     narrow: Invariant(inner, Inside(a, ida), .Sequential(.Prepend(a, .Nil)), 1),
     first: Stake(outer, sa), second: Stake(inner, sb),
-    seen: Seen(b, idb, part), saw: In(before),
+    seen: Seen(b, idb, part), saw: In(before) = _,
     mask: Mask(thread, bound),
 ) -> (got: u64, first, second, seen, mask) {
-    (inside = (value = far)) = invariant.open(handle = wide, above = above);
+    (inside = (value = far)) = invariant.open(handle = wide);
     (inside = (value = near)) = invariant.open(handle = narrow);
-    (got, seen = lent, saw = here) = atomic.sequential_load(at = b, saw);
+    (got, seen = lent, saw = here) = atomic.sequential_load(at = b, saw = saw);
     invariant.close(handle = narrow, inside = (value = near));
     invariant.close(handle = wide, inside = (value = far));
     atomic.at_elimination(saw = here, kept = lent);

@@ -22,7 +22,7 @@ Operation = type {
         box: Pointer(Option(Request)),
         n: Name,
         v: View,
-        saw: In(v),
+        saw: In(v) = _,
         stake: Stake(n, 1),
         fact: Invariant(n, At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v), .Atomic, 1),
     ),
@@ -42,12 +42,12 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     (name = n, handle = fact, left = stake) = invariant.create(
         P = function (name) { At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v)),
         kind = .Atomic,
         fill = function (name = own) { },
+        Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v)),
         level = 1,
     );
-    handed: Request = .Request(operation = .Hand(box, n, v, saw, stake, fact));
+    handed: Request = .Request(operation = .Hand(box, n, v, stake, fact));
     .Request(operation) = handed;
     .Hand(box = got, saw = seen, stake = whole, fact = held) = operation else { .Ping { .Error(reason = exit(status = 1)) } };
     (inside = packed) = invariant.cancel(handle = held, stake = whole);

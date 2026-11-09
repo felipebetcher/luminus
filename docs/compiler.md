@@ -288,6 +288,33 @@ a scope entered again, a new definition) or a use is taken back, the index
 is made again at the next read. A read for an error still goes over every
 local.
 
+**The rows of a `match`** (`matching::rows`, `lang.md` 2.6). A `match`
+with an or-pattern, or with a row that tests inside a field followed by a
+row that takes the same constructor, goes through two passes over its rows;
+any other is elaborated one level at a time as before. A row is the
+patterns it still has to test, each on a column: the scrutinee, or a field
+a split opened. The plan opens the tree without elaborating a body: it
+counts the leaves of each row, keeps the first value no row takes, and,
+for each row, the names it binds with their types at its first leaf, written
+at the depth of the `Match` under the names before them. Then the body of
+each row with two leaves or more is elaborated once, at that depth, with
+the names as `Bound` locals and against the motive at the scrutinee as it
+is, and the build makes the tree: each split is a `walk` of its own, a
+branch for each constructor a row names, with its fields as locals no
+source name reaches, and the catch-all for the rest. A leaf of a row
+reached once binds its names as `as` binds one and elaborates the body
+there; a leaf of a shared row is a copy of the elaborated body, `Let`s of
+the names around it renamed past the locals of the leaf, after a check
+that each name has the type the body was checked with. The copies are kept
+on `Ctx` (`note_join`) and, once the body is zonked, found again in it
+(`matching::joins_after`) and written to `CheckInfo::joins`. The
+hypotheses of a shared row (`rows::hypotheses`) are its parameters before
+its names: the plan asks each one quietly at every leaf of the row, inside a
+`probe`, and keeps those every leaf proves; the copy binds the proof the
+leaf asks again. A split whose first catch-all row is done and has
+hypotheses gives each constructor that fits a branch of its own
+(`rows::each_constructor`), in the plan and in the build alike.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on
@@ -315,6 +342,24 @@ made alone, and kept when it is such an end (`memory::end_cells`).
 statement, as a move is written. Nothing is assumed that the library does
 not declare.
 
+**Problems that wait.** A problem that needs an unknown solved waits on
+it (`Ctx::wait_on`), as Agda postpones a constraint on a meta and Lean a
+problem until `synthesizeSyntheticMVars`. It names its blockers, the
+unknowns that wake it, and the statement it waits on. `Ctx::settle_waiting`
+tries again each problem one of whose blockers is solved where a statement
+settles its requests; a problem tried may wait again on what is still open.
+Where the next statement of the block starts, or the block ends, each
+problem of that statement takes its default, and where the definition ends
+each one left does. Where a question is stuck on an unknown, every problem
+takes its default and the question is asked again, as Lean takes its
+default instances: today a `match` that cannot tell which constructors fit
+(`matching::probe`). A checkpoint keeps the list whole, so a problem
+undone is no longer in it. The one problem today is an erased field of a
+mend that waits for the statement after it (`lang.md` 2.10): woken, it is
+what that statement fixed, and its default is the field of the shell. The
+mend is then decided and checked where it stands, once its body is
+elaborated (`moves::checked_after`).
+
 **The end of a definition.** `top::define` ends a definition in this order.
 Steps 2 to 7 are `Ctx::end_of_definition`.
 
@@ -323,7 +368,8 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
    call of a function the checker runs that waited is run. What it runs
    never reads a proof. One stuck only on a key stays as it is written, and
    each instance computes it.
-2. The last requests for tokens are asked.
+2. The last requests for tokens are asked, and a problem that waits on an
+   unknown takes its default.
 3. A literal whose type still waits is typed by what the definition fixed,
    or is LUS2002.
 4. The equations that wait are tried again, and the pinned step of 2.3 is
@@ -671,7 +717,10 @@ What it checks, for each definition, in this order:
 1. Typing of the definition and of the type former it is bound to, with its
    constructors (`typing`, `matching`, `forms`, `cells`, `class`). With it:
    the branches of every `match` are exactly the constructors that fit, in
-   the order of the type (`lang.md` 2.6); the evidence of every decided
+   the order of the type (`lang.md` 2.6), each by the trace of its index
+   unification that the `match` holds, replayed step by step, and every
+   other constructor is under the catch-all or omitted by a trace that ends
+   in a clash or a cycle; the evidence of every decided
    hole proves its goal (`arith`, `read_form` and `certificate` for 3.1, `formation` and
    `objective` for `Splits`, `Objective` and `NoMask`, `depth` for 3.6,
    typing for a term); every `constant` computes to the value form it carries
@@ -684,7 +733,12 @@ What it checks, for each definition, in this order:
 2. Positivity, and the table of positive parameters (`positivity`, 2.4).
 3. Recursion, and the table of what may not end (`ending`, 2.8, 2.14).
 4. A declared type of class `free` or `linear` is one the backend lays out (`size`,
-   2.2, section 5), and no field of a type stores a mask (`formation`).
+   2.2, section 5), and no field of a type stores a mask (`formation`). With
+   each type former, its table of which pairs of constructors may meet
+   (`lang.md` 3.3) is checked both ways (`size::check_tags`): the trace of a
+   pair said apart replays to a clash or a cycle, and of a pair said to meet
+   each equation left fits no rule. The parameters and the fields of both
+   constructors are variables from level 0, as the former is closed.
 5. The table of actions (`action`, `running`, rule 6 of 1.3).
 6. The `Mask` of the first thread, the access to each cell of static
    memory and the `Device` of each declared value: each is bound at the
@@ -707,6 +761,41 @@ recursion of a cycle read; the calls through a function value that takes or
 gives a value used once, which make a definition an action; and the calls
 of a definition with keys, with the values of the keys, from which the
 orders are judged.
+
+**The trace of a `match`.** Each branch holds the steps of the index
+unification of its constructor against the scrutinee's type, and the
+`match` holds, for each constructor it omits, `Omits` and that
+constructor's steps. The equations are numbered: the indices first, 0 to
+k-1, left to right, and the pairs of fields of an `Inject` after the last,
+in field order. A step names an equation and a rule: `Irrelevant`,
+`Delete`, `Solve(side)`, `Inject`, `Clash` or `Cycle(side)`, the left side
+being the scrutinee's. The kernel takes the equations again from the
+scrutinee's type, with the definitions of the context put in, and the
+constructor's result indices at fresh fields, and checks each step on its
+equation once the solutions so far are applied and both sides are in weak
+head normal form: the type has one value (`claims::all_one`); the sides
+convert; the side is a variable of the context with no definition or a
+field, the other side does not mention it, and the two types convert; the
+sides split; the sides are two constructors of one former, last in the
+trace; the variable stands under constructors only in a constructor, last
+in the trace. It never checks that an equation left fits no rule. The
+equations left whose two types convert are the hypotheses of the branch.
+The checker chooses the step: the first equation in number order that a
+rule fits, the rules tried in the order of `lang.md` 2.6, and an equation
+no rule fits read again only after a new solution. Two sides that convert
+in a type of one value are `Irrelevant`, since the kernel's conversion does
+not read the type. A definition the checker knows ahead of the `match`
+that teaches it (a read of memory knows its value before the `match` on
+the equation that says so) is not read by that unification, so its trace
+solves it as the kernel does.
+
+**Where a hole's evidence is read.** Every evidence is checked once, over
+the binders of its goal, and read at the arguments where it holds only
+with what its site defines (`lang.md` section 3). A proof term
+a decided hole holds is typed where the hole stands, with what the
+branches around it refined: a binding a `match` took apart, named or not,
+is its constructor there, and a term the checker typed under that
+refinement is typed again under it.
 
 **A certificate of 3.1** (`lus_term::arith::read::Refutation`) holds three
 things: a table of atoms, the sources of the facts it reads, and the steps.
@@ -1031,7 +1120,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do, and the copies of the body of a row reached on two paths (`CheckInfo::joins`) one block (`join`), lowered once in the scope of the innermost `match` around them, which each copy jumps to with the values of the row's names, a copy that names a local of its own leaf, holds another value of the scope than the `match` did, or is no copy of the first one lowered where it stands |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
@@ -1467,16 +1556,19 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `End(frame, access)` | The end of the cell: it takes the frame mark and the whole access |
 | `Field(at, k, name)` | The address of field `k`, named `name`, of the record at `at` |
 | `Cut(access)` | The cut of an access to a record by field: the shell of the record, then the access to the cell of each field that is not erased, or the token the field is. Of the `Device` of a record, the `Device` of each field in the program and no shell (`lang.md` 4.6) |
+| `Outer(at, field, proof)` | `outer` of `memory.lus`, C's `container_of` (`lang.md` 2.10): `at` runs; `field`, erased, is the address of a field of a record written as the form `Field` or `Arm`, of the type of `at`, as the checker writes it once reduced; `proof`, erased, says `at` is it. Its type is a `Pointer` of the record, and it evaluates to the record's address. The backend lowers it to `at` less the offset of the field |
+| `Begin(at, access, C)` | The start of the constructor `C` in the empty cell at `at` (`lang.md` 2.10). The access is whole and empty, at `at`. It gives what the cut of that cell at `C` gives: the empty access to the cell of each field in the program, then the shell, which keeps `C` in its `kept`. The kernel checks that `C` is a constructor of the type of the cell, seen there. It is the one form of memory that runs: the backend stores the tag of `C` where the layout keeps one, and nothing at the niche shape or for a record. The strict machines of the checker and of the kernel run it as the cell coming to hold `C` with every field empty |
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content. Of a `Device`, the address of the record and the `Device` of each field in the program give back the `Device` of the record |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Text` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.pointer` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
 | `ValueRef(T, v)`, `ValueFrozen(T, v)` | `.pointer` of a key or of a local constant: the address of that closed value of type `T` in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. The value is checked against `T`, and the value form of an array is its list (`lang.md` 2.15). Two of one value are one address |
 | `Sized(list, proof)` | A list given for an array, with the proof of `Equal(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
+| `At(at, values)` | The address `at` of a cell of a some-type at its full type, at `values`, the values of the parameters the some-type leaves out (`lang.md` 2.10). Each value is checked, erased, against the type of its parameter, and the type is a `Pointer` of the type of the value at them. The checker writes the values where it reads such an address at a full type: in an erased position, from its unification, and in the tokens a cut or a cell taken at its full type gives, from the content stated. The kernel finds no value for it. It computes to `at`, and forcing sees through it, as through `Sized`; a quote keeps it. It lowers to `at`. An address a `View` gave carries no values: where a type names it at a full type, the kernel still reads the values off that type, first-order |
 
-`Cell`, `End`, `Cut` and `Mend` make or take a token, so each stands in
-code only, as a call that is no term does. The shell is what a cut leaves
-of the record: it holds the fields that are erased, and the mend takes it
-back. A `Part` is data of `memory.lus`, and its literal is a value of it.
+`Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token, so each
+stands in code only, as a call that is no term does. The shell is what a
+cut or a start leaves of the record: it holds the fields that are erased,
+and the constructor a start named, and the mend takes it back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 ### 4.2 Tokens
 

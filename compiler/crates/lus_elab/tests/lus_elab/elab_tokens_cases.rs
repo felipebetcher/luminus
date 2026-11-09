@@ -297,15 +297,14 @@ fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
     );
 }
 
-/// Nine locals in a row: past the eighth the checker stops, as a limit of
-/// the compiler (LUS9006).
+/// Nine locals in a row: the request is split on each, a split charged to
+/// the work of the definition, and no count of scrutinees binds it
+/// (`lang.md` 4.6).
 #[test]
-fn an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler() {
-    fails(
-        "an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler",
-        "LUS9006",
-        &lus_testkit::program!(
-            "an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler"
-        ),
+fn an_address_stuck_on_nine_locals_is_split_on_each() {
+    passes(
+        "an_address_stuck_on_nine_locals_is_split_on_each",
+        &lus_testkit::program!("an_address_stuck_on_nine_locals_is_split_on_each"),
+        &[],
     );
 }

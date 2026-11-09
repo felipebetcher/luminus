@@ -39,6 +39,8 @@ pub fn read_by_rule<'r>(
         flex: &mut none,
         path: Vec::new(),
         under: Vec::new(),
+        top: depth,
+        opened: Vec::new(),
         pending: Vec::new(),
         cumulative: false,
         reading_bound: false,

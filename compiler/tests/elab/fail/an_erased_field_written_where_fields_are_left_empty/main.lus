@@ -1,0 +1,18 @@
+// A write that leaves fields `.Uninitialized` writes the fields that have a
+// cell. An erased field has none: the mend finds or decides it at the
+// fields as they are then (lang.md 2.10).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Bounded = type { Bounded(n: u64, small: n < 10) };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Bounded).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Bounded(n = .Uninitialized, small = _);   //~ ERROR LUS4002
+    deallocate(at = p);
+    close_heap();
+};

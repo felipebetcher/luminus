@@ -1069,6 +1069,7 @@ table! {
     /// `bytes_of_value_at_is_itself` of `bytes.lus`, the law that the bytes of the
     /// cell over some bytes are those bytes (`lang.md` 2.10).
     BytesBytesOfValueAtIsItself: "bytes" "bytes_of_value_at_is_itself" Global;
+    MemoryOuter: "memory" "outer" Global;
     ///
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
     /// a value are is that value.
@@ -1078,6 +1079,9 @@ table! {
     /// are aligned for its type where the cell is.
     BytesBytesKeepAlignment: "bytes" "bytes_keep_alignment" Global;
     ///
+    /// `from_bytes` of `bytes.lus`, the value that valid bytes are: its value
+    /// is filled by the field `filled` of the proof (`lang.md` 3.5).
+    BytesFromBytes: "bytes" "from_bytes" Global;    ///
     /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
     /// one constructor (`lang.md` 3.5).
     BytesValid: "bytes" "Valid" Type;

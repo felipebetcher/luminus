@@ -678,10 +678,6 @@ start = tracked function (
     invariant.create(
         P = function (name) { Inside(block, cell_id, count_id, name, value) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (
-            cell: Cell(block.count.pointer, cell_id, count_rule, 1, first),
-            held: At(Seed(block, count_id), view(first)),
-        ),
         kind = .Atomic,
         fill = function (name = own) {
             atomic.at_step(
@@ -690,7 +686,6 @@ start = tracked function (
             );
         },
         level = 1,
-        above = above,
     );
     (id = cell_id)
 };
@@ -952,7 +947,7 @@ public clone = function (
     (saw = start) = atomic.in_none();
     atomic.released_none(thread);
     // The first guess: the value of some write of the count, above zero.
-    (inside = (w = latest)) = invariant.open(handle = fact, above = above);
+    (inside = (w = latest)) = invariant.open(handle = fact);
     (got = seed, r = read, saw = loaded, wrote = written) = atomic.load(at = block.count.pointer, order = .Relaxed, saw = start);
     (some = seeded) = read_under_handle_is_positive(last = latest, r = read, found = seed, wrote = written);
     invariant.close(handle = fact);
@@ -973,7 +968,7 @@ public clone = function (
                 )
             }
         };
-        (inside = (w = last)) = invariant.open(handle = fact, above = above);
+        (inside = (w = last)) = invariant.open(handle = fact);
         // The one atomic instruction.
         (
             found,
@@ -1075,9 +1070,9 @@ one_less = tracked function (
     here: View = _,
     same: old == count = _,
     taken: after == truncated_difference(count, 1) = _,
-    above: ViewLessOrEqual(view(last), view(next)),
-    grew: ViewLessOrEqual(shown, here),
-    carries: ViewLessOrEqual(here, view(next)),
+    above: ViewLessOrEqual(view(last), view(next)) = _,
+    grew: ViewLessOrEqual(shown, here) = _,
+    carries: ViewLessOrEqual(here, view(next)) = _,
     held: At(Guards(block, id, handles, name, value, count), view(last)) = _,
     gift: At(Mine(block, handles, name, value, mine), shown) = _,
     seen: At(Seen(block.count.pointer, id, mine), here) = _,
@@ -1249,7 +1244,7 @@ public drop = function (
     mask: Mask(thread, bound) = _,
 ) -> (state = _, mask = _) {
     .Arc(block, handles = count_id, name = invariant_holds, q = mine, shared = fact) = arc;
-    (inside = (state = count, w = last)) = invariant.open(handle = fact, above = above);
+    (inside = (state = count, w = last)) = invariant.open(handle = fact);
     // The state is above zero: the subtract fits, and the state is .Open.
     handle_keeps_state_positive(last);
     // What the handle gives up goes under a view that the thread has seen,
@@ -1281,7 +1276,7 @@ public drop = function (
         last,
         next = written,
         above = over,
-        grew,
+        grew = grew,
         carries = carried,
     );
     invariant.close(handle = fact, inside = (held = fresh));
@@ -1291,7 +1286,7 @@ public drop = function (
             (pending = waiting) = atomic.pending_at();
             atomic.fence(order = .Acquire, pending = waiting);
             claim(last = is_last);
-            (inside = (state = final)) = invariant.cancel(handle = fact, above = above);
+            (inside = (state = final)) = invariant.cancel(handle = fact);
             // The whole Seen has seen the last write of the count.
             atomic.whole_seen(at = block.count.pointer);
             atomic.at_elimination();

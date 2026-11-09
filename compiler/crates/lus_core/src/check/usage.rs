@@ -976,10 +976,36 @@ impl<'a, 'r> Walk<'a, 'r> {
                     self.count(at, scale, rec)?;
                 }
             },
+            // The record of a field is computed from the address of the
+            // field; the field it names and the proof are only mentioned
+            // (`lang.md` 2.10).
+            Form::Outer(at, field, proof) => {
+                self.erased_position(field, rec)?;
+                self.erased_position(proof, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             // A view is the address it views; the access that states what
             // the cell holds is only mentioned (`lang.md` 2.10).
             Form::View(at, access) => {
                 self.erased_position(access, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
+            // An address at the full type is that address; the values of
+            // the parameters it leaves out are only mentioned.
+            Form::At(at, values) => {
+                for value in self.cx.store().terms(values).to_vec() {
+                    self.erased_position(value, rec)?;
+                }
                 match self.tracked {
                     true => self.erased_position(at, rec)?,
                     false => {
@@ -997,6 +1023,17 @@ impl<'a, 'r> Walk<'a, 'r> {
                 self.count(access, token, rec)?;
             }
             Form::Cut(access) => {
+                self.count(access, token, rec)?;
+            }
+            // The address is where the tag is stored: a value of the
+            // program, as the base of a field is.
+            Form::Begin(at, access, _) => {
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
                 self.count(access, token, rec)?;
             }
             // The some-type and the values of its parameters are erased.
@@ -2435,7 +2472,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
-                // An access has four arguments and a shell five.
+                // An access has four arguments and a shell six.
                 let [_, at, _, _, ..] = &args[..] else {
                     return Ok(false);
                 };

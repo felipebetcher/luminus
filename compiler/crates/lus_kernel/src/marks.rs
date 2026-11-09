@@ -1883,7 +1883,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         match ty.kind() {
             ValueKind::TypeCon(..) => {
                 let matching::Reached { ctors, params } =
-                    matching::reached(self.kernel, &scope.typing, &data, &ty, at)?;
+                    matching::reached(self.kernel, &data, &ty, at)?;
                 for (ctor, has_branch) in ctors {
                     let (inner, classes) = if has_branch {
                         let taking = Some((ctor, params.as_slice()));
@@ -1942,7 +1942,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 fitting.len() <= 1
                     || size::built_alone(self.kernel, &scope.typing, &ty)?
                     || !(size::no_byte(self.kernel, &scope.typing, &ty)?
-                        || size::untagged(self.kernel, scope.depth(), &ty)?)
+                        || size::untagged(self.kernel, &ty)?)
             }
         };
         if !allowed {

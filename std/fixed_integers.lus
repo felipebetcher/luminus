@@ -966,7 +966,7 @@ decide_order_of_fixed_integer = function (
         .Yes(proof = same) { .Equal(proof = same) }
         .No(refutation = differ) {
             match b < a {
-                .Yes(proof = above) { .Greater(proof = above) }
+                .Yes(proof = above) { .Greater }
                 .No(refutation = not_above) {
                     apart: b != a = function (same) { differ(symmetry(same)) };
                     .Less(proof = neither_below_nor_equal_is_above(b, a, not_above, apart))

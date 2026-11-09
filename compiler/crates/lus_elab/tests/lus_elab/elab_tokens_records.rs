@@ -538,3 +538,111 @@ fn a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused() {
     );
     assert!(out.text.contains("buffer_access"), "{}", out.text);
 }
+
+/// A field is written and the call after it asks the record whole at a
+/// bound it fixes, `n = 20` (`lang.md` 2.10): the mend asks no content, so
+/// the erased field the shell keeps waits on that call, and the proof
+/// `4 < n` is decided once it is checked.
+#[test]
+fn a_mend_takes_the_bound_the_call_after_it_asks() {
+    let out = passes(
+        "a_mend_takes_the_bound_the_call_after_it_asks",
+        &lus_testkit::program!("a_mend_takes_the_bound_the_call_after_it_asks"),
+    );
+    assert!(
+        out.dump
+            .contains("mend(Initialized(Bounded, Bounded(20, 4,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same where the call after the mend fixes no field: the bound is the
+/// one of the shell, and the call after that asks it.
+#[test]
+fn a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell() {
+    let out = passes(
+        "a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell",
+        &lus_testkit::program!(
+            "a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell"
+        ),
+    );
+    assert!(
+        out.dump.contains("mend(Initialized(Bounded, Bounded(n, 4,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same at a bound of 3: the proof `4 < 3` of the record is decided
+/// once the call is checked, and it is the error, by the name of its field.
+#[test]
+fn a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there() {
+    let out = fails(
+        "a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there",
+        "LUS3001",
+        &lus_testkit::program!(
+            "a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there"
+        ),
+    );
+    assert!(
+        out.text.contains("the field `below` of `at`"),
+        "{}",
+        out.text
+    );
+}
+
+/// A field is written and the record is asked whole at a content the
+/// request does not spell (`lang.md` 2.10): the proof `below` of the record
+/// changed type, `4 < n`, and is decided by the arithmetic of 3.1 as any
+/// hole is, from `5 < n`, not looked for among the hypotheses as written.
+#[test]
+fn a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic() {
+    passes(
+        "a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic",
+        &lus_testkit::program!("a_proof_of_a_mend_whose_type_changed_is_decided_by_arithmetic"),
+    );
+}
+
+/// The same with `3 < n` alone in scope: 3.1 refutes `4 < n`, and that is
+/// the error, by the name of the field.
+#[test]
+fn a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field() {
+    let out = fails(
+        "a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field",
+        "LUS3001",
+        &lus_testkit::program!(
+            "a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field"
+        ),
+    );
+    assert!(
+        out.text.contains("the field `below` of `at`"),
+        "{}",
+        out.text
+    );
+}
+
+/// `trade.make` with `Kept` left out (`lang.md` 4.9): the kept part is the
+/// tuple of the tokens of the scope that the body of `step` uses, here the
+/// access to `a`, and the access to `c` stays with the caller. The lambda
+/// is handed that access as its kept part.
+#[test]
+fn a_kept_part_left_out_is_the_tokens_the_step_uses() {
+    let out = passes(
+        "a_kept_part_left_out_is_the_tokens_the_step_uses",
+        &lus_testkit::program!("a_kept_part_left_out_is_the_tokens_the_step_uses"),
+    );
+    assert!(out.dump.contains("((kept.first"), "{}", out.dump);
+}
+
+/// The same where the caller asks the access to `a` back: the body uses it,
+/// so the kept part took it, and the error says where it went.
+#[test]
+fn a_kept_part_left_out_takes_a_token_the_caller_still_asks() {
+    let out = fails(
+        "a_kept_part_left_out_takes_a_token_the_caller_still_asks",
+        "LUS4018",
+        &lus_testkit::program!("a_kept_part_left_out_takes_a_token_the_caller_still_asks"),
+    );
+    assert!(out.text.contains("went to"), "{}", out.text);
+}

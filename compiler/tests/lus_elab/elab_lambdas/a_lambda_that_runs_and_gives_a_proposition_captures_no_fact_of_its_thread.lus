@@ -1,7 +1,7 @@
 (Natural, Equal, Objective) = std.prelude;
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, In, At, at_elimination, Done, read_through, elsewhere) = std.atomic;
-bad = function (v: View, seen: In(v), kept: At(Token, v)) -> Done {
+bad = function (v: View, seen: In(v) = _, kept: At(Token, v)) -> Done {
     elsewhere(f = function (n, kept) {
         (held) = at_elimination(saw = seen, kept = kept);
         read_through(n, token = held)

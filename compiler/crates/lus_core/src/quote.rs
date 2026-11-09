@@ -1112,6 +1112,11 @@ fn quote_form<'r, V: Vars<'r>, S: Sink<'r>>(
             *field,
         ),
         FormValue::Cut(access) => Form::Cut(quote_in(cx, sink, vars, depth, access, mode, rec)?),
+        FormValue::Begin(at, access, ctor) => Form::Begin(
+            quote_in(cx, sink, vars, depth, at, mode, rec)?,
+            quote_in(cx, sink, vars, depth, access, mode, rec)?,
+            *ctor,
+        ),
         FormValue::Mend(content, parts) => {
             let content = quote_in(cx, sink, vars, depth, content, mode, rec)?;
             Form::Mend(
@@ -1138,6 +1143,10 @@ fn quote_form<'r, V: Vars<'r>, S: Sink<'r>>(
             quote_in(cx, sink, vars, depth, ty, mode, rec)?,
             constant_in(cx, sink, vars, depth, ty, value, mode, rec)?,
         ),
+        FormValue::At(at, values) => {
+            let at = quote_in(cx, sink, vars, depth, at, mode, rec)?;
+            Form::At(at, quote_terms(cx, sink, vars, depth, values, mode, rec)?)
+        }
         FormValue::Sized(list, proof) => {
             let list = quote_in(cx, sink, vars, depth, list, mode, rec)?;
             sink.aside(cx, true);
@@ -1912,6 +1921,8 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             names: branch.names,
             hypotheses,
             body,
+            // A step names equations by number and no node of the store.
+            trace: branch.trace,
         });
     }
     let range = sink.branches(cx, &out);
@@ -1947,18 +1958,6 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         None => None,
     };
-    let invert = match data.invert {
-        Some(invert) => {
-            let written: Vec<TermId> = cx.store().terms(invert).to_vec();
-            let mut quoted = Vec::with_capacity(written.len());
-            for term in written {
-                let value = eval_at(cx, made_in, term, rec)?;
-                quoted.push(quote_in(cx, sink, vars, depth, &value, mode, next)?);
-            }
-            Some(sink.terms(cx, &quoted))
-        }
-        None => None,
-    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1968,11 +1967,10 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             motive,
             branches: range,
             default,
-            on_a_binding: data.on_a_binding,
+            omitted: data.omitted,
             place,
             of,
             respects,
-            invert,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

@@ -1,0 +1,7 @@
+f = function (n: Natural) -> Natural {
+    match n {
+        .Successor(k) { k }
+        .Zero | .Successor(.Zero) { .Zero }
+        _ { .Zero }
+    }
+};
