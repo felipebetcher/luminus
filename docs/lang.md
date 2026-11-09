@@ -4217,8 +4217,12 @@ and the fields. The checker does both, where a field or the whole is asked
   cast along its proof (sections 1.5 and 3.4). Where it does not hold, that
   is the error of the hole there: "`p` is asked whole, and its constructor
   fixes another index than its cell has". The equation of the index of a
-  value is no hypothesis (section 3.1): where the fields the index reads are
-  those of a content that no binding took apart, the program states it.
+  value is no hypothesis (section 3.1). Where the fields the index reads are
+  those of the content of the shell, a local that no binding took apart, the
+  checker proves it by cases: a local function of the indices and of a value
+  at them, a `match` with one case on that value, in whose branch index
+  unification defines each index (section 2.6), applied to the indices of
+  the cell and to the local.
 
 ```lus
 (Pointer, Access) = std.memory;
