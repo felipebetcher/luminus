@@ -1,0 +1,11 @@
+// A tag of two bytes read byte by byte (lang.md 3.5): with the low byte
+// bounded and nothing said of the high one, the high byte may name no
+// constructor, so the bytes are no value of the type.
+
+bytes = std.bytes;
+
+#[tagged(u16)]
+Wide = type { A(x: u8), B(y: u8) };
+
+wide = function (low: u8, high: u8, below: low < 2, x: u8)
+    -> bytes.Valid(Wide, [.Initialized(bytes.number(n = low)), .Initialized(bytes.number(n = high)), .Initialized(bytes.number(n = x)), .Uninitialized]) { _ };   //~ ERROR LUS3005

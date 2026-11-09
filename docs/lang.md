@@ -8623,8 +8623,15 @@ read as above. Each `.No` knows one more number below `t`, by `tag_after` of
 scope keep `t` below the count of the constructors, a goal of 3.1. So with
 `below: t < 2` in scope, `[.Initialized(bytes.number(n = t)),
 .Initialized(bytes.number(n = x))]` is a value of `type { A(x: u8), B(y: u8) }`,
-and with no such fact it is not (LUS3005). A tag of more bytes, and a
-niche, are read from closed numbers only.
+and with no such fact it is not (LUS3005). A tag of more bytes is read the
+same way, one byte at a time from the lowest: each is `bytes.number(n = b)`,
+closed or of a `u8` of the scope, and the digits it may have are those of
+the constructors whose lower digits are the bytes below it, which run from 0
+to the highest. Past the highest, `tag_past` asks that the facts keep the
+byte below it, a goal of 3.1, or `tag_past_last` refutes 255. So the two bytes
+of the tag of `#[tagged(u16)] type { A(x: u8), B(y: u8) }` are read with
+`top: high == 0` and `below: low < 2` in scope, or with `below: low + 256 *
+high < 2`. A niche is read from closed numbers only.
 
 At a function type no bytes are a value, and at a type whose layout is not
 known, a type variable, the hole is not decided. A fact in scope that is the
