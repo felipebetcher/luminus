@@ -582,9 +582,11 @@ time a rule reads it at the mark, with the constraints of the block and
 every unread inner level read through. Elimination of the unread levels is
 exact for constraints `x + k <= y`, so the order of reads changes nothing.
 Two marks that conversion finds one term are linked, and read one inner
-level each. A level only a proof names, a decided hole, an `ap` or the
-proof a cast is along, is listed in `held` and read through as a level no
-term names, since no rule reads a proof (`lang.md` 1.5).
+level each. A level only a proof names, a decided hole, an `ap`, the
+proof a cast is along or the body of a lemma, is listed in `held` and read
+through as a level no term names, since no rule reads a proof (`lang.md`
+1.5); one only a lemma's body names is no inner level, since no mention
+reads it.
 
 A mention writes an instance from when it is made, the checker's as the
 program's (`lus_core::make`): where a level graph is at hand its levels are

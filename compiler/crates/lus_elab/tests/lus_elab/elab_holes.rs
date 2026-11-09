@@ -226,8 +226,49 @@ fn library_decided() -> u32 {
     })
 }
 
-/// The goal of every decided hole the store holds, as a term is written, and
-/// how many hypotheses each one rests on.
+/// The decided holes from `from` on that the terms of the run reach, in the
+/// order the terms hold them, each once. Where the end of a block names a
+/// level anew, a hole it holds is written again under the new levels
+/// (`lang.md` 1.4), and the one it was written as stays in the store, held
+/// by no term.
+fn program_decided(run: &top::Elaboration, from: u32) -> Vec<DecidedId> {
+    let (store, signature) = (run.ctx().cx().store(), run.ctx().cx().signature());
+    let mut todo: Vec<TermId> = Vec::new();
+    for at in (0..signature.global_count()).rev() {
+        if let Some(decl) = signature.global(lus_term::ids::GlobalId::new(at)) {
+            todo.extend(decl.body());
+            todo.push(decl.ty);
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
+        let Some(node) = store.term(term) else {
+            continue;
+        };
+        let mut children = Vec::new();
+        if let lus_term::term::Term::Decided(id) = node
+            && let Some(data) = store.decided(id)
+        {
+            if id.index() >= from && !found.contains(&id) {
+                found.push(id);
+            }
+            children.push(data.goal);
+            children.extend(store.terms(data.hypotheses).iter().copied());
+        }
+        let _ = lus_term::children::each_child(store, signature, node, &mut |child| {
+            children.push(child.term);
+        });
+        todo.extend(children.into_iter().rev());
+    }
+    found
+}
+
+/// The goal of every decided hole the program holds ([`program_decided`]),
+/// as a term is written, and how many hypotheses each one rests on.
 ///
 /// A decided hole carries its goal as a closed type: the `Pi` over the
 /// binders it stands under (`lang.md` 3.1). What a test reads here is that
@@ -236,9 +277,9 @@ fn decided_goals(run: &top::Elaboration, from: u32) -> (Vec<String>, Vec<usize>)
     let ctx = run.ctx();
     let cx = ctx.cx();
     let (mut goals, mut rests_on) = (Vec::new(), Vec::new());
-    for number in from.. {
-        let Some(data) = cx.store().decided(DecidedId::new(number)) else {
-            break;
+    for id in program_decided(run, from) {
+        let Some(data) = cx.store().decided(id) else {
+            continue;
         };
         let text = |name: Name| ctx.text_of(name);
         goals.push(print_open_term(
@@ -254,8 +295,8 @@ fn decided_goals(run: &top::Elaboration, from: u32) -> (Vec<String>, Vec<usize>)
     (goals, rests_on)
 }
 
-/// The hypotheses every decided hole of the store rests on, each with the type
-/// the core finds for it.
+/// The hypotheses every decided hole of the program rests on, each with the
+/// type the core finds for it.
 ///
 /// The goal of a decided hole is a `Pi` over the binders the hole stood under,
 /// and its hypotheses stand under those binders (`lang.md` 3.1), so they are
@@ -264,12 +305,13 @@ fn stored_hypotheses(run: &mut top::Elaboration, from: u32) -> Vec<Stored> {
     // For each hole: the names of its binders, its hypotheses, their types.
     type Read = (Vec<Name>, Vec<TermId>, Vec<Option<TermId>>);
     let mut found: Vec<Read> = Vec::new();
+    let held = program_decided(run, from);
     {
         let cx = run.ctx_mut().cx_mut();
         let mut levels = LevelGraph::new();
-        for number in from.. {
-            let Some(data) = cx.store().decided(DecidedId::new(number)) else {
-                break;
+        for id in held {
+            let Some(data) = cx.store().decided(id) else {
+                continue;
             };
             let hypotheses = cx.store().terms(data.hypotheses).to_vec();
             let mut locals = Locals::new(cx.region());

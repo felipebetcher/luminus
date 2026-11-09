@@ -209,18 +209,20 @@ pub fn under_accesses<'r>(
         let Some(decl) = ctx.cx().signature().global(access).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
+        // The access stands at an instance of its block, as any mention
+        // outside it does, and its type at that instance (`lang.md` 1.4).
+        let (value, ty) = crate::generalize::mention(ctx, access, origin)?;
+        let written = ctx.quote(&ty)?;
         ctx.push_bound(None, decl.name, ty, None);
-        bound.push((access, decl));
+        bound.push((decl.name, value, written));
     }
     let body = body(ctx);
     ctx.truncate_locals(outer);
     let mut body = body?;
-    for (access, decl) in bound.into_iter().rev() {
-        let value = ctx.add_mention(lus_core::make::Head::Global(access), origin);
+    for (name, value, ty) in bound.into_iter().rev() {
         let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name: decl.name,
-            ty: decl.ty,
+            name,
+            ty,
             written: Written::None,
             value,
             body,

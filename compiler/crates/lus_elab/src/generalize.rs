@@ -347,11 +347,12 @@ fn project(
 
 /// The terms of `block`, what each global adds to its reading, and the
 /// levels a decided hole names, which stay as they are at every mention.
-fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTreeSet<LevelId>)> {
+fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, Held)> {
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let formers: BTreeSet<TypeConId> = block.formers.iter().map(|(id, _)| *id).collect();
     let mut members = Vec::with_capacity(block.globals.len() + formers.len());
     let mut all = Vec::new();
+    let mut opaque = Vec::new();
     for &global in &block.globals {
         let decl = signature.global(global).ok_or(CoreError::BadId)?;
         let roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
@@ -375,13 +376,13 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
         } else if lemma {
             // A lemma never unfolds (`lang.md` 1.5), so a level only its
             // body names is no part of its instance, as Rocq keeps the
-            // universes of an opaque body private: it is an inner level,
-            // which no mention reads. The context still says what the check
-            // of the body said of it. Each of its levels tells two mentions
-            // apart.
+            // universes of an opaque body private: no mention reads it, and
+            // the kernel reads it through, as a level only a proof names.
+            // Each of its levels tells two mentions apart.
+            opaque.extend(decl.body());
             Member {
                 typed: vec![decl.ty],
-                body: decl.body().into_iter().collect(),
+                body: Vec::new(),
                 told: Told::Every,
             }
         } else if known {
@@ -419,7 +420,26 @@ fn members<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, (Vec<Member>, BTree
         });
     }
     let held = lus_core::instance::levels_of(store, signature, &all, Skip::Nothing)?.1;
-    Ok((members, held))
+    let (mut lemma, in_holes) =
+        lus_core::instance::levels_of(store, signature, &opaque, Skip::Nothing)?;
+    lemma.extend(in_holes);
+    Ok((
+        members,
+        Held {
+            proofs: held,
+            lemma,
+        },
+    ))
+}
+
+/// The levels of a block that only proofs name: those a decided hole, an
+/// `ap` or the proof of a cast names, and those the body of a lemma names,
+/// which never unfolds (`lang.md` 1.5).
+struct Held {
+    /// The levels a decided hole names.
+    proofs: BTreeSet<LevelId>,
+    /// The levels the bodies of the block's lemmas name.
+    lemma: BTreeSet<LevelId>,
 }
 
 /// The context of `block`, whose first global is `first`, read off the
@@ -918,7 +938,10 @@ fn read_global<'r>(
     window: Window,
     global: GlobalId,
     (typed_roots, body): (&[TermId], &[TermId]),
-    held: BTreeSet<LevelId>,
+    Held {
+        proofs: held,
+        lemma,
+    }: Held,
     program: &BTreeSet<LevelId>,
 ) -> Elab<'r, lus_term::level::LevelContext> {
     let typed = typed_roots;
@@ -986,9 +1009,18 @@ fn read_global<'r>(
         lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, program, false);
     let within =
         lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, program, true);
+    // A level only a lemma's body names is read through, as one only a
+    // proof names, and no mention reads it: no inner level.
+    let lemma_only = lemma
+        .iter()
+        .copied()
+        .filter(|&level| made(level) && !typed.contains(&level) && !inner.contains(&level));
     scheme.held = held_only
         .into_iter()
         .filter(|level| inner.contains(level))
+        .chain(lemma_only)
+        .collect::<BTreeSet<LevelId>>()
+        .into_iter()
         .collect();
     scheme.inner = inner.into_iter().collect();
     scheme.mark = mark;

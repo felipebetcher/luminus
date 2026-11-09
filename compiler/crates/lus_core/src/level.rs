@@ -792,7 +792,16 @@ impl LevelGraph {
             self.inners_log.push((mark, body));
             return Ok(node);
         }
-        let marked = self.marks.get(&mark).cloned().ok_or(CoreError::BadId)?;
+        // A mark the graph has not noted, as one a step taken back made, is
+        // read as no mention: the level is one of its own, with no
+        // constraint. The kernel derives the constraints of the block from
+        // its terms either way (`docs/compiler.md` 3.5).
+        let Some(marked) = self.marks.get(&mark).cloned() else {
+            let node = self.fresh();
+            self.inners.insert((mark, body), node);
+            self.inners_log.push((mark, body));
+            return Ok(node);
+        };
         let scheme = marked_context(cx, &marked).ok_or(CoreError::BadId)?;
         let index = self.within_of(marked.global, scheme);
         let bound = scheme

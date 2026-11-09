@@ -111,10 +111,12 @@ pub struct LevelContext {
     /// another member; `None` for the first. Two mentions are inside one
     /// block where their contexts name one first context.
     pub block: Option<ContextId>,
-    /// The inner levels the block's terms name only inside a proof: a
-    /// decided hole, an `ap`, or the proof a `cast` is along. No rule reads
-    /// a proof (`lang.md` 1.5), so the check of the block reads each as a
-    /// level it may choose, as a level no term names; sorted.
+    /// The levels the block's terms name only inside a proof: a decided
+    /// hole, an `ap`, the proof a `cast` is along, or the body of a lemma,
+    /// which never unfolds. No rule reads a proof (`lang.md` 1.5), so the
+    /// check of the block reads each as a level it may choose, as a level no
+    /// term names; sorted. A level only a lemma's body names is no inner
+    /// level either: no mention reads it.
     pub held: Vec<LevelId>,
 }
 

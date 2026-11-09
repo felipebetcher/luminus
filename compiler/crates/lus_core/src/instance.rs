@@ -543,6 +543,11 @@ fn rename_decided<'r>(
     memo: &mut lus_term::ids::IdMap<TermId, TermId>,
     rec: u32,
 ) -> Result<lus_term::ids::DecidedId, CoreError> {
+    // A proof of an equation of the library is read by its id, and its goal
+    // off the declaration it proves (`lang.md` 2.15): it stays as it is.
+    if cx.signature().builtins().equations().holds(id) {
+        return Ok(id);
+    }
     let next = rec.saturating_add(1);
     let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
     let goal = rename_at(cx, data.goal, levels, memo, next)?;

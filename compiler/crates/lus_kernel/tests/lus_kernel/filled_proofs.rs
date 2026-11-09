@@ -73,15 +73,52 @@ impl Program {
         .is_ok()
     }
 
-    /// Each decided hole whose evidence is a term, with that term and the
-    /// `T` and the value of its goal `Filled(T, value)`, written under the
-    /// binders of the goal.
+    /// The decided holes the terms of the program reach. Where the end of a
+    /// block names a level anew, a hole it holds is written again under the
+    /// new levels (`lang.md` 1.4), and the one it was written as stays in
+    /// the store, held by no term.
+    fn held_holes(&self) -> Vec<DecidedId> {
+        let mut todo: Vec<TermId> = Vec::new();
+        for &global in &self.globals {
+            if let Some(decl) = self.signature.global(global) {
+                todo.push(decl.ty);
+                todo.extend(decl.body());
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut found = std::collections::BTreeSet::new();
+        while let Some(term) = todo.pop() {
+            if !seen.insert(term) {
+                continue;
+            }
+            let Some(node) = self.store.term(term) else {
+                continue;
+            };
+            if let Term::Decided(id) = node
+                && let Some(data) = self.store.decided(id)
+            {
+                found.insert(id);
+                todo.push(data.goal);
+                todo.extend(self.store.terms(data.hypotheses).iter().copied());
+            }
+            let _ =
+                lus_term::children::each_child(&self.store, &self.signature, node, &mut |child| {
+                    todo.push(child.term);
+                });
+        }
+        found.into_iter().collect()
+    }
+
+    /// Each decided hole of the program whose evidence is a term, with that
+    /// term and the `T` and the value of its goal `Filled(T, value)`,
+    /// written under the binders of the goal.
     fn proofs(&self) -> Vec<(TermId, TermId, TermId)> {
         let filled = self.signature.builtins().global(Known::PreludeFilled);
         let mut found = Vec::new();
-        let mut index = 0u32;
-        while let Some(data) = self.store.decided(DecidedId::new(index)) {
-            index += 1;
+        for id in self.held_holes() {
+            let Some(data) = self.store.decided(id) else {
+                continue;
+            };
             let evidence = data.certificate.and_then(|id| self.store.evidence(id));
             let Some(Evidence::Term(proof)) = evidence else {
                 continue;

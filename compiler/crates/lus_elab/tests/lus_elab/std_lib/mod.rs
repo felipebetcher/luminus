@@ -46,8 +46,8 @@ pub struct Out {
     pub inner_levels: Vec<(String, usize)>,
     /// For each definition of `main.lus`, its name and how many mentions
     /// its type and its body write of another global, former or constructor
-    /// with a scheme at that one's own levels: outside its statement a
-    /// mention writes an instance (`lang.md` 1.4), so each count is zero.
+    /// with a context at that one's own levels: outside its block a mention
+    /// writes an instance (`lang.md` 1.4), so each count is zero.
     /// [`run`] asserts it of a program it accepts.
     pub at_own_levels: Vec<(String, usize)>,
 }
@@ -222,7 +222,18 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                         }
                         _ => (None, None, lus_term::term::Range::empty()),
                     };
+                    // A mention inside its block stands at the block's
+                    // levels and writes none (`lang.md` 1.4).
+                    let block_of = |of: GlobalId| {
+                        signature
+                            .context_id(of)
+                            .map(|context| signature.block_of(context))
+                    };
+                    let same_block = owner.is_some_and(|owner| {
+                        block_of(owner).is_some() && block_of(owner) == block_of(global)
+                    });
                     if owner != Some(global)
+                        && !same_block
                         && instance.is_empty()
                         && scheme.is_some_and(|scheme| !scheme.levels.is_empty())
                     {

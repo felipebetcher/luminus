@@ -688,6 +688,16 @@ impl Equations {
         .chain(self.float_no.iter_mut())
     }
 
+    /// True where `id` is one of the proofs held.
+    ///
+    /// # Cost
+    ///
+    /// A copy of the table and a scan of its twenty-seven slots.
+    pub fn holds(&self, id: DecidedId) -> bool {
+        let mut copy = *self;
+        copy.slots_mut().any(|slot| *slot == Some(id))
+    }
+
     /// Every proof held, in the order of [`Equations::slots_mut`].
     pub fn holes(&self) -> Vec<DecidedId> {
         let mut copy = *self;
