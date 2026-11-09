@@ -254,6 +254,7 @@ metavariables and the side tables.
 | Blocks, bindings, writes to locals, what a change leaves a block with | `block`, `changes`, `opened`, `pattern` |
 | `match`, index unification, the hypotheses of a branch, where paths meet | `matching`, `meets` |
 | `loop`, local functions, fuels | `loops`, `fix`, `measure`, `measure_search` |
+| A local function a block binds by its name with a key, a `Type` binder or a result `constant U`, lifted to a definition: the locals it names, closed over the locals their types name, become its first binders by a renaming of its terms (`lus_core::weaken::rename`), a `Fix` of it calls the definition instead of itself, and a call of its name is a call of the definition with those locals first (`function::lifted_callee`). A recursion of it no measure proves is given a fuel at its expression, as the statement's own definition is | `function`, `call`, `top` |
 | `type` definitions, some-types | `inductive`, `some` |
 | Literals, operators, string literals and the bindings they are hoisted to | `literal`, `operator`, `hoist` |
 | Memory: `Part` literals, `.pointer`, `.dereference`, a local with an address, reads and writes | `memory`, `content` |
