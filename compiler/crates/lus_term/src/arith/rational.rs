@@ -111,7 +111,7 @@ impl Rational {
     ///
     /// [`crate::arith::linear::Linear::evaluate_at`],
     /// `lus_core::arith::translate::Reading::at`,
-    /// `lus_core::arith::certificate::check`.
+    /// `lus_kernel::certificate::check`.
     pub fn add(&self, other: &Rational) -> Rational {
         let left = &self.numerator * BigInt::from(other.denominator.clone());
         let right = &other.numerator * BigInt::from(self.denominator.clone());
@@ -128,7 +128,7 @@ impl Rational {
     ///
     /// [`crate::arith::linear::Linear::evaluate_at`],
     /// `lus_core::arith::translate::Reading::at`,
-    /// `lus_core::arith::certificate::check`.
+    /// `lus_kernel::certificate::check`.
     pub fn times(&self, other: &Rational) -> Rational {
         lowest(
             &self.numerator * &other.numerator,

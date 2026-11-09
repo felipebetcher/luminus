@@ -7,13 +7,13 @@
 //! Each one is followed by the ways it can be cheated, because the checker is
 //! trusted and refusing is the whole of its job.
 
-use lus_core::arith::certificate::{CertificateError, check};
-use lus_core::nat::BigUint;
+use lus_kernel::certificate::{CertificateError, check};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown, gcd};
 use lus_term::arith::problem::{Guarded, Place, Problem};
 use lus_term::arith::rational::Rational;
 use lus_term::error::MAX_DEPTH;
+use num_bigint::BigUint;
 
 /// A whole number.
 fn int(value: i64) -> BigInt {

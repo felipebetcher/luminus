@@ -718,6 +718,39 @@ impl Builder {
         self.declare("natural", ty)
     }
 
+    /// The bound of a `u64` as a lemma, after [`Builder::nat_of_integers`]:
+    /// `external unsigned_value_is_below_power_of_two: function (width:
+    /// Width, x: FixedInteger(.Unsigned, width)) -> NaturalLessOrEqual(natural(width,
+    /// x), 2^64 - 1)`, with `le` the order. The bound is that of 64 bits at
+    /// every width, which a test that reads only `u64` does not tell apart.
+    /// The builtin that names it is left to the caller.
+    pub fn unsigned_bound_of_integers(&mut self, nat: GlobalId, le: GlobalId) -> GlobalId {
+        let builtins = *self.signature.builtins();
+        let (Some(integer), Some(unsigned), Some(width)) = (
+            builtins.global(Known::FixedIntegersFixedInteger),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.type_con(Known::FixedIntegersWidth),
+        ) else {
+            panic!("the bound is declared after the integers");
+        };
+        let width_ty = self.type_con(width);
+        let width_of = self.written(Written::None, "width", width_ty);
+        let head = self.global(integer);
+        let unsigned = self.ctor(unsigned);
+        let width_var = self.var(0);
+        let integer_ty = self.app(head, &[unsigned, width_var]);
+        let x = self.binder(Mark::Many, "x", integer_ty);
+        let natural = self.global(nat);
+        let width_var = self.var(1);
+        let x_var = self.var(0);
+        let value = self.app(natural, &[width_var, x_var]);
+        let top = self.nat_lit(u64::MAX);
+        let order = self.global(le);
+        let said = self.app(order, &[value, top]);
+        let ty = self.pi(&[width_of, x], said);
+        self.declare("unsigned_value_is_below_power_of_two", ty)
+    }
+
     /// `natural(.Bits64, x)`: the call of `natural` of `fixed_integers.lus` on a `u64`.
     pub fn nat_of(&mut self, nat: GlobalId, x: TermId) -> TermId {
         let Some(w64) = self

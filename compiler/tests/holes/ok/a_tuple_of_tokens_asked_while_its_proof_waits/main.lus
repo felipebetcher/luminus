@@ -1,5 +1,6 @@
 // A call asks a tuple of tokens whose type holds a proof the checker decides
-// after the statement, the field `ok` left out. A token in scope whose type
+// after the statement, the field `ok` left out, over an `n` that `small`
+// bounds. A token in scope whose type
 // is a variable applied, `may: B(0)`, is no tuple, whatever that proof is:
 // the tuple is built from the access in scope (lang.md 4.6).
 
@@ -12,8 +13,10 @@ need = function (at: Pointer(Pair), v: ghost Pair, cell: (state: Access(at, .Ini
 give = function (
     B: function (k: Natural) -> tracked Type,
     may: B(0),
+    n: u64,
+    small: natural(n) <= 3,
     at: Pointer(Pair),
-    access: Access(at, .Initialized(.Pair(n = 1))),
-) -> (may = _, access: Access(at, .Initialized(.Pair(n = 1))) = _) {
-    need(at, v = .Pair(n = 1));
+    access: Access(at, .Initialized(.Pair(n))),
+) -> (may = _, access: Access(at, .Initialized(.Pair(n))) = _) {
+    need(at, v = .Pair(n));
 };

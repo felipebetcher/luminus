@@ -44,7 +44,6 @@ struct Ints {
     half: GlobalId,
     mul: GlobalId,
     div: GlobalId,
-    rem: GlobalId,
     non_neg: CtorId,
     neg: CtorId,
     int_diff: GlobalId,
@@ -53,7 +52,6 @@ struct Ints {
     int_sub: GlobalId,
     int_mul: GlobalId,
     int_div: GlobalId,
-    int_rem: GlobalId,
     int_floor: GlobalId,
     int_mod: GlobalId,
     int_le: GlobalId,
@@ -61,8 +59,6 @@ struct Ints {
     not: GlobalId,
     integer: GlobalId,
     signs: [CtorId; 2],
-    widths: [CtorId; 4],
-    nat_of: GlobalId,
     int_of: GlobalId,
     ops: [CtorId; 5],
     nat_op: GlobalId,
@@ -243,7 +239,6 @@ fn ints() -> Ints {
         half,
         mul,
         div,
-        rem,
         non_neg,
         neg,
         int_diff,
@@ -252,7 +247,6 @@ fn ints() -> Ints {
         int_sub,
         int_mul,
         int_div,
-        int_rem,
         int_floor,
         int_mod,
         int_le,
@@ -260,8 +254,6 @@ fn ints() -> Ints {
         not,
         integer,
         signs,
-        widths,
-        nat_of,
         int_of,
         ops,
         nat_op,
@@ -270,12 +262,7 @@ fn ints() -> Ints {
 }
 
 /// The number of the unsigned sign and of the signed one, in `signs`.
-const UNSIGNED: usize = 0;
 const SIGNED: usize = 1;
-
-/// The number of each width, in `widths`.
-const W8: usize = 0;
-const W64: usize = 3;
 
 impl Ints {
     fn var(&mut self, ix: u32) -> TermId {
@@ -350,27 +337,6 @@ impl Ints {
 
     fn not(&mut self, of: TermId) -> TermId {
         self.fx.call(self.not, &[of])
-    }
-
-    /// The type `FixedInteger(sign, width)` at the sign and the width of those
-    /// numbers.
-    fn machine(&mut self, sign: usize, width: usize) -> TermId {
-        let sign = self.fx.ctor(self.signs[sign]);
-        let width = self.fx.ctor(self.widths[width]);
-        self.fx.call(self.integer, &[sign, width])
-    }
-
-    /// `integer(x)` at the sign and the width of those numbers.
-    fn int_of(&mut self, sign: usize, width: usize, x: TermId) -> TermId {
-        let sign = self.fx.ctor(self.signs[sign]);
-        let width = self.fx.ctor(self.widths[width]);
-        self.fx.call(self.int_of, &[sign, width, x])
-    }
-
-    /// `natural(x)` at the width of that number.
-    fn nat_of(&mut self, width: usize, x: TermId) -> TermId {
-        let width = self.fx.ctor(self.widths[width]);
-        self.fx.call(self.nat_of, &[width, x])
     }
 
     /// `function (locals) -> conclusion`, each local erased and of the type
@@ -514,88 +480,6 @@ fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
     // The second unknown is one of the problem: `x >= 1` or `x <= 0`, and
     // the first side is not refuted.
     refused(&at_least_zero, below_zero(&[p(0), u(0), u(1)]));
-}
-
-#[test]
-fn an_int_of_a_signed_type_is_one_unknown_less_half_its_range() {
-    // `function (x: FixedInteger(.Signed, width)) -> FixedIntegerLessOrEqual(low, integer(x))`: `integer(x)`
-    // is `u - 2^(w - 1)`, so at the lowest value the negated goal is
-    // `-u - 1 >= 0`, which `u >= 0` ends: the low bound is the one the
-    // unknown carries.
-    let low = |width: usize, bits: u32, off: u32| {
-        move |ints: &mut Ints| {
-            let word = ints.machine(SIGNED, width);
-            let x = ints.var(0);
-            let value = ints.int_of(SIGNED, width, x);
-            let pred = (BigUint::from(1u32) << (bits - 1)) - 1u32 - off;
-            let pred = ints.fx.b.big_nat_lit(pred);
-            let lowest = ints.fx.ctor_app(ints.neg, &[pred]);
-            let conclusion = ints.int_le(lowest, value);
-            (ints.under(&[word], conclusion), Vec::new())
-        }
-    };
-    // `function (x: FixedInteger(.Signed, width)) -> FixedIntegerLess(integer(x), high)`: the
-    // negated goal is `u - 2^(w - 1) - high >= 0`, and fact 1 is the bound
-    // `2^w - 1 - u >= 0`, stated after it.
-    let high = |width: usize, bits: u32, off: u32| {
-        move |ints: &mut Ints| {
-            let word = ints.machine(SIGNED, width);
-            let x = ints.var(0);
-            let value = ints.int_of(SIGNED, width, x);
-            let top = (BigUint::from(1u32) << (bits - 1)) - off;
-            let top = ints.fx.b.big_nat_lit(top);
-            let top = ints.non_neg(top);
-            let conclusion = ints.int_lt(value, top);
-            (ints.under(&[word], conclusion), Vec::new())
-        }
-    };
-    for (width, bits) in [(W8, 8), (1, 16), (2, 32), (W64, 64)] {
-        holds(&low(width, bits, 0), below_zero(&[p(0), u(0)]));
-        holds(&high(width, bits, 0), below_zero(&[p(0), p(1)]));
-        // One above the lowest value and one below the bound are not proved.
-        refused(&low(width, bits, 1), below_zero(&[p(0), u(0)]));
-        refused(&high(width, bits, 1), below_zero(&[p(0), p(1)]));
-    }
-}
-
-#[test]
-fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
-    // `function (x: FixedInteger(.Unsigned, .Bits8)) -> FixedIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`:
-    // the two sides are one unknown, so the negated goal is `-1 >= 0`.
-    let same = |ints: &mut Ints| {
-        let word = ints.machine(UNSIGNED, W8);
-        let x = ints.var(0);
-        let value = ints.int_of(UNSIGNED, W8, x);
-        let x = ints.var(0);
-        let number = ints.nat_of(W8, x);
-        let number = ints.non_neg(number);
-        let conclusion = ints.int_le(value, number);
-        (ints.under(&[word], conclusion), Vec::new())
-    };
-    holds(&same, end(p(0)));
-    // `FixedIntegerLess(integer(x), top)`: the negated goal is `u - top >= 0` and fact 1 the
-    // bound of `natural(x)`, `255 - u >= 0`. The low bound is `u >= 0`.
-    let below = |top: i64| {
-        move |ints: &mut Ints| {
-            let word = ints.machine(UNSIGNED, W8);
-            let x = ints.var(0);
-            let value = ints.int_of(UNSIGNED, W8, x);
-            let top = ints.int_lit(top);
-            let conclusion = ints.int_lt(value, top);
-            (ints.under(&[word], conclusion), Vec::new())
-        }
-    };
-    holds(&below(256), below_zero(&[p(0), p(1)]));
-    refused(&below(255), below_zero(&[p(0), p(1)]));
-    let at_least_zero = |ints: &mut Ints| {
-        let word = ints.machine(UNSIGNED, W8);
-        let x = ints.var(0);
-        let value = ints.int_of(UNSIGNED, W8, x);
-        let zero = ints.int_lit(0);
-        let conclusion = ints.int_le(zero, value);
-        (ints.under(&[word], conclusion), Vec::new())
-    };
-    holds(&at_least_zero, below_zero(&[p(0), u(0)]));
 }
 
 /// `function (width: Width, x: FixedInteger(.Signed, width), hypotheses) ->
@@ -1029,64 +913,6 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
 }
 
 #[test]
-fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
-    // `Equal(Natural, natural_sum(natural_product(3, natural_total_quotient(a, 3)), natural_total_remainder(a, 3)), a)`: `natural_total_remainder(a, 3)` is
-    // `a - 3q` of the same `q`, so the negated goal is the term `ghost`.
-    let whole = |by: u64| {
-        move |ints: &mut Ints| {
-            let nat = ints.nat();
-            let a = ints.var(0);
-            let q = by_nat(ints, ints.div, a, 3);
-            let multiple = times(ints, 3, q);
-            let a = ints.var(0);
-            let r = by_nat(ints, ints.rem, a, by);
-            let total = ints.call(ints.add, &[multiple, r]);
-            let a = ints.var(0);
-            let conclusion = ints.eq_nat(total, a);
-            (ints.under(&[nat], conclusion), Vec::new())
-        }
-    };
-    holds(&whole(3), same_term());
-    // By another literal it is another quotient.
-    refused(&whole(4), same_term());
-    // `NaturalLess(natural_total_remainder(a, 3), 3)`: the negated goal, fact 2, is `a - 3q - 3 >= 0`,
-    // and fact 1 is `3q - a + 2 >= 0`.
-    let small = of_nat(&|ints, a| {
-        let of = a(ints);
-        let r = by_nat(ints, ints.rem, of, 3);
-        let three = ints.lit(3);
-        ints.lt(r, three)
-    });
-    holds(&small, below_zero(&[p(1), p(2)]));
-    refused(&small, below_zero(&[p(0), p(2)]));
-}
-
-#[test]
-fn a_div_by_zero_is_zero_and_reads_nothing() {
-    // `NaturalLessOrEqual(natural_total_quotient(a, 0), 0)`: the negated goal is `-1 >= 0`. `a` is not read, so
-    // the problem has no unknown, and a step that names one is refused even
-    // where it multiplies it by zero.
-    let nothing = of_nat(&|ints, a| {
-        let of = a(ints);
-        let q = by_nat(ints, ints.div, of, 0);
-        let zero = ints.lit(0);
-        ints.le(q, zero)
-    });
-    holds(&nothing, end(p(0)));
-    refused(&nothing, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `NaturalLessOrEqual(natural_total_remainder(a, 0), a)`: the remainder is the term of `a`, which is read.
-    let all = of_nat(&|ints, a| {
-        let of = a(ints);
-        let r = by_nat(ints, ints.rem, of, 0);
-        let a = a(ints);
-        ints.le(r, a)
-    });
-    holds(&all, end(p(0)));
-    holds(&all, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    refused(&all, sum(&[(p(0), 1), (u(1), 0)], end(d(0))));
-}
-
-#[test]
 fn a_div_of_two_literals_is_a_literal_and_one_by_no_literal_an_atom() {
     // `NaturalLessOrEqual(natural_total_quotient(7, 2), 3)`: the quotient is the number `3`, and the problem
     // has no unknown and one fact.
@@ -1128,54 +954,6 @@ fn a_div_by_two_and_a_half_are_two_unknowns() {
     refused(&both, sum(&[(p(0), 1), (p(2), 1), (p(4), 2)], end(d(0))));
     // Were the two one unknown, the negated goal would be `-1 >= 0`.
     refused(&both, end(p(4)));
-}
-
-#[test]
-fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
-    // `FixedIntegerLessOrEqual(integer_product(2, floored_quotient(x, 2)), x)`: `x` is `u0 - u1` and `q` is
-    // `u2 - u3`. Facts 0 and 1 are `x - 2q >= 0` and `2q - x + 1 >= 0`, and
-    // fact 2 the negated goal `2q - x - 1 >= 0`.
-    let down = of_int(&|ints, x| {
-        let of = x(ints);
-        let q = by_nat(ints, ints.int_floor, of, 2);
-        let twice = int_times(ints, 2, q);
-        let x = x(ints);
-        ints.int_le(twice, x)
-    });
-    holds(&down, below_zero(&[p(0), p(2)]));
-    refused(&down, below_zero(&[p(1), p(2)]));
-    // The quotient is of either sign: nothing says it is at least zero.
-    let above = of_int(&|ints, x| {
-        let of = x(ints);
-        let q = by_nat(ints, ints.int_floor, of, 2);
-        let zero = ints.int_lit(0);
-        ints.int_le(zero, q)
-    });
-    refused(&above, below_zero(&[p(2), u(2)]));
-    // `NaturalLess(modulo(x, 2), 2)`: the remainder is the `Natural` `x - 2q` of the
-    // same `q`. The negated goal is `x - 2q - 2 >= 0`.
-    let small = of_int(&|ints, x| {
-        let of = x(ints);
-        let r = by_nat(ints, ints.int_mod, of, 2);
-        let two = ints.lit(2);
-        ints.lt(r, two)
-    });
-    holds(&small, below_zero(&[p(1), p(2)]));
-    refused(&small, below_zero(&[p(0), p(2)]));
-    // `FixedIntegerLessOrEqual(x, integer_sum(integer_product(2, floored_quotient(x, 2)), .NonNegative(modulo(x, 2))))`:
-    // the two share one `q`, so the negated goal is `-1 >= 0`.
-    let whole = of_int(&|ints, x| {
-        let of = x(ints);
-        let q = by_nat(ints, ints.int_floor, of, 2);
-        let twice = int_times(ints, 2, q);
-        let of = x(ints);
-        let r = by_nat(ints, ints.int_mod, of, 2);
-        let r = ints.non_neg(r);
-        let total = ints.call(ints.int_add, &[twice, r]);
-        let x = x(ints);
-        ints.int_le(x, total)
-    });
-    holds(&whole, end(p(2)));
 }
 
 #[test]
@@ -1274,150 +1052,6 @@ fn an_int_div_by_a_literal_rounds_towards_zero() {
     refused(&up, using(0, p(0), sum(&[(d(0), 1), (p(1), 1)], end(d(2)))));
 }
 
-#[test]
-fn an_int_rem_has_the_sign_of_what_is_divided() {
-    // With `h: FixedIntegerLessOrEqual(0, x)`, `FixedIntegerLess(integer_total_remainder(x, 2), 2)`: the remainder is
-    // `x - 2q`, and the negated goal `x - 2q - 2 >= 0` with the second fact
-    // of the first guarded fact, `2q - x + 1 >= 0`, is `-1 >= 0`.
-    let small = of_int_under(&at_least_zero, &|ints, x| {
-        let of = x(ints);
-        let r = by_int(ints, ints.int_rem, of, 2);
-        let two = ints.int_lit(2);
-        ints.int_lt(r, two)
-    });
-    holds(
-        &small,
-        using(0, p(0), sum(&[(d(1), 1), (p(1), 1)], end(d(2)))),
-    );
-    // With `h: FixedIntegerLess(x, 0)`, `FixedIntegerLessOrEqual(integer_total_remainder(x, 2), 0)`: the negated goal is
-    // `x - 2q - 1 >= 0`, and the first fact of the second guarded fact is
-    // `2q - x >= 0`.
-    let not_above = of_int_under(&below_zero_of, &|ints, x| {
-        let of = x(ints);
-        let r = by_int(ints, ints.int_rem, of, 2);
-        let zero = ints.int_lit(0);
-        ints.int_le(r, zero)
-    });
-    holds(
-        &not_above,
-        using(1, p(0), sum(&[(d(0), 1), (p(1), 1)], end(d(2)))),
-    );
-    // Below zero it is not at least zero.
-    let at_least = of_int_under(&below_zero_of, &|ints, x| {
-        let of = x(ints);
-        let r = by_int(ints, ints.int_rem, of, 2);
-        let zero = ints.int_lit(0);
-        ints.int_le(zero, r)
-    });
-    refused(
-        &at_least,
-        using(1, p(0), sum(&[(d(1), 1), (p(1), 1)], end(d(2)))),
-    );
-}
-
-#[test]
-fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
-    // `Equal(Integer, integer_total_quotient(x, -2), integer_negation(integer_total_quotient(x, 2)))`: the two literals
-    // are at the same distance from zero, so the two share one `q`, and the
-    // negated goal is the term `ghost`.
-    let minus = |by: i64| {
-        move |ints: &mut Ints| {
-            let int = ints.int();
-            let x = ints.var(0);
-            let below = by_int(ints, ints.int_div, x, by);
-            let x = ints.var(0);
-            let above = by_int(ints, ints.int_div, x, 2);
-            let minus = ints.call(ints.int_neg, &[above]);
-            let conclusion = ints.eq_int(below, minus);
-            (ints.under(&[int], conclusion), Vec::new())
-        }
-    };
-    holds(&minus(-2), same_term());
-    refused(&minus(-3), same_term());
-    refused(&minus(2), same_term());
-    // `Equal(Integer, integer_total_remainder(x, -2), integer_total_remainder(x, 2))`: the remainder is `x - 2q`
-    // for both.
-    let rest = of_int(&|ints, x| {
-        let of = x(ints);
-        let below = by_int(ints, ints.int_rem, of, -2);
-        let of = x(ints);
-        let above = by_int(ints, ints.int_rem, of, 2);
-        ints.eq_int(below, above)
-    });
-    holds(&rest, same_term());
-    // An `integer_operation` at `.Quotient` is the same quotient.
-    let named = of_int(&|ints, x| {
-        let (op, of, two) = (ints.fx.ctor(ints.ops[3]), x(ints), ints.int_lit(2));
-        let computed = ints.call(ints.int_op, &[op, of, two]);
-        let of = x(ints);
-        let q = by_int(ints, ints.int_div, of, 2);
-        ints.eq_int(computed, q)
-    });
-    holds(&named, same_term());
-}
-
-#[test]
-fn an_int_div_by_zero_is_zero_and_reads_nothing() {
-    // `FixedIntegerLessOrEqual(integer_total_quotient(x, 0), 0)`: the negated goal is `-1 >= 0`, and `x` is
-    // not read: the problem has no unknown.
-    let nothing = of_int(&|ints, x| {
-        let of = x(ints);
-        let q = by_int(ints, ints.int_div, of, 0);
-        let zero = ints.int_lit(0);
-        ints.int_le(q, zero)
-    });
-    holds(&nothing, end(p(0)));
-    refused(&nothing, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `FixedIntegerLessOrEqual(integer_total_remainder(x, 0), x)`: the remainder is the term of `x`, two
-    // unknowns.
-    let all = of_int(&|ints, x| {
-        let of = x(ints);
-        let r = by_int(ints, ints.int_rem, of, 0);
-        let x = x(ints);
-        ints.int_le(r, x)
-    });
-    holds(&all, end(p(0)));
-    holds(&all, sum(&[(p(0), 1), (u(1), 0)], end(d(0))));
-    refused(&all, sum(&[(p(0), 1), (u(2), 0)], end(d(0))));
-}
-
-#[test]
-fn a_quotient_of_literals_computes() {
-    // `integer_total_quotient(-7, 2)` is `-3` and `integer_total_remainder(-7, 2)` is `-1`; `floored_quotient(-7,
-    // 2)` is `-4` and `int_mod(-7, 2)` is `1`. Each goal is `Eq` with that
-    // number, the term `0`, in a problem with no unknown.
-    let equal = |function: fn(&Ints) -> GlobalId, by_a_nat: bool, expected: i64| {
-        move |ints: &mut Ints| {
-            let int = ints.int();
-            let seven = ints.int_lit(-7);
-            let function = function(ints);
-            let computed = if by_a_nat {
-                by_nat(ints, function, seven, 2)
-            } else {
-                by_int(ints, function, seven, 2)
-            };
-            let expected = ints.int_lit(expected);
-            let conclusion = ints.eq_int(computed, expected);
-            (ints.under(&[int], conclusion), Vec::new())
-        }
-    };
-    holds(&equal(|ints| ints.int_div, false, -3), same_term());
-    refused(&equal(|ints| ints.int_div, false, -4), same_term());
-    holds(&equal(|ints| ints.int_rem, false, -1), same_term());
-    holds(&equal(|ints| ints.int_floor, true, -4), same_term());
-    refused(&equal(|ints| ints.int_floor, true, -3), same_term());
-    let rest = |ints: &mut Ints| {
-        let int = ints.int();
-        let seven = ints.int_lit(-7);
-        let computed = by_nat(ints, ints.int_mod, seven, 2);
-        let one = ints.lit(1);
-        let conclusion = ints.eq_nat(computed, one);
-        (ints.under(&[int], conclusion), Vec::new())
-    };
-    holds(&rest, same_term());
-    refused(&rest, sum(&[(u(0), 0)], end(d(0))));
-}
-
 // ---- a constructor of `Integer` over a term -----------------------------------------------
 
 #[test]
@@ -1463,65 +1097,6 @@ fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
 }
 
 // ---- `integer(x)` of an unsigned type at any width ------------------------------------------
-
-/// `function (width: Width, x: FixedInteger(.Unsigned, width)) -> conclusion`,
-/// where the conclusion is made from `integer(x)` and `natural(x)`.
-fn unsigned_at_any_width(
-    conclusion: &'static dyn Fn(&mut Ints, TermId, TermId) -> TermId,
-) -> impl Fn(&mut Ints) -> Stated {
-    move |ints: &mut Ints| {
-        let Some(width) = ints
-            .fx
-            .b
-            .signature
-            .builtins()
-            .type_con(Known::FixedIntegersWidth)
-        else {
-            panic!("the fixture has Width");
-        };
-        let width = ints.fx.b.type_con(width);
-        let sign = ints.fx.ctor(ints.signs[UNSIGNED]);
-        let key = ints.var(0);
-        let word = ints.fx.call(ints.integer, &[sign, key]);
-        let sign = ints.fx.ctor(ints.signs[UNSIGNED]);
-        let (key, x) = (ints.var(1), ints.var(0));
-        let value = ints.fx.call(ints.int_of, &[sign, key, x]);
-        let (key, x) = (ints.var(1), ints.var(0));
-        let number = ints.fx.call(ints.nat_of, &[key, x]);
-        let conclusion = conclusion(ints, value, number);
-        (ints.under(&[width, word], conclusion), Vec::new())
-    }
-}
-
-#[test]
-fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_its_nat() {
-    // `FixedIntegerLessOrEqual(0, integer(x))`: `integer(x)` is one unknown `u`, at least zero, so the
-    // negated goal is `-u - 1 >= 0`.
-    let at_least_zero = unsigned_at_any_width(&|ints, value, _| {
-        let zero = ints.int_lit(0);
-        ints.int_le(zero, value)
-    });
-    holds(&at_least_zero, below_zero(&[p(0), u(0)]));
-    // It is one unknown and not two.
-    refused(
-        &at_least_zero,
-        sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
-    );
-    // `FixedIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`: the two sides are the same unknown.
-    let same = unsigned_at_any_width(&|ints, value, number| {
-        let number = ints.non_neg(number);
-        ints.int_le(value, number)
-    });
-    holds(&same, end(p(0)));
-    // `FixedIntegerLess(integer(x), 256)`: the unknown has no bound, so the problem has
-    // the negated goal and no fact after it.
-    let below = unsigned_at_any_width(&|ints, value, _| {
-        let top = ints.int_lit(256);
-        ints.int_lt(value, top)
-    });
-    refused(&below, below_zero(&[p(0), p(1)]));
-    refused(&below, below_zero(&[p(0), u(0)]));
-}
 
 // ---- a number first ----------------------------------------------------------------------
 

@@ -22,7 +22,6 @@ use forms::{
     E, Fm, HERE, Local, Param, Point, Proof, Resource, TwoCells, block, call, cell, cut, end,
     field, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
 };
-use lus_core::arith::certificate::check as checker_check;
 use lus_core::arith::translate::translate;
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::{NoSize, check_group};
@@ -36,6 +35,7 @@ use lus_core::region::Region;
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
 use lus_decide::omega::{Decision, decide};
+use lus_kernel::certificate::check as checker_check;
 use lus_kernel::{Refusal, Why};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::problem::Problem;

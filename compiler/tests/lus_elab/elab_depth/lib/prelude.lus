@@ -6,3 +6,6 @@ public NaturalLessOrEqual = type (m: Natural, n: Natural) {
 };
 public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };
 public external depth: function (P: Type) -> Natural;
+// The larger of two numbers, which the depth of several bounds is read
+// through (lang.md 3.6). Only its head is read here.
+public external natural_maximum: function (a: Natural, b: Natural) -> Natural;

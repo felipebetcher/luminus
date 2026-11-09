@@ -7,4 +7,5 @@ line 7: proved
   _
   goal: function (i: u64, n: u64, low: FixedIntegerLess(Unsigned, Bits64, i, n)) -> NaturalLess(natural(Bits64, i), natural_sum(natural(Bits64, n), 1))
   hypotheses: #0
-  certificate: Some(Refuted(Refutation { problem: Problem { unknowns: 2, rational: {}, facts: [Linear { constant: -1, terms: [(Unknown(0), -1), (Unknown(1), 1)] }, Linear { constant: -1, terms: [(Unknown(0), 1), (Unknown(1), -1)] }, Linear { constant: 18446744073709551615, terms: [(Unknown(0), -1)] }, Linear { constant: 18446744073709551615, terms: [(Unknown(1), -1)] }], strict: {}, differ: [], guarded: [] }, certificate: Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) } }))
+  certificate: Some(Refuted(Refutation { atoms: [Term { term: TermId(1), sort: Natural }, Term { term: TermId(2), sort: Natural }], sources: [Hypothesis { at: 0, read: TermId(3) }, Goal { read: TermId(4) }], certificate: Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) } }))
+  terms: natural(Bits64, #2); natural(Bits64, #1); NaturalLess(#1, #0); NaturalLess(#1, natural_sum(#0, 1))

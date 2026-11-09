@@ -471,20 +471,11 @@ impl Tail {
     fn evidence_at(
         &mut self,
         store: &mut TermStore,
-        evidence: Evidence,
+        mut evidence: Evidence,
         rec: u32,
     ) -> Result<Evidence, CoreError> {
-        Ok(match evidence {
-            Evidence::Term(proof) => Evidence::Term(self.term_at(store, proof, rec)?),
-            Evidence::Depth(parts) => {
-                let mut made = Vec::with_capacity(parts.len());
-                for part in parts {
-                    made.push(self.evidence_at(store, part, rec)?);
-                }
-                Evidence::Depth(made)
-            }
-            other => other,
-        })
+        evidence.map_terms(&mut |term| self.term_at(store, term, rec))?;
+        Ok(evidence)
     }
 
     fn form(&mut self, store: &mut TermStore, id: FormId, rec: u32) -> Result<FormId, CoreError> {

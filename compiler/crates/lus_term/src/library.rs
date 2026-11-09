@@ -598,6 +598,25 @@ table! {
     /// `Integer` (`lang.md` 2.11).
     FixedIntegersInteger: "fixed_integers" "integer" Global;
     ///
+    /// `integer_natural` of `fixed_integers.lus`: `integer(x)` of an unsigned
+    /// `x` is `.NonNegative(natural(x))`. Decided arithmetic holds it as a
+    /// hypothesis of every such `integer(x)` it reads (`lang.md` 3.1).
+    FixedIntegersIntegerNatural: "fixed_integers" "integer_natural" Global;
+    ///
+    /// `integer_range_low` of `fixed_integers.lus`: the lowest value of a
+    /// signed type, which decided arithmetic holds of every `integer(x)` of a
+    /// signed `x` it reads (`lang.md` 3.1, "Built in").
+    FixedIntegersIntegerRangeLow: "fixed_integers" "integer_range_low" Global;
+    ///
+    /// `integer_range_high` of `fixed_integers.lus`: one past the highest
+    /// value of a signed type, held as `integer_range_low` is.
+    FixedIntegersIntegerRangeHigh: "fixed_integers" "integer_range_high" Global;
+    ///
+    /// `unsigned_value_is_below_power_of_two` of `fixed_integers.lus`: the bound
+    /// of an unsigned type, which decided arithmetic holds of every
+    /// `natural(x)` it reads (`lang.md` 3.1, "Built in").
+    FixedIntegersUnsignedValueIsBelowPowerOfTwo: "fixed_integers" "unsigned_value_is_below_power_of_two" Global;
+    ///
     /// `natural_operation` of `fixed_integers.lus`, what an operation of arithmetic computes
     /// of two `Natural`: the function its `operation` names (`lang.md` 2.11).
     FixedIntegersNaturalOperation: "fixed_integers" "natural_operation" Global;

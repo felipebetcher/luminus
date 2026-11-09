@@ -3,7 +3,8 @@
 //! keeps the proof with the list, and the kernel reads no length off a list.
 //! It checks the proof the list carries, and the pair is typed as the array
 //! of the length that proof states. A list given bare is of length `n` only
-//! when its length converts with `n` or a fact in scope states it.
+//! when its length converts with `n`: a fact in scope is no proof the kernel
+//! looks for.
 //!
 //! The checker refuses a list of another length first, so each refusal here
 //! is a program it accepts, elaborated over a small library, with one change
@@ -271,23 +272,13 @@ fn given_bare(store: &mut TermStore, signature: &Signature, find: Find) {
 /// The level of `whole: length(cells) == n` among the binders of `f`.
 const WHOLE: u32 = 3;
 
-/// What the kernel says of the list given bare, with no proof of its length.
-#[derive(Clone, Copy)]
-enum Bare {
-    /// The length converts with the one asked, or a fact in scope states
-    /// it: the bare list is the array.
-    Kept,
-    /// The length is read by an equation of the prelude: the kernel reads
-    /// no length off a list, so the bare list is no value of the array.
-    Refused,
-}
-
 /// The kernel accepts the program over `prelude` as the checker wrote it.
 /// It refuses `f` once the array asks one cell more than the list holds,
 /// and once the list carries `whole`, the proof of the length of `cells`,
-/// another list. Given bare, the list is as `bare` says.
+/// another list. Given bare, the list is refused too: its length does not
+/// convert with the one asked, and the kernel reads no length off a list.
 #[track_caller]
-fn owes_its_length_over(files: &[(String, String)], bare: Bare) {
+fn owes_its_length_over(files: &[(String, String)]) {
     assert_eq!(kernel_says_over(files, &|_, _, _| {}), Vec::new());
     let refused = vec![("f".to_string(), Why::Mismatch)];
     assert_eq!(kernel_says_over(files, &one_more), refused);
@@ -298,19 +289,16 @@ fn owes_its_length_over(files: &[(String, String)], bare: Bare) {
     let given = kernel_says_over(files, &|store, signature, find| {
         given_bare(store, signature, find);
     });
-    match bare {
-        Bare::Kept => assert_eq!(given, Vec::new()),
-        Bare::Refused => assert_eq!(given, refused),
-    }
+    assert_eq!(given, refused);
 }
 
 /// [`owes_its_length_over`] the prelude.
 #[track_caller]
-fn owes_its_length(text: &str, bare: Bare) {
-    owes_its_length_over(
-        &lus_testkit::programs::over(&lus_testkit::suite_dir!(), text),
-        bare,
-    );
+fn owes_its_length(text: &str) {
+    owes_its_length_over(&lus_testkit::programs::over(
+        &lus_testkit::suite_dir!(),
+        text,
+    ));
 }
 
 #[test]
@@ -318,7 +306,8 @@ fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() 
     // `lang.md` 2.10: `.Nil` given for `a: ghost Array(T, n)` carries a proof
     // of `Equal(length(.Nil), n)`. `zero` proves `Equal(n, 0)`, the same fact
     // with its sides swapped, and it is no proof of that length. Bare,
-    // `.Nil` is `0` long by computation, and `zero` decides it `n`.
+    // `.Nil` is `0` long by computation, which does not convert with `n`:
+    // the kernel does not look for `zero` in scope.
     let text = &lus_testkit::program!(
         "an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation"
     );
@@ -330,105 +319,96 @@ fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() 
     let given = kernel_says(text, &|store, signature, find| {
         given_bare(store, signature, find);
     });
-    assert_eq!(given, Vec::new());
+    assert_eq!(given, vec![("f".to_string(), Why::Mismatch)]);
 }
 
 #[test]
 fn a_list_written_out_onto_a_list_is_one_longer_for_each_item() {
     // `lang.md` 2.10: `length` computes through `.Prepend`, so the bare list is
-    // `.Successor(.Successor(length(cells)))` long, and `whole` decides it.
+    // `.Successor(.Successor(length(cells)))` long. Only `whole`, a fact in
+    // scope, makes that `n`, so the bare list is refused.
     let text = &lus_testkit::program!("a_list_written_out_onto_a_list_is_one_longer_for_each_item");
-    owes_its_length(text, Bare::Kept);
+    owes_its_length(text);
 }
 
 #[test]
 fn an_append_is_as_long_as_its_two_lists() {
     // `lang.md` 2.10: the sum of the two lengths, by `length_of_append_is_sum_of_lengths`.
-    owes_its_length(
-        &lus_testkit::program!("an_append_is_as_long_as_its_two_lists"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "an_append_is_as_long_as_its_two_lists"
+    ));
 }
 
 #[test]
 fn a_repeat_is_as_long_as_its_count() {
     // `lang.md` 2.10: `[e; k]` is `k` long, by `length_of_replicate_is_count`.
-    owes_its_length(
-        &lus_testkit::program!("a_repeat_is_as_long_as_its_count"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!("a_repeat_is_as_long_as_its_count"));
 }
 
 #[test]
 fn a_take_that_fits_is_as_long_as_its_count() {
     // `lang.md` 2.10: a `take` whose count is at most the length it takes
     // from is as long as its count.
-    owes_its_length(
-        &lus_testkit::program!("a_take_that_fits_is_as_long_as_its_count"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "a_take_that_fits_is_as_long_as_its_count"
+    ));
 }
 
 #[test]
 fn a_drop_is_as_long_as_what_is_left_and_truncates() {
     // `lang.md` 2.10: `drop(k, c)` is `truncated_difference(length(c), k)` long, and with
     // `k` at most `n`, what is left and `k` make `n`.
-    owes_its_length(
-        &lus_testkit::program!("a_drop_is_as_long_as_what_is_left_and_truncates"),
-        Bare::Refused,
-    );
-    owes_its_length(
-        &lus_testkit::program!("a_drop_is_as_long_as_what_is_left_and_truncates_2"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "a_drop_is_as_long_as_what_is_left_and_truncates"
+    ));
+    owes_its_length(&lus_testkit::program!(
+        "a_drop_is_as_long_as_what_is_left_and_truncates_2"
+    ));
 }
 
 #[test]
 fn an_update_is_as_long_as_the_list_it_changes() {
     // `lang.md` 2.10: by `update_keeps_length`.
-    owes_its_length(
-        &lus_testkit::program!("an_update_is_as_long_as_the_list_it_changes"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "an_update_is_as_long_as_the_list_it_changes"
+    ));
 }
 
 #[test]
 fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
     // `lang.md` 2.10: by `contents_keep_length`, and `set_nth` keeps the length.
     // `whole` states the length of `items` here.
-    owes_its_length(
-        &lus_testkit::program!("the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list"
+    ));
 }
 
 #[test]
 fn a_range_of_an_array_is_a_take_of_a_drop() {
     // `lang.md` 2.10: what is left after `from` holds `count` cells, by the
     // order.
-    owes_its_length(
-        &lus_testkit::program!("a_range_of_an_array_is_a_take_of_a_drop"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "a_range_of_an_array_is_a_take_of_a_drop"
+    ));
 }
 
 #[test]
 fn an_array_mended_with_a_range_changed_keeps_its_length() {
     // `lang.md` 2.10: `from`, `count` and what is left make `n`.
-    owes_its_length(
-        &lus_testkit::program!("an_array_mended_with_a_range_changed_keeps_its_length"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "an_array_mended_with_a_range_changed_keeps_its_length"
+    ));
 }
 
 #[test]
 fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact() {
     // `lang.md` 2.10: `shuffle(cells)` is an atom, and `same` states its
-    // length. Bare, the list is as long as that fact says.
+    // length. Bare, the list is refused: the kernel does not look for that
+    // fact.
     let text = &lus_testkit::program!(
         "a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact"
     );
-    owes_its_length(text, Bare::Kept);
+    owes_its_length(text);
 }
 
 #[test]
@@ -437,10 +417,9 @@ fn a_length_is_read_by_an_equation_only_by_the_checker() {
     // `length_of_append_is_sum_of_lengths` and keeps the proof with the list. Who checks it
     // reads no length off a list: given bare, the list is refused, though
     // the prelude states that equation.
-    owes_its_length(
-        &lus_testkit::program!("a_length_is_read_by_an_equation_only_by_the_checker"),
-        Bare::Refused,
-    );
+    owes_its_length(&lus_testkit::program!(
+        "a_length_is_read_by_an_equation_only_by_the_checker"
+    ));
 }
 
 #[test]
@@ -452,7 +431,7 @@ fn a_declared_equation_of_a_length_is_trusted_alike_by_both_checkers() {
     let files = lus_testkit::program_files!(
         "a_declared_equation_of_a_length_is_trusted_alike_by_both_checkers"
     );
-    owes_its_length_over(&files, Bare::Refused);
+    owes_its_length_over(&files);
     // By that equation the update is not as long as its list.
     assert_eq!(
         kernel_says_over(&files, &one_less),

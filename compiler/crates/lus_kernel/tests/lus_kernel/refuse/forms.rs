@@ -204,7 +204,8 @@ pub fn ghost(name: &str, ty: E) -> Param<'_> {
 /// writes the one the kernel reads.
 pub fn unread(certificate: lus_term::arith::certificate::Certificate) -> Evidence {
     Evidence::Refuted(Box::new(lus_term::store::Refutation {
-        problem: Default::default(),
+        atoms: Vec::new(),
+        sources: Vec::new(),
         certificate,
     }))
 }
@@ -794,12 +795,9 @@ impl Fm {
             [] => goal,
             binders => self.c.b.pi(binders, goal),
         };
-        // Each certificate gets the problem the kernel reads beside it.
-        let evidence = {
-            let info = self.info();
-            let mut kernel = lus_kernel::Kernel::new(&self.c.b.store, &self.c.b.signature, &info);
-            lus_kernel::arith::read(&mut kernel, goal, &hypotheses, evidence)
-        };
+        // Each certificate gets the atoms and the sources the checker reads.
+        let evidence =
+            super::fixture::read_with_checker(&mut self.c.b, goal, &hypotheses, evidence);
         let hypotheses = self.c.b.store.add_terms(&hypotheses);
         let certificate = Some(self.c.b.store.add_evidence(evidence));
         let id = self.c.b.store.add_decided(DecidedData {

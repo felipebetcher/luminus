@@ -3003,10 +3003,6 @@ fn app_type<S: Terms>(
             // Evidence that holds only with what the site defines, a local
             // bound to the value of a statement before it, is read there:
             // the checker does not yet close a hole over those definitions.
-            // What `readings_of` collects is the reading at the site.
-            if kernel.readings.is_some() {
-                return arith::check_evidence_at(kernel, cx, id, &values, at);
-            }
             match arith::check_once(kernel, id, at) {
                 Err(_) => arith::check_evidence_at(kernel, cx, id, &values, at),
                 checked => checked,
@@ -4269,7 +4265,7 @@ pub(crate) struct Scopes {
     /// read instead of run, and the `match`es checked against a sort. The
     /// tree holds what was found under these, and is emptied when one of
     /// them changes.
-    under: Option<(GlobalId, bool, bool, BTreeMap<MatchId, SortClass>)>,
+    under: Option<(GlobalId, bool, BTreeMap<MatchId, SortClass>)>,
     /// The node under each node and one more binder.
     children: FxMap<(usize, Binder), usize>,
     /// The context of each node, the root first.
@@ -4279,10 +4275,9 @@ pub(crate) struct Scopes {
 impl Scopes {
     /// True when the tree holds what was found under the state of `kernel`.
     fn holds<S: Terms>(&self, kernel: &Kernel<'_, S>) -> bool {
-        matches!(&self.under, Some((global, in_evidence, reading, sorts))
+        matches!(&self.under, Some((global, in_evidence, sorts))
             if *global == kernel.global
                 && *in_evidence == (kernel.in_evidence > 0)
-                && *reading == kernel.readings.is_some()
                 && *sorts == kernel.sorts_asked)
     }
 
@@ -4317,7 +4312,6 @@ fn open_scope<S: Terms>(
         let under = (
             kernel.global,
             kernel.in_evidence > 0,
-            kernel.readings.is_some(),
             kernel.sorts_asked.clone(),
         );
         kernel.scopes = Scopes {

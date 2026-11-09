@@ -4325,14 +4325,22 @@ fn with_cells<'r>(
 /// The content of the array of `block` spelled as the list `cells`, with the
 /// proof of its length where `length(cells)` does not convert with the
 /// count of the block (`lang.md` 2.10): 3.1 proves it, and the list carries
-/// the proof. A variable is an array already, and is given as it is.
+/// the proof. The kernel reads no length off a list, so no list is given
+/// bare unless its length converts: a goal that waits, or that 3.1 does not
+/// decide here, is a hole the list carries. A variable of an array type is
+/// that array already, and is given as it is.
 fn sized_cells<'r>(
     ctx: &mut Ctx<'_, 'r>,
     block: &Block<'r>,
     cells: &Value<'r>,
 ) -> Elab<'r, Value<'r>> {
-    if matches!(ctx.force(cells)?, Value::Rigid(Head::Var(_), ref spine) if spine.is_empty()) {
-        return Ok(*cells);
+    if let Value::Rigid(Head::Var(level), spine) = ctx.force(cells)?
+        && spine.is_empty()
+    {
+        let ty = local_type(ctx, level)?;
+        if matches!(ctx.force(&ty)?, Value::Array(_)) {
+            return Ok(*cells);
+        }
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content)) = (
@@ -4355,8 +4363,11 @@ fn sized_cells<'r>(
         eq,
         ctx.cx().region().run(vec![nat, long, block.count]),
     );
-    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, Origin::CHECKER)? else {
-        return Ok(*cells);
+    let proof = match ctx.ask_quietly(&goal, Origin::CHECKER)? {
+        crate::holes::Asked::Proved(proof) => proof,
+        crate::holes::Asked::Waits(_) | crate::holes::Asked::Refuted(_) => {
+            ctx.hole(&goal, Origin::CHECKER)?.0
+        }
     };
     let proof = ctx.eval(proof)?;
     Ok(lus_core::eval::form_value(

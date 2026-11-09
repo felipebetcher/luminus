@@ -38,7 +38,7 @@ use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_term::library::Known;
 use lus_term::signature::Builtins;
-use lus_term::store::{Evidence, Refutation};
+use lus_term::store::Evidence;
 use lus_term::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
 
 use crate::closure::{Closure, Node, Reason};
@@ -1351,41 +1351,33 @@ impl<'r> Run<'_, '_, 'r> {
                 }
             }
         }
-        let Decision::Proved(mut certificate) = decision else {
+        let Decision::Proved(certificate) = decision else {
             return Ok(None);
         };
         // The decided term holds the hypotheses its certificate names and no
-        // other (`lang.md` section 3): the problem is read again from those
-        // alone, and the certificate of that reading is the one it holds.
-        // Where that reading is proved by none, the first stands with all it
-        // read.
-        let named = translated.named_by(&certificate);
-        if named.len() < hypotheses.len() {
-            let kept: Vec<(TermId, Value)> = hypotheses
-                .iter()
-                .zip(0u32..)
-                .filter(|(_, at)| named.contains(at))
-                .map(|(hypothesis, _)| *hypothesis)
-                .collect();
-            if let Ok(again) = translate(self.cx, self.scope.levels, depth, goal, &kept)?
-                && let Decision::Proved(found) = decide(&again.problem, &again.goal)
-            {
-                hypotheses = kept;
-                translated = again;
-                certificate = found;
-            }
-        }
-        let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
+        // other (`lang.md` section 3), and the certificate is cut to them.
+        let held = u32::try_from(hypotheses.len()).unwrap_or(u32::MAX);
+        let (refutation, kept) = translated.refutation(self.cx, &certificate, (held, false))?;
+        let terms: Vec<TermId> = kept
+            .iter()
+            .filter_map(|at| {
+                let at = *at as usize;
+                match hypotheses.get(at) {
+                    Some((term, _)) => Some(*term),
+                    None => translated
+                        .made
+                        .get(at - hypotheses.len())
+                        .map(|(term, _)| *term),
+                }
+            })
+            .collect();
         // The caller writes its term in the scope it made, so not under the
         // binders of a split.
         if depth == self.scope.outer
             && self.scope.depth() == self.scope.outer
             && let Some(close) = self.scope.close.as_mut()
         {
-            let evidence = Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
-                certificate,
-            }));
+            let evidence = Evidence::Refuted(Box::new(refutation));
             return Ok(Some(close(
                 self.cx,
                 self.scope.levels,
@@ -1400,10 +1392,7 @@ impl<'r> Run<'_, '_, 'r> {
             depth,
             goal,
             &terms,
-            Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
-                certificate,
-            })),
+            Evidence::Refuted(Box::new(refutation)),
         )?))
     }
 
@@ -1988,6 +1977,9 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         named(cx, *hypothesis, depth.0, &mut needed)?;
     }
+    // The atoms of a certificate are terms under the same binders.
+    let mut evidence = evidence;
+    evidence.map_bound_terms(&mut |term| named(cx, term, depth.0, &mut needed).map(|()| term))?;
     for at in (0..depth.0).rev() {
         if needed.get(at as usize).copied().unwrap_or(false)
             && let Some(ty) = types.get(at as usize).copied()
@@ -2035,6 +2027,7 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         written.push(moved_proof(cx, &under, Lvl(count), *hypothesis)?);
     }
+    evidence.map_bound_terms(&mut |term| moved_proof(cx, &under, Lvl(count), term))?;
     if count > 0 {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(

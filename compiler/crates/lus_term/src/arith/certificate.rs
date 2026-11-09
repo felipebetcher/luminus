@@ -2,7 +2,7 @@
 //! a problem has no solution. Each step makes a new fact out of facts
 //! already in hand, and each branch ends at a fact that cannot hold. The
 //! kernel reads one in `lus_kernel::arith`; why each step is sound is said
-//! at the checker of the certificate, `lus_core::arith::certificate`.
+//! at the checker of the certificate, `lus_kernel::certificate`.
 
 use crate::arith::linear::{BigInt, Linear, Unknown};
 use crate::arith::rational::Rational;
@@ -16,6 +16,17 @@ pub enum Certificate {
         /// The facts and what each is multiplied by.
         parts: Vec<(FactRef, BigUint)>,
         /// The rest of the proof, with the sum as its last derived fact.
+        then: Box<Certificate>,
+    },
+    /// A new fact: the product of two facts, each at least zero, expanded,
+    /// with each product of unknowns the unknown the problem says it is
+    /// (`lang.md` 3.1, "The facts of products").
+    Multiply {
+        /// The first fact.
+        left: FactRef,
+        /// The second fact.
+        right: FactRef,
+        /// The rest of the proof, with the product as its last derived fact.
         then: Box<Certificate>,
     },
     /// A new fact: the fact named with every coefficient divided by `by` and
@@ -110,6 +121,6 @@ pub enum FactRef {
     Derived(u32),
 }
 
-lus_image::image_enum!(Certificate { 0 = Add { parts, then }, 1 = Divide { fact, by, then }, 2 = Split { term, at, low, high }, 3 = AddRational { parts, then }, 4 = SplitRational { term, at, low, high }, 5 = Use { guarded, guard, then }, 6 = End(a0) });
+lus_image::image_enum!(Certificate { 0 = Add { parts, then }, 1 = Divide { fact, by, then }, 2 = Split { term, at, low, high }, 3 = AddRational { parts, then }, 4 = SplitRational { term, at, low, high }, 5 = Use { guarded, guard, then }, 6 = End(a0), 7 = Multiply { left, right, then } });
 lus_image::image_enum!(EndAt { 0 = Negative(a0), 1 = NotPositive(a0), 2 = Differ { differ, up, down } });
 lus_image::image_enum!(FactRef { 0 = Problem(a0), 1 = NonNegative(a0), 2 = Derived(a0) });

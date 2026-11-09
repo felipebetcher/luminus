@@ -4,5 +4,5 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `index < length
 20 |     stored = update_inside_items_sets_element(held.items, [.Uninitialized; truncated_difference(held.capacity, held.count)], index, value, _);
    |                                                                                                                                            ^
    = goal: index < length(held.items)
-   = hypotheses: held.self.length_ok, held.self.capacity_ok, in_cap, same_length, the steps of the contents on `length(set_nth(held.items, index, value))`
+   = hypotheses: held.self.length_ok, in_cap, same_length, the steps of the contents on `length(set_nth(held.items, index, value))`
    = counterexample: natural(held.count) = 0, length(held.items) = 0, natural(held.capacity) = 1, natural(index) = 0, length(set_nth(held.items, index, value)) = 0

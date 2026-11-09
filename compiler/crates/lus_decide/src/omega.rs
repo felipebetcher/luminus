@@ -3,7 +3,7 @@
 //! A problem is refuted or solved, and there is no third answer: a certificate
 //! that the trusted checker reads, or an assignment of numbers to the unknowns
 //! that satisfies it. Nothing here is trusted. Every certificate goes through
-//! `lus_core::arith::certificate::check` before it leaves, and every
+//! `lus_kernel::certificate::check` before it leaves, and every
 //! assignment through `Problem::holds`, so a defect of the search is a
 //! `Decision::Fault` and never a wrong answer and never a crash.
 //!
@@ -48,9 +48,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
 
-use lus_core::arith::certificate::check;
 use lus_core::arith::int::Int;
 use lus_core::nat::BigUint;
+use lus_kernel::certificate::check;
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Problem, Sort};
@@ -95,6 +95,11 @@ pub enum Decision {
     /// number for one of the integer sort, a rational for one of the rational
     /// sort. It has been through `Problem::holds` already.
     Counterexample(Vec<Rational>),
+    /// The problem has a solution of its linear facts and of the facts of
+    /// products, but none in which every product of unknowns has the
+    /// product of its factors: the facts of products do not decide it
+    /// (`lang.md` 3.1, LUS3008). These are the numbers found.
+    Undecided(Vec<Rational>),
     /// The search failed: a certificate the checker refused, an assignment
     /// that is no solution, or work past what it allows itself.
     Fault(String),
@@ -181,6 +186,8 @@ struct Asked {
     strict: BTreeSet<u32>,
     differ: Vec<Linear>,
     guarded: Vec<(Linear, Vec<Linear>)>,
+    /// The products, which the facts of products read.
+    products: Vec<(Unknown, Vec<Unknown>)>,
 }
 
 impl Asked {
@@ -197,6 +204,11 @@ impl Asked {
                 .guarded
                 .iter()
                 .map(|guarded| (guarded.guard.clone(), guarded.then.clone()))
+                .collect(),
+            products: problem
+                .products
+                .iter()
+                .map(|product| (product.unknown, product.factors.clone()))
                 .collect(),
         }
     }
@@ -298,6 +310,48 @@ pub fn decide_remembering(
     budget: u64,
     solved: &mut Solved,
 ) -> Decision {
+    let first = decide_linear(problem, goal, budget, solved);
+    let Decision::Counterexample(values) = &first else {
+        return first;
+    };
+    // A model in which every product has the product of its factors is a
+    // counterexample, as it is or once each product is set so.
+    if crate::products::consistent(problem, values) {
+        return first;
+    }
+    let fixed = crate::products::repaired(problem, values);
+    if problem.holds(&fixed) {
+        return Decision::Counterexample(fixed);
+    }
+    // The facts of products, once (`lang.md` 3.1).
+    let (extended, made) = crate::products::with_products(problem);
+    if made.is_empty() {
+        return Decision::Undecided(values.clone());
+    }
+    match decide_linear(&extended, goal, budget, solved) {
+        Decision::Proved(certificate) => {
+            let own = u32::try_from(problem.facts.len()).unwrap_or(u32::MAX);
+            let wrapped = crate::products::wrapped(own, &made, &certificate);
+            match check(problem, &wrapped) {
+                Ok(()) => Decision::Proved(wrapped),
+                Err(why) => Decision::Fault(format!("the certificate was refused: {why}")),
+            }
+        }
+        Decision::Counterexample(values) => {
+            let fixed = crate::products::repaired(problem, &values);
+            if problem.holds(&fixed) {
+                Decision::Counterexample(fixed)
+            } else {
+                Decision::Undecided(values)
+            }
+        }
+        other => other,
+    }
+}
+
+/// [`decide_remembering`] of the linear facts alone: what a product of
+/// unknowns is a product of is not read.
+fn decide_linear(problem: &Problem, goal: &[u32], budget: u64, solved: &mut Solved) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")

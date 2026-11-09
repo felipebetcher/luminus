@@ -15,6 +15,7 @@ mod fourier;
 pub mod full;
 pub mod model;
 pub mod omega;
+pub mod products;
 pub mod proof;
 mod row;
 

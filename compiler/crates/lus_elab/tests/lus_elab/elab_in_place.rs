@@ -397,12 +397,34 @@ fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
                 .iter()
                 .map(|term| print(*term))
                 .collect();
-            let evidence: Option<&Evidence> =
-                data.certificate.and_then(|id| cx.store().evidence(id));
+            // Each term the evidence holds, a reading among them, is shown as
+            // it prints: two readings of one goal are one term, wherever
+            // the store keeps each.
+            let mut terms: Vec<String> = Vec::new();
+            let evidence: Option<Evidence> = data
+                .certificate
+                .and_then(|id| cx.store().evidence(id))
+                .cloned()
+                .map(|mut evidence| {
+                    let mut name = |term: TermId| -> Result<TermId, ()> {
+                        let printed = print(term);
+                        let at = match terms.iter().position(|seen| *seen == printed) {
+                            Some(at) => at,
+                            None => {
+                                terms.push(printed);
+                                terms.len() - 1
+                            }
+                        };
+                        Ok(TermId::new(u32::try_from(at).unwrap_or(u32::MAX)))
+                    };
+                    let _ = evidence.map_terms(&mut name);
+                    evidence
+                });
             format!(
-                "goal: {}\nhypotheses: {}\ncertificate: {evidence:?}",
+                "goal: {}\nhypotheses: {}\ncertificate: {evidence:?}\nterms: {}",
                 print(data.goal),
-                hypotheses.join(", ")
+                hypotheses.join(", "),
+                terms.join("; ")
             )
         }),
         _ => None,
@@ -480,8 +502,10 @@ fn a_hole_whose_goal_holds_an_unknown_is_decided_at_the_end() {
     assert_eq!(out.errors(), Vec::<String>::new());
     assert_eq!(out.in_place, Vec::<u32>::new());
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
+    // `<=` of two numbers is the order of the prelude at `Natural`, which
+    // 3.1 reads as that number's own (`lang.md` 3.1).
     assert!(
-        filled.contains("goal: NaturalLessOrEqual(1, 3)"),
+        filled.contains("goal: LessOrEqual(Natural, order_of_natural, 1, 3)"),
         "{filled}"
     );
 }
@@ -527,8 +551,10 @@ fn a_goal_that_mentions_an_unknown_waits_and_names_it() {
     }
     // At the end the unknown is `3`, and the hole is decided.
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
+    // `<=` of two numbers is the order of the prelude at `Natural`, which
+    // 3.1 reads as that number's own (`lang.md` 3.1).
     assert!(
-        filled.contains("goal: NaturalLessOrEqual(1, 3)"),
+        filled.contains("goal: LessOrEqual(Natural, order_of_natural, 1, 3)"),
         "{filled}"
     );
 }

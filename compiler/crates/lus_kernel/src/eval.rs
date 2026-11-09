@@ -3249,38 +3249,6 @@ pub fn whnf_term<S: Terms>(
     Ok(value)
 }
 
-/// `value` computed one step at its head, and from there as `whnf_to`
-/// computes it, no further than a call of one of `heads`. A call of one of
-/// `heads`, which `whnf_to` gives back as it stands, takes that one step
-/// too. `None` when the head takes no step: no definition, no rule, or a
-/// value that is no call. It is how a call that no rule of 3.1 reads is
-/// read through its definition (`lang.md` 3.1).
-///
-/// # Cost
-///
-/// One [`unfold_once`], then, when it stepped, the loop of [`whnf_to`] on what
-/// it gave.
-///
-/// # Called by
-///
-/// `crate::arith::Translation::through_definition`,
-/// `crate::arith::Translation::int_through_definition`.
-pub(crate) fn unfold_once_to<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    value: &Value,
-    heads: &[Option<GlobalId>],
-) -> Result<Option<Value>, Refusal> {
-    enter(kernel, Origin::CHECKER)?;
-    begin(kernel);
-    let found = match unfold_once(kernel, value) {
-        Ok(Some(next)) => unfold_head(kernel, next, heads).map(Some),
-        other => other,
-    };
-    end(kernel);
-    leave(kernel);
-    found
-}
-
 fn unfold_head<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: Value,
@@ -5263,7 +5231,7 @@ fn only_field_type<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`crate::integers::operation`], [`crate::arith::decides_under`].
+/// [`crate::integers::operation`].
 pub(crate) fn decide<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,

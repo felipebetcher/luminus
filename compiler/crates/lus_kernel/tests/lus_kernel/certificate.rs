@@ -9,12 +9,32 @@
 
 use std::collections::BTreeSet;
 
-use lus_kernel::arith::{Checked, check_certificate};
+use lus_kernel::certificate::{CertificateError, check};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Guarded, Problem};
 use lus_term::arith::rational::Rational;
 use num_bigint::BigUint;
+
+/// What running a certificate on a problem ends with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Checked {
+    /// Every branch ends at a fact that cannot hold.
+    Refuted,
+    /// A step is not sound, or a branch does not end where it says.
+    Wrong,
+    /// The problem is refused before any step.
+    Unfit,
+}
+
+/// The checker of the kernel, its answer read as one of three.
+fn check_certificate(problem: &Problem, certificate: &Certificate) -> Checked {
+    match check(problem, certificate) {
+        Ok(()) => Checked::Refuted,
+        Err(CertificateError::BadProblem(_)) => Checked::Unfit,
+        Err(_) => Checked::Wrong,
+    }
+}
 
 /// `constant + sum of terms`, the unknowns in rising order.
 fn term(constant: i64, terms: &[(u32, i64)]) -> Linear {

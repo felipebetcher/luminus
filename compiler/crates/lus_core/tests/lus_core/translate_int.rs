@@ -23,7 +23,6 @@ use lus_term::arith::problem::Guarded;
 use lus_term::arith::rational::Rational;
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
-use lus_term::integer::Width;
 use lus_term::library::{Found, Known};
 
 // ---- the fixture ------------------------------------------------------------
@@ -183,7 +182,97 @@ impl Fixture {
         let body = p.b.lam(&[a, b], body);
         let less = p.b.define("FixedIntegerLess", ty, body);
 
+        // The bounds of the integer types, as `fixed_integers.lus` states
+        // them, each read through a function of the width whose match gives
+        // the number at a closed width.
+        let width_ty = p.b.type_con(width);
+        let by_width = |p: &mut Prelude, name: &str, result: TermId, values: [TermId; 4]| {
+            let w = p.b.binder(Mark::Many, "w", width_ty);
+            let ty = p.b.pi(&[w], result);
+            let scrutinee = p.b.var(0);
+            let branches: Vec<_> = widths.iter().copied().zip(values).collect();
+            let body = p.b.match_on(scrutinee, width, result, &branches);
+            let body = p.b.lam(&[w], body);
+            p.b.define(name, ty, body)
+        };
+        let tops = [255u64, 65_535, 4_294_967_295, u64::MAX].map(|top| p.b.nat_lit(top));
+        let top = by_width(&mut p, "top", nat_ty, tops);
+        let lows = [127u64, 32_767, 2_147_483_647, 9_223_372_036_854_775_807].map(|low| {
+            let field = p.b.nat_lit(low);
+            let head = p.b.ctor(neg);
+            p.b.app(head, &[field])
+        });
+        let low = by_width(&mut p, "low", int_ty, lows);
+        let highs = [127u64, 32_767, 2_147_483_647, 9_223_372_036_854_775_807].map(|high| {
+            let field = p.b.nat_lit(high);
+            let head = p.b.ctor(non_neg);
+            p.b.app(head, &[field])
+        });
+        let high = by_width(&mut p, "high", int_ty, highs);
+        let sign_ty = p.b.type_con(sign);
+        // unsigned_value_is_below_power_of_two: function (w: Width, x) -> natural(w, x) <= top(w);
+        let w = p.b.binder(Mark::Many, "w", width_ty);
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let (wv, xv) = (p.b.var(1), p.b.var(0));
+        let value = p.call(nat_of, &[wv, xv]);
+        let wv = p.b.var(1);
+        let most = p.call(top, &[wv]);
+        let said = p.call(le, &[value, most]);
+        let ty = p.b.pi(&[w, x], said);
+        let unsigned_bound = p.b.declare("unsigned_value_is_below_power_of_two", ty);
+        // integer_range_low: function (s: Sign, w: Width, x) -> low(w) <= integer(s, w, x);
+        // integer_range_high: function (s: Sign, w: Width, x) -> integer(s, w, x) <= high(w);
+        let mut range = Vec::new();
+        for (name, lower) in [("integer_range_low", true), ("integer_range_high", false)] {
+            let s_b = p.b.binder(Mark::Many, "s", sign_ty);
+            let w = p.b.binder(Mark::Many, "w", width_ty);
+            let x = p.b.binder(Mark::Many, "x", nat_ty);
+            let (sv, wv, xv) = (p.b.var(2), p.b.var(1), p.b.var(0));
+            let value = p.call(int_of, &[sv, wv, xv]);
+            let wv = p.b.var(1);
+            let said = match lower {
+                true => {
+                    let least = p.call(low, &[wv]);
+                    p.call(int_le, &[least, value])
+                }
+                false => {
+                    let most = p.call(high, &[wv]);
+                    p.call(int_le, &[value, most])
+                }
+            };
+            let ty = p.b.pi(&[s_b, w, x], said);
+            range.push(p.b.declare(name, ty));
+        }
+        // integer_natural: function (w: Width, x) -> Equal(Integer, integer(.Unsigned, w, x), .NonNegative(natural(w, x)));
+        let w = p.b.binder(Mark::Many, "w", width_ty);
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let (wv, xv) = (p.b.var(1), p.b.var(0));
+        let unsigned_sign = p.b.ctor(unsigned);
+        let value = p.call(int_of, &[unsigned_sign, wv, xv]);
+        let (wv, xv) = (p.b.var(1), p.b.var(0));
+        let number = p.call(nat_of, &[wv, xv]);
+        let head = p.b.ctor(non_neg);
+        let number = p.b.app(head, &[number]);
+        let eq_head = p.b.type_con(eq);
+        let int_ty_again = p.b.type_con(int);
+        let said = p.b.app(eq_head, &[int_ty_again, value, number]);
+        let ty = p.b.pi(&[w, x], said);
+        let integer_natural = p.b.declare("integer_natural", ty);
+
         let builtins = p.b.signature.builtins_mut();
+        builtins.set(
+            Known::FixedIntegersUnsignedValueIsBelowPowerOfTwo,
+            Found::Global(unsigned_bound),
+        );
+        builtins.set(Known::FixedIntegersIntegerRangeLow, Found::Global(range[0]));
+        builtins.set(
+            Known::FixedIntegersIntegerRangeHigh,
+            Found::Global(range[1]),
+        );
+        builtins.set(
+            Known::FixedIntegersIntegerNatural,
+            Found::Global(integer_natural),
+        );
         builtins.set(Known::PreludeInteger, Found::Type(int));
         builtins.set(Known::PreludeIntegerNonNegative, Found::Ctor(non_neg));
         builtins.set(Known::PreludeIntegerNegative, Found::Ctor(neg));
@@ -446,28 +535,33 @@ fn a_nat_is_below_pow2_of_the_width_of_its_type() {
         let goal = f.reads_nat(a);
         let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::Atom]);
-        // `natural(x) <= 0` negated, then the bound of the type.
+        // `natural(x) <= 0` negated, then the bound of the type, the
+        // hypothesis the reading made of the atom.
         assert_eq!(
             out.problem.facts,
             vec![lin(-1, &[(0, 1)]), at_most(0, top)],
             "width {width}"
         );
-        assert_eq!(out.facts, vec![None, None]);
+        assert_eq!(out.facts, vec![None, Some(0)]);
     }
 }
 
 #[test]
-fn a_nat_at_a_width_that_is_not_closed_has_no_bound() {
+fn a_nat_at_a_width_that_is_not_closed_is_bounded_by_an_atom() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // The width is a variable, so the type of `x` is not known.
+    // The width is a variable, so the bound of the type is a number that is
+    // not known: `top(width)` is an atom, and `natural(x)` is at most it.
     let width = f.var(1);
     let x = f.var(0);
     let a = f.p.call(f.nat_of, &[width, x]);
     let goal = f.reads_nat(a);
     let out = run(&region, &mut f, 2, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Atom]);
-    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom]);
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-1, &[(0, 1)]), lin(0, &[(0, -1), (1, 1)])]
+    );
 }
 
 #[test]
@@ -511,7 +605,7 @@ fn a_product_by_a_literal_is_a_multiple_on_either_side() {
 }
 
 #[test]
-fn a_product_of_two_terms_that_are_not_literals_is_one_atom() {
+fn a_product_of_two_terms_that_are_not_literals_is_their_product() {
     let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
@@ -519,9 +613,11 @@ fn a_product_of_two_terms_that_are_not_literals_is_one_atom() {
     let product = f.call(f.mul, &[x, y]);
     let goal = f.reads_nat(product);
     let out = run(&region, &mut f, 2, goal, &[]);
-    // The product is the atom, and its two sides are not read.
-    assert_eq!(out.kinds, vec![Kind::Atom]);
-    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1)]));
+    // Both sides are read, and the product of the two is one unknown of
+    // its own (`lang.md` 3.1).
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Product]);
+    assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
+    assert_eq!(out.problem.products.len(), 1);
 }
 
 #[test]
@@ -538,7 +634,8 @@ fn a_quotient_by_a_literal_is_an_unknown_with_two_plain_facts() {
     assert_eq!(
         out.problem.facts,
         vec![
-            // `4q <= x` and `x <= 4q + 3`.
+            // `4q <= x` and `x <= 4q + 3`, what the rule of the quotient
+            // states where it makes `q`.
             lin(0, &[(0, 1), (1, -4)]),
             lin(3, &[(0, -1), (1, 4)]),
             // `q <= 0` negated.
@@ -561,14 +658,19 @@ fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
     let quotient = f.call(f.div, &[x, four]);
     let goal = f.le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient]);
+    // The remainder `r` is an unknown of its own, made with the quotient it
+    // names, which the call of the quotient then is.
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient, Kind::Remainder]);
     assert_eq!(
         out.problem.facts,
         vec![
             lin(0, &[(0, 1), (1, -4)]),
             lin(3, &[(0, -1), (1, 4)]),
-            // `x - 4q <= q` negated is `x - 4q - q - 1 >= 0`.
-            lin(-1, &[(0, 1), (1, -5)]),
+            // `r = x - 4q`, as two facts.
+            lin(0, &[(0, -1), (1, 4), (2, 1)]),
+            lin(0, &[(0, 1), (1, -4), (2, -1)]),
+            // `r <= q` negated is `r - q - 1 >= 0`.
+            lin(-1, &[(1, -1), (2, 1)]),
         ]
     );
 }
@@ -818,7 +920,7 @@ fn a_product_of_an_int_by_a_literal_of_either_sign_is_a_multiple() {
 }
 
 #[test]
-fn a_product_of_two_ints_that_are_not_literals_is_one_atom() {
+fn a_product_of_two_ints_that_are_not_literals_is_their_product_expanded() {
     let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
@@ -826,8 +928,24 @@ fn a_product_of_two_ints_that_are_not_literals_is_one_atom() {
     let product = f.call(f.int_mul, &[x, y]);
     let goal = f.reads_int(product);
     let out = run(&region, &mut f, 2, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
-    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, -1)]));
+    // `(u - v)(u' - v')` is `uu' - uv' - vu' + vv'`, four products.
+    assert_eq!(
+        out.kinds,
+        vec![
+            Kind::Int,
+            Kind::Below,
+            Kind::Int,
+            Kind::Below,
+            Kind::Product,
+            Kind::Product,
+            Kind::Product,
+            Kind::Product,
+        ]
+    );
+    assert_eq!(
+        only_fact(&out),
+        &lin(-1, &[(4, 1), (5, -1), (6, -1), (7, 1)])
+    );
 }
 
 #[test]
@@ -846,28 +964,27 @@ fn the_same_atom_of_type_int_written_twice_is_one_pair_of_unknowns() {
 // ---- `integer(x)` ---------------------------------------------------------------
 
 #[test]
-fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
+fn an_int_of_a_signed_type_is_an_atom_between_the_bounds_of_its_type() {
     let region = Region::new();
-    for (width, kind, lowest, top) in [
-        (0, Width::W8, 128i64, 255u64),
-        (1, Width::W16, 32_768, 65_535),
-        (2, Width::W32, 2_147_483_648, 4_294_967_295),
-    ] {
+    for (width, lowest) in [(0, 128i64), (1, 32_768), (2, 2_147_483_648)] {
         let mut f = Fixture::new();
         let x = f.var(0);
         let a = f.int_of(width, x);
         let goal = f.reads_int(a);
         let out = run(&region, &mut f, 1, goal, &[]);
-        assert_eq!(out.kinds, vec![Kind::IntOf(kind)]);
+        assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
         assert_eq!(
             out.problem.facts,
             vec![
-                // `integer(x) <= 0` negated, with `integer(x)` as `u - lowest`.
-                lin(-lowest - 1, &[(0, 1)]),
-                // `u <= 2^w - 1`, which is `integer(x) < 2^(w - 1)`.
-                at_most(0, top),
+                // `integer(x) <= 0` negated, with `integer(x)` as `u - v`.
+                lin(-1, &[(0, 1), (1, -1)]),
+                // `integer_range_low` and `integer_range_high`, the hypotheses the
+                // reading made of the atom.
+                lin(lowest, &[(0, 1), (1, -1)]),
+                lin(lowest - 1, &[(0, -1), (1, 1)]),
             ]
         );
+        assert_eq!(out.facts, vec![None, Some(0), Some(1)]);
     }
 }
 
@@ -880,11 +997,14 @@ fn an_int_of_a_type_of_64_bits_goes_from_minus_2_to_the_63() {
     let goal = f.reads_int(a);
     let out = run(&region, &mut f, 1, goal, &[]);
     let lowest = BigInt::from(1u8) << 63u32;
+    let one = BigInt::from(1);
+    let value = |sign: &BigInt| vec![(Unknown(0), sign.clone()), (Unknown(1), -sign.clone())];
     assert_eq!(
         out.problem.facts,
         vec![
-            Linear::new(-lowest - 1, vec![(Unknown(0), BigInt::from(1))]),
-            at_most(0, u64::MAX),
+            lin(-1, &[(0, 1), (1, -1)]),
+            Linear::new(lowest.clone(), value(&one)),
+            Linear::new(lowest - 1, value(&-one.clone())),
         ]
     );
 }
@@ -900,10 +1020,21 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
     let as_nat = f.non_neg(as_nat);
     let goal = f.eq_int(as_int, as_nat);
     let out = run(&region, &mut f, 1, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Atom]);
-    // The two sides are one term, so the difference is zero.
-    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
-    assert_eq!(out.problem.facts, vec![at_most(0, 65_535)]);
+    // `integer(x)` is an atom of its own, and `integer_natural` says it is
+    // the number of `natural(x)`.
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below, Kind::Atom]);
+    assert_eq!(
+        out.problem.differ,
+        vec![lin(0, &[(0, 1), (1, -1), (2, -1)])]
+    );
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, 1), (1, -1), (2, -1)]),
+            lin(0, &[(0, -1), (1, 1), (2, 1)]),
+            at_most(2, 65_535),
+        ]
+    );
 }
 
 #[test]
@@ -932,11 +1063,18 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
     let as_nat = f.non_neg(as_nat);
     let goal = f.eq_int(as_int, as_nat);
     let out = run(&region, &mut f, 2, goal, &[]);
-    // One unknown, the one of `natural(x)`, and no pair of an atom of type `Integer`.
-    assert_eq!(out.kinds, vec![Kind::Atom]);
-    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
-    // The width is not closed, so there is no bound.
-    assert!(out.problem.facts.is_empty());
+    // `integer(x)` is an atom of its own, `integer_natural` says it is the
+    // number of `natural(x)`, and the bound of `natural(x)` is an atom too
+    // where the width is not closed.
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Atom, Kind::Atom]
+    );
+    assert_eq!(
+        out.problem.differ,
+        vec![lin(0, &[(0, 1), (1, -1), (2, -1)])]
+    );
+    assert_eq!(out.problem.facts.len(), 3);
 }
 
 #[test]
@@ -948,8 +1086,22 @@ fn an_int_of_a_signed_type_at_a_width_that_is_not_closed_is_an_atom() {
     let a = f.call(f.int_of, &[sign, width, x]);
     let goal = f.reads_int(a);
     let out = run(&region, &mut f, 2, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
-    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+    // Its bounds are atoms too: `low(width)` and `high(width)`.
+    assert_eq!(
+        out.kinds,
+        vec![
+            Kind::Int,
+            Kind::Below,
+            Kind::Int,
+            Kind::Below,
+            Kind::Int,
+            Kind::Below
+        ]
+    );
+    assert_eq!(
+        out.problem.facts.first(),
+        Some(&lin(-1, &[(0, 1), (1, -1)]))
+    );
 }
 
 #[test]
@@ -986,20 +1138,23 @@ fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
     let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(
         out.kinds,
-        vec![Kind::IntOf(Width::W8), Kind::IntOf(Width::W8)]
+        vec![Kind::Int, Kind::Below, Kind::Int, Kind::Below]
     );
     assert_eq!(
         out.problem.facts,
         vec![
-            // `a + b < 128` negated is `a + b - 128 >= 0`, with each of the
-            // two as its unknown less 128.
-            lin(-384, &[(0, 1), (1, 1)]),
-            at_most(0, 255),
-            at_most(1, 255),
+            // `a + b < 128` negated is `a + b - 128 >= 0`, each of the two
+            // the difference of its two unknowns.
+            lin(-128, &[(0, 1), (1, -1), (2, 1), (3, -1)]),
+            // The range of each, from -128 to 127.
+            lin(128, &[(0, 1), (1, -1)]),
+            lin(127, &[(0, -1), (1, 1)]),
+            lin(128, &[(2, 1), (3, -1)]),
+            lin(127, &[(2, -1), (3, 1)]),
         ]
     );
-    // Both at 255 solve it: 127 + 127 does not fit the type.
-    let values: Vec<Rational> = [255u64, 255]
+    // Both at 127 solve it: 127 + 127 does not fit the type.
+    let values: Vec<Rational> = [127u64, 0, 127, 0]
         .iter()
         .map(|value| Rational::from(BigInt::from(*value)))
         .collect();
@@ -1044,12 +1199,23 @@ fn what_a_quotient_rounded_down_leaves_is_a_nat_read_through_it() {
     let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(
         out.kinds,
-        vec![Kind::Int, Kind::Below, Kind::Floor, Kind::Below]
+        vec![
+            Kind::Int,
+            Kind::Below,
+            Kind::Floor,
+            Kind::Below,
+            Kind::Modulo
+        ]
     );
-    // `x - 4q <= 0` negated.
+    // `r <= 0` negated, and `r = x - 4q` as two facts, what the rule of
+    // `modulo` states.
+    assert_eq!(out.problem.facts.last(), Some(&lin(-1, &[(4, 1)])));
     assert_eq!(
-        out.problem.facts.last(),
-        Some(&lin(-1, &[(0, 1), (1, -1), (2, -4), (3, 4)]))
+        out.problem.facts[2..4],
+        [
+            lin(0, &[(0, -1), (1, 1), (2, 4), (3, -4), (4, 1)]),
+            lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4), (4, -1)]),
+        ]
     );
 }
 
@@ -1103,16 +1269,28 @@ fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder(
     let remainder = f.call(f.int_rem, &[x, by]);
     let goal = f.int_le(quotient, remainder);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // One quotient, by the distance of the literal from zero.
+    // One quotient `t`, the call by `-4` itself, which is minus the quotient
+    // by four, and the remainder `r` it leaves, `x - 4(-t)`.
     assert_eq!(
         out.kinds,
-        vec![Kind::Int, Kind::Below, Kind::Towards, Kind::Below]
+        vec![
+            Kind::Int,
+            Kind::Below,
+            Kind::Towards,
+            Kind::Below,
+            Kind::TowardsRemainder,
+            Kind::Below,
+        ]
     );
     assert_eq!(out.problem.guarded.len(), 2);
-    // `-q <= x - 4q` negated is `-q - (x - 4q) - 1 >= 0`.
+    // `r = x + 4t` as two facts, then `t <= r` negated, `t - r - 1 >= 0`.
     assert_eq!(
         out.problem.facts,
-        vec![lin(-1, &[(0, -1), (1, 1), (2, 3), (3, -3)])]
+        vec![
+            lin(0, &[(0, -1), (1, 1), (2, -4), (3, 4), (4, 1), (5, -1)]),
+            lin(0, &[(0, 1), (1, -1), (2, 4), (3, -4), (4, -1), (5, 1)]),
+            lin(-1, &[(2, 1), (3, -1), (4, -1), (5, 1)]),
+        ]
     );
 }
 
@@ -1181,9 +1359,9 @@ fn a_model_gives_an_atom_of_type_int_the_integer_its_unknowns_stand_for() {
     let out = run(&region, &mut f, 2, goal, &[hypothesis]);
     assert_eq!(
         out.kinds,
-        vec![Kind::Atom, Kind::Int, Kind::Below, Kind::IntOf(Width::W8)]
+        vec![Kind::Atom, Kind::Int, Kind::Below, Kind::Int, Kind::Below]
     );
-    let values: Vec<Rational> = [7i64, 2, 5, 28]
+    let values: Vec<Rational> = [7i64, 2, 5, 28, 128]
         .iter()
         .map(|value| Rational::from(BigInt::from(*value)))
         .collect();

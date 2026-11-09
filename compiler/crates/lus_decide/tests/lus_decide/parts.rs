@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::arith::certificate::check;
 use lus_core::arith::translate::{Kind, Translated, translate};
 use lus_core::eval::{Cx, eval};
 use lus_core::level::LevelGraph;
@@ -20,6 +19,7 @@ use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Elim, Env, Head, Value};
 use lus_decide::omega::{Decision, decide};
+use lus_kernel::certificate::check;
 use lus_term::arith::rational::Rational;
 use lus_term::error::CoreError;
 use lus_term::ids::{GlobalId, Lvl, Mark, TermId};
@@ -134,8 +134,14 @@ impl Fixture {
         let sort = p.b.sort();
         let ty = p.b.pi(&[measured, length], sort);
         let array = p.b.declare("Array", ty);
+        // extern natural_product: function (a: Natural, b: Natural) -> Natural;
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::Many, "b", nat_ty);
+        let ty = p.b.pi(&[a, b], nat_ty);
+        let product = p.b.declare("natural_product", ty);
 
         let builtins = p.b.signature.builtins_mut();
+        builtins.set(Known::PreludeNaturalProduct, Found::Global(product));
         builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(le));
         builtins.set(Known::PreludeNaturalLess, Found::Global(lt));
         builtins.set(Known::PreludeEqual, Found::Type(eq_con));
@@ -409,6 +415,7 @@ fn answer(translated: &Translated) -> Answer {
             );
             Answer::Fails(values)
         }
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
 }
