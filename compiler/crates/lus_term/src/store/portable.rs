@@ -429,7 +429,7 @@ fn map_binder<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError
         Some(Outside::Name(binder.name)),
     )?);
     binder.ty = TermId::new(f(Slot::Term, binder.ty.index(), 0, None)?);
-    if let Some(default) = &mut binder.default {
+    if let crate::term::Default::Given(default) = &mut binder.default {
         *default = TermId::new(f(Slot::Term, default.index(), 0, None)?);
     }
     Ok(())

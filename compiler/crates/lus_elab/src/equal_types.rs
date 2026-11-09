@@ -1162,7 +1162,7 @@ fn family_binder<'r>(ctx: &Ctx<'_, 'r>, cast: GlobalId) -> (Mark, bool) {
         return fallback;
     };
     match store.telescope(inner).and_then(|list| list.first()) {
-        Some(binder) => (binder.mark_shim(), binder.implicit),
+        Some(binder) => (binder.mark_shim(), binder.is_implicit()),
         None => fallback,
     }
 }

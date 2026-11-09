@@ -1072,8 +1072,10 @@ fn a_context_written_once_prints_as_one_written_each_time() {
 fn with_role(binder: Binder, role: Role, default: Option<TermId>) -> Binder {
     Binder {
         role,
-        implicit: role == Role::Implicit,
-        default,
+        default: match default {
+            Some(default) => lus_term::term::Default::Given(default),
+            None => lus_term::term::Default::None,
+        },
         ..binder
     }
 }

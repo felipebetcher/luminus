@@ -1029,7 +1029,6 @@ fn ctor_type<'r>(
         .iter()
         .map(|binder| Binder {
             written: Written::Ghost,
-            implicit: true,
             role: Role::Implicit,
             ..*binder
         })

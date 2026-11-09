@@ -556,19 +556,16 @@ impl<'r> Rename<'r> {
         let mut level = depth;
         for binder in open {
             let ty = self.value(cx, level, &binder.ty, rec)?;
-            let default = match &binder.default {
-                Some(default) => Some(self.value(cx, level, default, rec)?),
-                None => None,
-            };
+            let default = binder
+                .default
+                .map(|default| self.value(cx, level, &default, rec))?;
             out.push(Binder {
                 name: binder.name,
                 ty,
                 written: binder.written,
-                implicit: binder.implicit,
                 role: binder.role,
                 key: binder.key,
                 default,
-                default_found: binder.default_found,
                 declared: binder.declared,
             });
             level = Lvl(level.0.saturating_add(1));

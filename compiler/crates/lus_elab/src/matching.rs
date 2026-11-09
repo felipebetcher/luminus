@@ -871,14 +871,11 @@ fn abstract_telescope<'r>(
     let mut here = under;
     for binder in written {
         let (ty, one) = abstract_in(ctx, binder.ty, sought, here, rec)?;
-        let default = match binder.default {
-            Some(default) => {
-                let (default, other) = abstract_in(ctx, default, sought, here, rec)?;
-                changed |= other;
-                Some(default)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let (default, other) = abstract_in(ctx, default, sought, here, rec)?;
+            changed |= other;
+            Ok::<_, ElabError<'r>>(default)
+        })?;
         changed |= one;
         made.push(Binder {
             ty,
@@ -3630,11 +3627,13 @@ impl<'r> Inline<'_, 'r> {
                 return Ok(None);
             };
             let default = match binder.default {
-                Some(default) => match self.term(ctx, default, here, mode, rec)? {
-                    Some(default) => Some(default),
-                    None => return Ok(None),
-                },
-                None => None,
+                lus_term::term::Default::Given(default) => {
+                    match self.term(ctx, default, here, mode, rec)? {
+                        Some(default) => lus_term::term::Default::Given(default),
+                        None => return Ok(None),
+                    }
+                }
+                other => other,
             };
             made.push(Binder {
                 ty,

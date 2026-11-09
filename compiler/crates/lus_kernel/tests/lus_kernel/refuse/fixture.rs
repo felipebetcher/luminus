@@ -1146,9 +1146,9 @@ fn shift_telescope(
     let mut list = list.to_vec();
     for (at, binder) in (0u32..).zip(list.iter_mut()) {
         binder.ty = shift_from(b, binder.ty, by, cutoff + at);
-        binder.default = binder
-            .default
-            .map(|default| shift_from(b, default, by, cutoff + at));
+        if let lus_term::term::Default::Given(default) = &mut binder.default {
+            *default = shift_from(b, *default, by, cutoff + at);
+        }
     }
     let len = list.len() as u32;
     (b.store.add_telescope(&list), len)

@@ -456,7 +456,7 @@ fn telescope_children<S: Terms + ?Sized>(
     let mut at = under;
     for binder in binders {
         out(Child::under(binder.ty, at));
-        if let Some(default) = binder.default {
+        if let Some(default) = binder.default.given() {
             out(Child {
                 term: default,
                 binders: at,

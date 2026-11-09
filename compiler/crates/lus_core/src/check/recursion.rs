@@ -1278,7 +1278,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // A default stands where a call leaves the argument out, under the
             // binders before this one as the type does, and a recursion in it
             // owes its end as one in a body does (`lang.md` 2.3 and 2.8).
-            if let Some(default) = binder.default {
+            if let Some(default) = binder.default.given() {
                 let origin = self.cx.store().origin(default).unwrap_or_default();
                 self.term(default, Tail::No(origin), depth)?;
             }

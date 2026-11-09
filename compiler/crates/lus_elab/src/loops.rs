@@ -2410,13 +2410,10 @@ fn open_binders<'r>(
         let binder = one.binder;
         let ty = ctx.eval_in(&env, binder.ty)?;
         let written = ctx.quote(&ty)?;
-        let default = match binder.default {
-            Some(default) => {
-                let value = ctx.eval_in(&env, default)?;
-                Some(ctx.quote(&value)?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let value = ctx.eval_in(&env, default)?;
+            ctx.quote(&value)
+        })?;
         let level = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
         let binder = binder.with_ty(written).with_default(default);

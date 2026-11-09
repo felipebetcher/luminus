@@ -132,7 +132,7 @@ pub(crate) fn former_terms<S: Terms>(
                 under: at,
                 default: false,
             });
-            if let Some(default) = binder.default {
+            if let Some(default) = binder.default.given() {
                 out.push(FormerTerm::Term {
                     place,
                     term: default,
@@ -414,7 +414,7 @@ pub(crate) fn parts_and_defaults_into<S: Terms>(
     };
     if let Some(id) = telescope {
         for (at, binder) in store.telescope(id)?.iter().enumerate() {
-            if let Some(default) = binder.default {
+            if let Some(default) = binder.default.given() {
                 out.push(Part {
                     term: default,
                     under: u32::try_from(at).ok()?,
@@ -1841,7 +1841,7 @@ impl<S: Terms> Rules<'_, S> {
     /// The default of a binder, walked where the binder's type is: under the
     /// binders before it, which the scope holds.
     fn walk_default(&mut self, binder: &lus_term::term::Binder) -> Result<(), Refusal> {
-        match binder.default {
+        match binder.default.given() {
             Some(default) => self.walk(default, None),
             None => Ok(()),
         }

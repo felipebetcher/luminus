@@ -308,13 +308,10 @@ fn eta<'r>(
             .extend(ctx.cx().region(), values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
         let quoted = ctx.quote(&ty)?;
-        let default = match binder.default {
-            Some(default) => {
-                let value = ctx.eval_in(&env, default)?;
-                Some(ctx.quote(&value)?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let value = ctx.eval_in(&env, default)?;
+            ctx.quote(&value)
+        })?;
         let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
         made.push(binder.with_ty(quoted).with_default(default));
@@ -415,13 +412,10 @@ fn binders<'r>(
         // environment of its own closure; under the lambda they are written
         // again, so that the `Lam` is a term of the context it sits in.
         let written = ctx.quote(&ty)?;
-        let default = match binder.default {
-            Some(default) => {
-                let value = ctx.eval_in(&env, default)?;
-                Some(ctx.quote(&value)?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let value = ctx.eval_in(&env, default)?;
+            ctx.quote(&value)
+        })?;
         let pat = match named.get(at).copied().flatten() {
             Some(pat) => Some(pat),
             None if left_out(binder) => None,

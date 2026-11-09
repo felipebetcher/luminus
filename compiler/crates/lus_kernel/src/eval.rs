@@ -1852,7 +1852,7 @@ pub fn binders<S: Terms>(
     if telescope.implicit_first {
         for binder in &mut all {
             binder.written = Written::Ghost;
-            binder.implicit = true;
+            binder.role = lus_term::term::Role::Implicit;
         }
     }
     if let Some(rest) = telescope.rest {
