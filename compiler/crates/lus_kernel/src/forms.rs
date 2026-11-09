@@ -2153,7 +2153,10 @@ fn field_type<S: Terms>(
             let [cell_ty] = args.as_slice() else {
                 return Err(kernel.refuse(at, Why::Mismatch));
             };
-            if !is_cell_type(kernel, &read, number, cell_ty)? {
+            if !is_cell_type(kernel, &read, number, cell_ty)?
+                && !at_some_values(kernel, &read, number, cell_ty)?
+                && !full_cell(kernel, &read, number, cell_ty)?
+            {
                 return Err(kernel.refuse(at, Why::Mismatch));
             }
             Ok(expected.clone())
@@ -2163,6 +2166,247 @@ fn field_type<S: Terms>(
             ref_to(kernel, cell, at)
         }
     }
+}
+
+/// True when field `number` mentions erased entries only and `cell_ty` is
+/// its type at some values of them (`lang.md` 2.10): the address of the
+/// field is at the values an access to the record states, and a type that
+/// writes the address names them in `cell_ty`. The checker writes `At` with
+/// the values where it has them; this reads them for an address a view
+/// gave, which carries none. The values are read off
+/// `cell_ty` first-order by [`bind_erased`], then the field's type at them
+/// is compared by conversion.
+fn at_some_values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    read: &Record,
+    number: usize,
+    cell_ty: &Value,
+) -> Result<bool, Refusal> {
+    let (Some(mentioned), Some((_, field_ty))) = (read.mentions.get(number), read.vars.get(number))
+    else {
+        return Ok(false);
+    };
+    let mut erased = BTreeSet::new();
+    for slot in mentioned {
+        let zero = match slot {
+            Slot::Out(_) => true,
+            Slot::Field(field) => read.classes.get(*field) == Some(&Class::Zero),
+        };
+        let lvl = read.slot(*slot).and_then(|(var, _)| level_of(var));
+        match (zero, lvl) {
+            (true, Some(lvl)) => {
+                erased.insert(lvl);
+            }
+            _ => return Ok(false),
+        }
+    }
+    if erased.is_empty() {
+        return Ok(false);
+    }
+    let depth = read.depth();
+    let mut values = BTreeMap::new();
+    if !bind_erased(kernel, depth, field_ty, cell_ty, &erased, &mut values)? {
+        return Ok(false);
+    }
+    let at_values = eval::substitute(kernel, field_ty, &values)?;
+    conv(kernel, depth, &at_values, cell_ty)
+}
+
+/// True when the cell of field `number` is of a some-type and `cell_ty` is
+/// its full type at some values of what it leaves out (`lang.md` 2.10): the
+/// address of the field at the full type an empty cell of it was taken to,
+/// or a view states. Read as [`full_address`] reads it.
+fn full_cell<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    read: &Record,
+    number: usize,
+    cell_ty: &Value,
+) -> Result<bool, Refusal> {
+    let (Some((_, field_ty)), Some(mentioned)) = (read.vars.get(number), read.mentions.get(number))
+    else {
+        return Ok(false);
+    };
+    if !mentioned.is_empty() {
+        return Ok(false);
+    }
+    let pointed = whnf(kernel, field_ty)?;
+    let ValueKind::TupleTy(telescope, None) = pointed.kind() else {
+        return Ok(false);
+    };
+    let telescope = telescope.clone();
+    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+    let Some((last, left)) = some_type(kernel, &telescope, &list) else {
+        return Ok(false);
+    };
+    let (last, count_left) = (*last, left.len());
+    let depth = read.depth();
+    let vars = fresh(depth, count_left);
+    let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
+    let erased: BTreeSet<Lvl> = vars.iter().filter_map(level_of).collect();
+    let under = Lvl(depth.0.saturating_add(count(count_left)));
+    let mut values = BTreeMap::new();
+    if !bind_erased(kernel, under, &value_ty, cell_ty, &erased, &mut values)? {
+        return Ok(false);
+    }
+    let at_values = eval::substitute(kernel, &value_ty, &values)?;
+    conv(kernel, under, &at_values, cell_ty)
+}
+
+/// Binds the variables of `vars` in `pattern` so that it is `target`, read
+/// first-order: a variable of `vars` takes what stands at its place, the
+/// same head on both sides is read argument by argument, and anything else
+/// is compared by conversion once what is bound is put in.
+fn bind_erased<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    pattern: &Value,
+    target: &Value,
+    vars: &BTreeSet<Lvl>,
+    out: &mut BTreeMap<Lvl, Value>,
+) -> Result<bool, Refusal> {
+    if let Some(lvl) = level_of(pattern).filter(|lvl| vars.contains(lvl)) {
+        return match out.get(&lvl).cloned() {
+            Some(bound) => conv(kernel, depth, &bound, target),
+            None => {
+                out.insert(lvl, target.clone());
+                Ok(true)
+            }
+        };
+    }
+    let pairs: Option<Vec<(Value, Value)>> = match (pattern.kind(), target.kind()) {
+        (ValueKind::Global(a, left, ..), ValueKind::Global(b, right, ..)) if a == b => {
+            spine_pairs(left, right)
+        }
+        (ValueKind::Var(a, left), ValueKind::Var(b, right)) if a == b => spine_pairs(left, right),
+        (ValueKind::TypeCon(a, left, ..), ValueKind::TypeCon(b, right, ..)) if a == b => {
+            Some(left.iter().cloned().zip(right.iter().cloned()).collect())
+        }
+        (ValueKind::Ctor(a, left, ..), ValueKind::Ctor(b, right, ..)) if a == b => {
+            Some(left.iter().cloned().zip(right.iter().cloned()).collect())
+        }
+        // A tuple is read entry by entry: the arguments of a task are one
+        // (`lang.md` 2.10, 4.11).
+        (ValueKind::Tuple(left), ValueKind::Tuple(right)) if left.len() == right.len() => {
+            Some(left.iter().cloned().zip(right.iter().cloned()).collect())
+        }
+        // An array is read by its element and its length: the length of a
+        // buffer is the erased field its address names (`lang.md` 2.10).
+        (ValueKind::Array(elem, len), ValueKind::Array(other, count)) => Some(vec![
+            (elem.clone(), other.clone()),
+            (len.clone(), count.clone()),
+        ]),
+        _ => None,
+    };
+    if let Some(pairs) = pairs {
+        for (left, right) in &pairs {
+            if !bind_erased(kernel, depth, left, right, vars, out)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let put = eval::substitute(kernel, pattern, out)?;
+    if conv(kernel, depth, &put, target)? {
+        return Ok(true);
+    }
+    // The two may meet only once a definition is unfolded on one side.
+    let (opened, reached) = (whnf(kernel, pattern)?, whnf(kernel, target)?);
+    let moved = !std::ptr::eq(opened.kind(), pattern.kind())
+        || !std::ptr::eq(reached.kind(), target.kind());
+    if moved && same_head(&opened, &reached) {
+        return bind_erased(kernel, depth, &opened, &reached, vars, out);
+    }
+    Ok(false)
+}
+
+/// Whether two values have one head that [`bind_erased`] reads argument by
+/// argument.
+fn same_head(one: &Value, other: &Value) -> bool {
+    match (one.kind(), other.kind()) {
+        (ValueKind::Global(a, ..), ValueKind::Global(b, ..)) => a == b,
+        (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
+        (ValueKind::TypeCon(a, ..), ValueKind::TypeCon(b, ..)) => a == b,
+        (ValueKind::Ctor(a, ..), ValueKind::Ctor(b, ..)) => a == b,
+        _ => false,
+    }
+}
+
+/// The arguments of two spines side by side, where both are calls of the
+/// same lengths and projections of the same fields; `None` otherwise.
+fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
+    if left.len() != right.len() {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    for (one, other) in left.iter().zip(right) {
+        match (one, other) {
+            (Elim::App(xs), Elim::App(ys)) if xs.len() == ys.len() => {
+                pairs.extend(xs.iter().cloned().zip(ys.iter().cloned()));
+            }
+            (Elim::Proj(x), Elim::Proj(y)) if x == y => {}
+            _ => return None,
+        }
+    }
+    Some(pairs)
+}
+
+/// True where `expected` is `Pointer(F(p))`, the type of `term` is `Pointer(S)` of
+/// a some-type `S`, and `F(p)` is the value of `S` at some values of the
+/// parameters it leaves out (`lang.md` 2.10). It is the address of a cell of
+/// `S` in the type of a token at the full type, which `Empty` or a view made:
+/// the token says which values, and the address is one number at each. The
+/// values are read off `F(p)` by [`bind_erased`], and the type at them is
+/// compared by conversion.
+///
+/// # Cost
+///
+/// One typing of `term`, a few `whnf`, one first-order walk of the type of
+/// the value against `F(p)`, and one conversion.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`, for an argument that stands erased.
+pub(crate) fn full_address<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    let reference = kernel.signature.builtins().global(Known::MemoryPointer);
+    let Some(wanted) = arguments(kernel, expected, reference, 1)? else {
+        return Ok(false);
+    };
+    let [wanted] = wanted.as_slice() else {
+        return Ok(false);
+    };
+    let found = type_of(kernel, cx, term)?;
+    let Some(pointed) = arguments(kernel, &found, reference, 1)? else {
+        return Ok(false);
+    };
+    let [pointed] = pointed.as_slice() else {
+        return Ok(false);
+    };
+    let pointed = whnf(kernel, pointed)?;
+    let ValueKind::TupleTy(telescope, None) = pointed.kind() else {
+        return Ok(false);
+    };
+    let telescope = telescope.clone();
+    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+    let Some((last, left)) = some_type(kernel, &telescope, &list) else {
+        return Ok(false);
+    };
+    let (last, count_left) = (*last, left.len());
+    let depth = cx.depth();
+    let vars = fresh(depth, count_left);
+    let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
+    let erased: BTreeSet<Lvl> = vars.iter().filter_map(level_of).collect();
+    let under = Lvl(depth.0.saturating_add(count(count_left)));
+    let mut values = BTreeMap::new();
+    if !bind_erased(kernel, under, &value_ty, wanted, &erased, &mut values)? {
+        return Ok(false);
+    }
+    let at_values = eval::substitute(kernel, &value_ty, &values)?;
+    conv(kernel, under, &at_values, wanted)
 }
 
 /// The type of a view (`lang.md` 2.10, 3.4): an address of a cell of a

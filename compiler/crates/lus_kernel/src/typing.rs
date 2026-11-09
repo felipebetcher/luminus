@@ -2921,7 +2921,21 @@ fn app_type<S: Terms>(
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
             }
-            None => check(kernel, &arg_cx, arg, &expected)?,
+            None => {
+                let checked = check(kernel, &arg_cx, arg, &expected);
+                // Where it stands erased, in the type of a token or of a
+                // fact stated of one, the address of a cell of a some-type
+                // stands at the full type a view took it to (`lang.md`
+                // 2.10). The checker writes `At` with the values everywhere
+                // else; a view does not carry them yet, so they are read off
+                // the type here.
+                if checked.is_err()
+                    && !(arg_cx.position() == Position::Erased
+                        && forms::full_address(kernel, &arg_cx, arg, &expected)?)
+                {
+                    checked?;
+                }
+            }
         }
         // What a key is given in code that runs is closed, and computed as
         // `constant` is: a value form, or a `constant` that carries one
