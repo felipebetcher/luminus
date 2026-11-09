@@ -495,8 +495,14 @@ recursion it refuses is given a fuel, the context goes back to a checkpoint
 taken before the statement, and the statement is elaborated again, until the
 check refuses nothing new. The fuel of a measure `m` is `Accessible(Natural, NaturalLess, m)`,
 started at `every_natural_is_accessible(m)`. `measure_search` tries a fixed list of candidates
-and takes the first that goes down at every self call. No candidate is
-LUS5005.
+and takes the first that goes down at every self call. When none does, it
+fills a table, lazily, of each candidate at each call: goes down (the
+decrease hole of that call alone, under the candidate) or stays (its two
+sides convert), and picks columns greedily as GuessLex does. An order of two
+or more is kept by its candidates' places, and the statement is elaborated
+again; that attempt's `measure_search::begin` makes the measure over the
+order (`measure::ordered`) and solves its unknown at once. No candidate and
+no order is LUS5005.
 
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,

@@ -1,0 +1,33 @@
+// No one measure goes down at every call here, so the checker finds an order
+// of them (lang.md 2.14): at each call the measures before the one that goes
+// down stay, and the fuel is over the nested pairs of the order. In `pairs`
+// either `m` goes down and `n` starts again, or `m` stays and `n` goes down.
+// `three` needs three measures, `natural(a)`, `natural(b)` and `natural(c)`.
+// The holes: each call owes a `Lexicographic`, decided as the case that
+// holds, whose measure that goes down needs the refutation of `== 0` (lang.md
+// 3.1), and the first fuel owes `Objective` of each measure.
+
+public pairs = function (start: u64) -> u64 {
+    loop (m: u64 = start, n: u64 = start) {
+        .No(refutation = m_moves) = m == 0 else {
+            .Yes { n }
+        };
+        .No(refutation = n_moves) = n == 0 else {
+            .Yes { self(m = m - 1, n = start) }
+        };
+        self(m, n = n - 1)
+    }
+};
+
+public three = function (a: u64, b: u64, c: u64) -> u64 {
+    .No(refutation = a_moves) = a == 0 else {
+        .Yes { c }
+    };
+    .No(refutation = b_moves) = b == 0 else {
+        .Yes { self(a = a - 1, b = 7, c = 9) }
+    };
+    .No(refutation = c_moves) = c == 0 else {
+        .Yes { self(a, b = b - 1, c = 9) }
+    };
+    self(a, b, c = c - 1)
+};

@@ -153,6 +153,7 @@ std/prelude.lus
   Lexicographic: erased
   lexicographic_accessible: erased
   lexicographic_pairs_are_accessible: erased
+  natural_first_pairs_are_accessible: erased
   List: erased
   length: erased
   append: erased

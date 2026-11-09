@@ -1408,6 +1408,13 @@ pub struct Ctx<'s, 'r> {
     /// each: they are elaborated with a fuel the checker makes
     /// (`lang.md` 2.14).
     fuelled: BTreeMap<SourceExpr, ()>,
+    /// The order of measures the search found for a recursion of the
+    /// statement that no one measure proves, by the expression that writes
+    /// it: the places of its candidates, the first counting most
+    /// (`lang.md` 2.14). It holds for every attempt at the statement.
+    orders: BTreeMap<SourceExpr, Vec<u32>>,
+    /// Whether the last attempt found an order no attempt before it had.
+    new_order: bool,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1661,6 +1668,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
+            orders: BTreeMap::new(),
+            new_order: false,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1807,6 +1816,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
+            orders: self.orders,
+            new_order: self.new_order,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -6300,6 +6311,54 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.fuelled.contains_key(&self.written(expr))
     }
 
+    /// The order of measures an earlier attempt at the statement found for
+    /// the recursion this expression writes, when no one measure proves it
+    /// (`lang.md` 2.14).
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map: logarithmic in the orders.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::begin`.
+    pub(crate) fn order_of(&self, expr: ExprId) -> Option<Vec<u32>> {
+        self.orders.get(&self.written(expr)).cloned()
+    }
+
+    /// Keeps the order of measures found for the recursion written at
+    /// `origin`, for the attempts at the statement that follow.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::choose`.
+    pub(crate) fn set_order(&mut self, origin: Origin, order: Vec<u32>) {
+        if let Some(site) = self.written_at(origin) {
+            self.orders.insert(site, order);
+            self.new_order = true;
+        }
+    }
+
+    /// Whether the last attempt found an order of measures, which the
+    /// statement is elaborated again with; and forgets that it did.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::attempts_short`.
+    pub(crate) fn take_new_order(&mut self) -> bool {
+        std::mem::take(&mut self.new_order)
+    }
+
+    /// Forgets the orders of the statement that ended.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::until_it_ends`.
+    pub(crate) fn clear_orders(&mut self) {
+        self.orders.clear();
+        self.new_order = false;
+    }
+
     /// The expression an origin was made for, when it was made for one. It is
     /// what names a `loop` or a function across a rewind, which hands the
     /// origins out again.
@@ -6412,6 +6471,56 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .reporting(*reports_holes)
         .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
+    }
+
+    /// Whether the two sides of the decrease a site owes are one value by
+    /// conversion: the measure the unknown of the search holds stays at that
+    /// call (`lang.md` 2.14). A site whose goal is no `NaturalLess` stays
+    /// nowhere.
+    ///
+    /// # Cost
+    ///
+    /// The goal opened under fresh variables, its head read
+    /// ([`lus_core::arith::goal::goal_head`]), and one conversion.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::column`.
+    pub(crate) fn site_sides_convert(&mut self, site: usize) -> Elab<'r, bool> {
+        use lus_core::arith::goal::{Head, Order, goal_head};
+        let Some((meta, arity)) = self
+            .hole_sites()
+            .get(site)
+            .and_then(|site| site.meta.map(|meta| (meta, site.arity)))
+        else {
+            return Ok(false);
+        };
+        if self.cx.metas().is_solved(meta) {
+            return Ok(false);
+        }
+        let ty = lus_core::meta::closed_type(&mut self.cx, meta)?;
+        let goal = match arity.0 {
+            0 => ty,
+            count => {
+                let Value::Pi(closure, _) = self.force(&ty)? else {
+                    return Ok(false);
+                };
+                let fresh: Vec<Value<'r>> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+                self.close(&closure, &fresh)?
+            }
+        };
+        let Head::Order(Order::NaturalLess, small, big) = goal_head(&self.cx, &goal)? else {
+            return Ok(false);
+        };
+        let at = lus_core::conv::ConvAt {
+            depth: arity,
+            mode: lus_core::conv::ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let Ctx { cx, levels, .. } = self;
+        let found =
+            lus_core::conv::convert(cx, levels, at, &small, &big, &mut lus_core::conv::NoSolving)?;
+        Ok(found.is_equal())
     }
 
     /// The solution a metavariable made here takes to stand for a value of

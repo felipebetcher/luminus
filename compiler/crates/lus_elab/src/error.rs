@@ -662,7 +662,9 @@ pub fn cannot_prove_that_it_ends<'r>(
     let measures = match tried.len() {
         0 => "the list of measures gives no candidate".to_string(),
         1 => "the one candidate measure does not go down at every call".to_string(),
-        count => format!("none of the {count} candidate measures goes down at every call"),
+        count => format!(
+            "none of the {count} candidate measures goes down at every call, nor any order of them"
+        ),
     };
     let message = format!("no {what} goes down structurally, and {measures}");
     let mut made = Diagnostic::new(codes::CANNOT_PROVE_THAT_IT_ENDS, loc, message)
