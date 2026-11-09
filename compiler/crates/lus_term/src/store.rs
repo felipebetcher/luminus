@@ -2211,7 +2211,14 @@ fn stored_hash(hashes: &[u64], id: TermId) -> u64 {
 
 /// Puts `items` at the end of `side` as neighbours and gives the run they now
 /// occupy.
+///
+/// An empty run is [`Range::empty`] wherever the side list stands: two
+/// nodes that hold no items are then equal as values, as they are as terms,
+/// whatever the run made before them.
 fn append<T: Copy>(side: &mut Vec<T>, items: &[T]) -> Range<T> {
+    if items.is_empty() {
+        return Range::empty();
+    }
     let start = count(side.len());
     side.extend_from_slice(items);
     Range::new(start, count(items.len()))
