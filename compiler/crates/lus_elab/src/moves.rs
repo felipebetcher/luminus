@@ -6909,6 +6909,100 @@ fn address_under<'r>(
     })
 }
 
+/// LUS4018 for a request at a narrower cell, `retype(U, at)`, where
+/// `bytes.lus` is not in the program: the read goes through the bytes of the
+/// cell, and the moves and laws that take it there are of that module
+/// (`lang.md` 2.10). `None` for any other address.
+fn narrower_with_no_bytes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Kind<'r>>> {
+    let Some(retype) = ctx.cx().signature().builtins().global(Known::MemoryRetype) else {
+        return Ok(None);
+    };
+    let written = crate::address::written(ctx, at)?;
+    let Some((id, args)) = call_of(ctx, &written)? else {
+        return Ok(None);
+    };
+    let [cell, small, ..] = args.as_slice() else {
+        return Ok(None);
+    };
+    if id != retype || crate::call::converts_as_is(ctx, cell, small)? {
+        return Ok(None);
+    }
+    let place = address_text(ctx, at);
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::NO_ACCESS_HERE,
+            ctx.loc(origin),
+            format!(
+                "`{place}` is a narrower cell of a cell held: it is read through the bytes of that cell, by the moves of `bytes.lus`, which this program does not bring into scope: write `bytes = std.bytes;`"
+            ),
+        )
+        .with_data("address", Data::str(place)),
+    ))
+}
+
+/// A cell at `retype(U, at)`, where `at` is the address of a cell of
+/// another type `T` that `U` is no larger than: the first `size(U)` bytes of
+/// that cell, taken as a cell of `U` (`lang.md` 2.10). C reads a narrower
+/// integer out of a wider one so, through a union or `memcpy`.
+pub(crate) struct Narrow<'r> {
+    /// `T`, the type of the cell.
+    pub cell: Value<'r>,
+    /// The address of the cell of `T`.
+    pub inner: Value<'r>,
+    /// The range of its first `size(U)` bytes.
+    pub raw: Value<'r>,
+    /// The arguments of `retype` as written: `T`, `U`, the address and `fits`.
+    pub args: [Value<'r>; 4],
+}
+
+/// The [`Narrow`] an address is, read as it is written. `None` for any other
+/// address, and for a `retype` to the same type, which is the address itself.
+pub(crate) fn narrow_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Narrow<'r>>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(retype), Some(law), Some(value_at)) = (
+        builtins.global(Known::MemoryRetype),
+        builtins.global(Known::BytesPrefixIsRetype),
+        builtins.global(Known::BytesValueAt),
+    ) else {
+        return Ok(None);
+    };
+    let written = crate::address::written(ctx, at)?;
+    let Some((id, args)) = call_of(ctx, &written)? else {
+        return Ok(None);
+    };
+    let [cell, small, inner, fits] = args.as_slice() else {
+        return Ok(None);
+    };
+    if id != retype || crate::call::converts_as_is(ctx, cell, small)? {
+        return Ok(None);
+    }
+    // The range is read off the law: `value_at(U, raw) == retype(U, at)`.
+    let (_, said) = stated(ctx, Some(law), &[*cell, *small, *inner, *fits], origin)?;
+    let Value::TypeCon(_, sides, ..) = ctx.force(&said)? else {
+        return Ok(None);
+    };
+    let Some(left) = sides.get(1).copied() else {
+        return Ok(None);
+    };
+    let Some((_, raw)) = address_under(ctx, Some(value_at), &left)? else {
+        return Ok(None);
+    };
+    Ok(Some(Narrow {
+        cell: *cell,
+        inner: *inner,
+        raw,
+        args: [*cell, *small, *inner, *fits],
+    }))
+}
+
 /// The bytes a cell at `value_at(raw)` stands over: `raw`.
 pub fn bytes_under<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let value_at = ctx.cx().signature().builtins().global(Known::BytesValueAt);
@@ -6971,7 +7065,7 @@ pub fn bytes_move<'r>(
         builtins.global(Known::MemoryAccess),
         builtins.global(Known::BytesBytesOf),
     ) else {
-        return Ok(None);
+        return narrower_with_no_bytes(ctx, at, origin);
     };
     let asked = inside(ctx, at)?;
     let mut tokens = Vec::new();
@@ -6988,6 +7082,34 @@ pub fn bytes_move<'r>(
     }
     if let Some(kind) = cell_over_bytes(ctx, at, &asked, &None, held)? {
         return Ok(Some(kind));
+    }
+    // A narrower cell of a cell held: the cell is taken as its bytes, the
+    // first of them are cut off, and they are taken as the cell asked
+    // (`lang.md` 2.10).
+    if let Some(narrow) = narrow_of(ctx, at, origin)? {
+        let bytes = crate::memory::applied(ctx, bytes_of, vec![narrow.cell, narrow.inner])?;
+        for (token, address, ..) in &tokens {
+            if crate::call::converts_as_is(ctx, address, &narrow.raw)? {
+                return Ok(Some(Kind::AsValue {
+                    token: Token::of(token),
+                    cell: narrow.args[1],
+                    to: Some(*at),
+                    raw: None,
+                }));
+            }
+        }
+        for (token, address, ..) in &tokens {
+            if crate::call::converts_as_is(ctx, address, &narrow.inner)? {
+                return Ok(Some(Kind::AsBytes {
+                    token: Token::of(token),
+                }));
+            }
+        }
+        for (_, address, ..) in &tokens {
+            if crate::call::converts_as_is(ctx, address, &bytes)? {
+                return array_move(ctx, Taken::Access, &narrow.raw, held, origin);
+            }
+        }
     }
     if let Some((_, of)) = address_under(ctx, Some(bytes_of), &asked.root)? {
         // The bytes, or pieces of them, are held already: what is asked of
@@ -7122,9 +7244,14 @@ fn cell_over_bytes<'r>(
             let Some(address) = args.get(1) else {
                 continue;
             };
-            let Some((_, raw)) = address_under(ctx, builtins.global(Known::BytesValueAt), address)?
-            else {
-                continue;
+            // A narrower cell stands over the first bytes of its cell
+            // (`lang.md` 2.10).
+            let raw = match address_under(ctx, builtins.global(Known::BytesValueAt), address)? {
+                Some((_, raw)) => raw,
+                None => match narrow_of(ctx, address, Origin::CHECKER)? {
+                    Some(narrow) => narrow.raw,
+                    None => continue,
+                },
             };
             // The request is answered by this very cell, by a cut or as
             // it is: nothing goes through the bytes.
@@ -7416,19 +7543,35 @@ fn as_bytes<'r>(
                     Some(&labels),
                     &mut |ctx, levels| {
                         // The bytes of the cell over some bytes are those
-                        // bytes: bytes_of(value_at(raw)) is raw.
-                        let (Some((over, raw)), [given]) = (
-                            address_under(ctx, builtins.global(Known::BytesValueAt), at)?,
-                            levels.as_slice(),
-                        ) else {
+                        // bytes: bytes_of(value_at(raw)) is raw, and the
+                        // bytes of a narrower cell the first bytes of its cell.
+                        let [given] = levels.as_slice() else {
                             return body(ctx);
                         };
-                        let law = stated(
-                            ctx,
-                            builtins.global(Known::BytesBytesOfValueAtIsItself),
-                            &[over, raw],
-                            origin,
-                        )?;
+                        let (law, raw) = match (
+                            address_under(ctx, builtins.global(Known::BytesValueAt), at)?,
+                            narrow_of(ctx, at, origin)?,
+                        ) {
+                            (Some((over, raw)), _) => (
+                                stated(
+                                    ctx,
+                                    builtins.global(Known::BytesBytesOfValueAtIsItself),
+                                    &[over, raw],
+                                    origin,
+                                )?,
+                                raw,
+                            ),
+                            (None, Some(narrow)) => (
+                                stated(
+                                    ctx,
+                                    builtins.global(Known::BytesBytesOfRetypeIsPrefix),
+                                    &narrow.args,
+                                    origin,
+                                )?,
+                                narrow.raw,
+                            ),
+                            (None, None) => return body(ctx),
+                        };
                         let given_term = crate::memory::var(ctx, *given, origin)?;
                         let given_ty = local_type(ctx, *given)?;
                         let Some(cast) = cast_token(
@@ -7441,6 +7584,25 @@ fn as_bytes<'r>(
                         )?
                         else {
                             return Err(made.error());
+                        };
+                        // A narrower cell that holds the value its bytes were read
+                        // as gives those bytes back (`lang.md` 2.10).
+                        let cast = match narrow_of(ctx, at, origin)? {
+                            Some(_) => match (
+                                bytes_read_back(ctx, content, origin)?,
+                                block_in(ctx, &cast.1)?,
+                            ) {
+                                (Some((bytes, proof)), Some(whole)) => {
+                                    let Some(term) =
+                                        cast_cells(ctx, origin, cast.0, &whole, &bytes, proof)?
+                                    else {
+                                        return Err(made.error());
+                                    };
+                                    (term, with_cells(ctx, &whole, &bytes)?)
+                                }
+                                _ => cast,
+                            },
+                            None => cast,
                         };
                         crate::tokens::used_by_kept(ctx, given_term, loc, "as_bytes");
                         let text = address_text(ctx, &raw);
@@ -7485,6 +7647,70 @@ fn as_bytes<'r>(
     )
 }
 
+/// Where `content` is `.Initialized(from_bytes(valid))`, the bytes `valid`
+/// is of and the proof that the bytes of that value are they: the law
+/// `bytes_of_valid_value`, which owes that no byte of the layout is free.
+fn bytes_read_back<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    content: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<(Value<'r>, TermId)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(from_bytes), Some(law)) = (
+        builtins.global(Known::BytesFromBytes),
+        builtins.global(Known::BytesBytesOfValidValue),
+    ) else {
+        return Ok(None);
+    };
+    let Some(item) = held_value(ctx, content)? else {
+        return Ok(None);
+    };
+    // `from_bytes(valid)` as written, or `valid.value`, what it unfolds to.
+    let (bytes, valid) = match call_of(ctx, &item)? {
+        Some((id, args)) if id == from_bytes => match args.as_slice() {
+            [_, bytes, valid] => (*bytes, *valid),
+            _ => return Ok(None),
+        },
+        _ => match ctx.force(&item)? {
+            Value::Rigid(head, spine)
+                if matches!(spine.as_slice(), [lus_core::value::Elim::Proj(0, _)]) =>
+            {
+                let record = Value::Rigid(head, lus_core::value::Spine::new());
+                let Some(valid_ty) = ctx.cx().signature().builtins().type_con(Known::BytesValid)
+                else {
+                    return Ok(None);
+                };
+                let record_ty = type_of(ctx, &record)?;
+                match ctx.force(&record_ty)? {
+                    Value::TypeCon(id, args, ..) if id == valid_ty => match args.as_ref() {
+                        [_, bytes] => (*bytes, record),
+                        _ => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        },
+    };
+    let (bytes, valid) = (&bytes, &valid);
+    let valid_ty = type_of(ctx, valid)?;
+    let term = ctx.quote(valid)?;
+    let floor = ctx.request_floor();
+    let called = match crate::call::apply_named(
+        ctx,
+        law,
+        &[("valid", Entry::Term(term, valid_ty))],
+        origin,
+        "bytes_of_valid_value",
+    ) {
+        Ok(called) => called,
+        // A layout with a free byte: the bytes are not given back.
+        Err(_) => return Ok(None),
+    };
+    crate::tokens::settle_statement(ctx, floor)?;
+    Ok(Some((*bytes, called.term)))
+}
+
 /// The access to bytes as the access to a cell of `cell` over them, around
 /// what `body` makes: `as_uninitialized` of `bytes.lus` where the bytes are all
 /// `.Uninitialized`, and `as_value` where they are not, which owes that they are
@@ -7494,6 +7720,63 @@ fn as_bytes<'r>(
 /// Each owes that the address is aligned for it (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
 /// access is brought to that address by the law `value_at_of_bytes_is_itself`.
 fn as_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    token: &Token,
+    (cell, to, asked_raw): (&Value<'r>, Option<&Value<'r>>, Option<&Value<'r>>),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
+    // The first bytes of a cell taken as a narrower cell are at the address
+    // of the cell: the fact is stated first, and the arithmetic reads from
+    // it that they are aligned for the narrower type (`lang.md` 2.10).
+    if let Some(to) = to
+        && let Some(narrow) = narrow_of(ctx, to, made.at)?
+    {
+        // The proof that the bytes are a value of the narrower type is
+        // bound by a name: the cell holds `from_bytes` of it, and the way back
+        // reads from it that the bytes of that value are those bytes.
+        let (_, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, made.at)?;
+        let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
+        let content = match access {
+            Some(access) => {
+                arguments_of(ctx, &ty, access, 4)?.and_then(|args| args.get(2).copied())
+            }
+            None => None,
+        };
+        let valid = match content {
+            Some(content) => owed_valid(ctx, cell, &content, made.at)?,
+            None => None,
+        };
+        let args = narrow.args;
+        let mut with_address = |ctx: &mut Ctx<'_, 'r>| -> Elab<'r, TermId> {
+            let law = ctx
+                .cx()
+                .signature()
+                .builtins()
+                .global(Known::BytesAddressOfPrefixIsAddress);
+            let fact = stated(ctx, law, &args, made.at)?;
+            with_fact(ctx, fact, made.at, &mut |ctx| {
+                as_value_at(
+                    ctx,
+                    made,
+                    token,
+                    (cell, Some(to), asked_raw),
+                    expected,
+                    &mut *body,
+                )
+            })
+        };
+        return match valid {
+            Some(Entry::Term(term, ty)) => with_fact(ctx, (term, ty), made.at, &mut with_address),
+            _ => with_address(ctx),
+        };
+    }
+    as_value_at(ctx, made, token, (cell, to, asked_raw), expected, body)
+}
+
+/// [`as_value`], with the facts it needs in scope.
+fn as_value_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
     token: &Token,
@@ -7622,13 +7905,22 @@ fn as_value<'r>(
                 changed = true;
             }
             if let Some(to) = to {
-                // value_at(bytes_of(at)) is at.
-                let law = stated(
-                    ctx,
-                    builtins.global(Known::BytesValueAtOfBytesIsItself),
-                    &[*cell, *to],
-                    origin,
-                )?;
+                // value_at(bytes_of(at)) is at, and the cell over the first
+                // bytes of a cell is the narrower cell at it.
+                let law = match narrow_of(ctx, to, origin)? {
+                    Some(narrow) => stated(
+                        ctx,
+                        builtins.global(Known::BytesPrefixIsRetype),
+                        &narrow.args,
+                        origin,
+                    )?,
+                    None => stated(
+                        ctx,
+                        builtins.global(Known::BytesValueAtOfBytesIsItself),
+                        &[*cell, *to],
+                        origin,
+                    )?,
+                };
                 let Some(cast) = cast_token(
                     ctx,
                     origin,

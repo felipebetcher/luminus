@@ -1,0 +1,12 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+// The low half of an address: its bytes are pieces of the address, which no
+// integer is.
+low_of_address = function (at: Pointer(Pointer(u64)), p: ghost Pointer(u64), access: Access(at, p) = _)
+    -> (got: u32, access: Access(at, p) = _) {
+    half = memory.retype(U = u32, at);
+    (got) = memory.read(at = half);
+    (got)
+};

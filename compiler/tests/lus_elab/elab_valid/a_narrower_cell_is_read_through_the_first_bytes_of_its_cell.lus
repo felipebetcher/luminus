@@ -1,0 +1,12 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+// The low half of the word in the cell, read through the cell at u32. The
+// cell is given back as it was.
+low = function (at: Pointer(u64), v: ghost u64, access: Access(at, v) = _)
+    -> (got: u32, access: Access(at, v) = _) {
+    half = memory.retype(U = u32, at);
+    (got) = memory.read(at = half);
+    (got)
+};

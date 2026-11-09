@@ -1,0 +1,12 @@
+(Pointer, Access, Part) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+// The same at any part of the cell: a reader that holds a half reads the low
+// half of the word.
+low_shared = function (at: Pointer(u64), v: ghost u64, q: Part, access: Access(at, v, part = q) = _)
+    -> (got: u32, access: Access(at, v, part = q) = _) {
+    half = memory.retype(U = u32, at);
+    (got) = memory.read(at = half);
+    (got)
+};
