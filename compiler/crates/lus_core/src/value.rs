@@ -976,6 +976,13 @@ struct Renaming<'r> {
     mark: Option<LevelId>,
 }
 
+/// A renaming of levels as [`Env::level_renaming`] gives it: each own level
+/// at its level, and the inner levels with the level that marks them.
+pub type LevelReading<'r> = (
+    std::collections::BTreeMap<LevelId, LevelId>,
+    Option<(&'r [LevelId], LevelId)>,
+);
+
 /// What one block holds.
 #[derive(Clone, Copy)]
 enum Held<'r> {
@@ -1245,14 +1252,10 @@ impl<'r> Env<'r> {
     /// reads one.
     pub fn stands_at(&self, cx: &crate::eval::Cx<'r>, level: LevelId) -> LevelId {
         let Some(renaming) = self.first().and_then(|first| first.levels) else {
-            debug_trace_level(level);
             return level;
         };
         let renaming = renaming.get();
         if let Ok(at) = renaming.own.as_slice().binary_search(&level) {
-            if at >= renaming.to.as_slice().len() {
-                debug_trace_empty(u32::MAX - 2);
-            }
             return renaming.to.as_slice().get(at).copied().unwrap_or(level);
         }
         match renaming.mark {
@@ -1275,7 +1278,7 @@ impl<'r> Env<'r> {
         let Some(levels) = self.first().and_then(|first| first.levels) else {
             return Env::empty();
         };
-        if self.len() == 0 {
+        if self.is_empty() {
             return *self;
         }
         Env(Some(region.alloc(Node {
@@ -1297,12 +1300,7 @@ impl<'r> Env<'r> {
     /// # Cost
     ///
     /// Linear in the own levels of the renaming.
-    pub fn level_renaming(
-        &self,
-    ) -> Option<(
-        std::collections::BTreeMap<LevelId, LevelId>,
-        Option<(&'r [LevelId], LevelId)>,
-    )> {
+    pub fn level_renaming(&self) -> Option<LevelReading<'r>> {
         let renaming = self.first().and_then(|first| first.levels)?.get();
         let map = renaming
             .own
@@ -2142,45 +2140,4 @@ mod tests {
         assert_eq!(lazy.get(&cx, 0).err(), Some(CoreError::BadId));
         assert!(lazy.peek(&cx).is_none());
     }
-}
-
-/// DEBUG: a backtrace where a sort at the level `LUS_TRACE_LEVEL` names is
-/// read with no renaming, the first few times.
-pub fn debug_trace_level(level: LevelId) {
-    thread_local! {
-        static SEEN: std::cell::Cell<(Option<u32>, u32)> = const { std::cell::Cell::new((None, 0)) };
-    }
-    SEEN.with(|seen| {
-        let (wanted, count) = seen.get();
-        let wanted = match wanted {
-            Some(wanted) => wanted,
-            None => {
-                let wanted = std::env::var("LUS_TRACE_LEVEL")
-                    .ok()
-                    .and_then(|text| text.parse().ok())
-                    .unwrap_or(u32::MAX);
-                seen.set((Some(wanted), count));
-                wanted
-            }
-        };
-        let closed = crate::level::DEBUG_OWNED.with(|owned| owned.borrow().0.contains(&level));
-        if level.index() == wanted && closed && count < 400 {
-            seen.set((Some(wanted), count + 1));
-            eprintln!("LUSLEVELREAD {} {}", level.index(), std::backtrace::Backtrace::force_capture());
-        }
-    });
-}
-
-/// DEBUG: a backtrace where a global with a closed context is read at no
-/// instance, the first few times.
-pub fn debug_trace_empty(id: u32) {
-    thread_local! {
-        static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    }
-    COUNT.with(|count| {
-        if count.get() < 300 {
-            count.set(count.get() + 1);
-            eprintln!("LUSEMPTYREAD {} {}", id, std::backtrace::Backtrace::force_capture());
-        }
-    });
 }

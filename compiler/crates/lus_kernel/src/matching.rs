@@ -601,7 +601,11 @@ fn ctor_branch<S: Terms>(
     let Some(ctor) = branch.ctor else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let (piece, list) = ctor_piece(kernel, ctor, params, solution, at)?;
+    let instance = match ty.kind() {
+        ValueKind::TypeCon(_, _, instance) => instance.clone(),
+        _ => None,
+    };
+    let (piece, list) = ctor_piece(kernel, ctor, (params, &instance), solution, at)?;
     // A branch may name fewer fields than the constructor has, and the
     // declared names stand in; it never names more.
     if branch.names.len() as usize > list.len() {
@@ -957,6 +961,9 @@ enum Piece<'t> {
         params: &'t [Value],
         fields: TelescopeId,
         solution: Solution,
+        /// The instance of the scrutinee's type: the fields stand at its
+        /// levels (`lang.md` 1.4).
+        instance: crate::value::Instance,
     },
     /// The fields of a tuple, by the telescope of its type.
     Tuple(&'t Telescope),
@@ -1011,6 +1018,7 @@ fn take_apart<S: Terms>(
             params,
             fields: field_telescope,
             solution,
+            instance,
         } => {
             map.extend(solution.bindings);
             let fields: Vec<Value> = fresh(depth, length)
@@ -1022,10 +1030,14 @@ fn take_apart<S: Terms>(
             for param in params {
                 params_now.push(eval::substitute(kernel, param, &map)?);
             }
-            let telescope = Telescope::of_term(Env::new().extend(&params_now), field_telescope);
+            let Some(former) = kernel.signature.ctor(ctor).map(|decl| decl.type_con) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let base = eval::former_env(kernel, former, &instance);
+            let telescope = Telescope::of_term(base.extend(&params_now), field_telescope);
             let mut args = params_now;
             args.extend(fields.iter().cloned());
-            let head = Value::new(ValueKind::ctor(ctor, Few::new()));
+            let head = Value::new(ValueKind::Ctor(ctor, Few::new(), instance));
             let taken = eval::apply(kernel, &head, args, at)?;
             (telescope, fields, taken, solution.open)
         }
@@ -1104,7 +1116,7 @@ fn take_apart<S: Terms>(
 fn ctor_piece<'t, S: Terms>(
     kernel: &Kernel<'_, S>,
     ctor: CtorId,
-    params: &'t [Value],
+    (params, instance): (&'t [Value], &crate::value::Instance),
     solution: Solution,
     at: Origin,
 ) -> Result<(Piece<'t>, Vec<Binder>), Refusal> {
@@ -1117,6 +1129,7 @@ fn ctor_piece<'t, S: Terms>(
         params,
         fields,
         solution,
+        instance: instance.clone(),
     };
     Ok((piece, list))
 }
@@ -1493,11 +1506,11 @@ pub(crate) fn branch_scope<S: Terms>(
 ) -> Result<BranchScope, Refusal> {
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
     let (piece, list) = match (taking, ty.kind()) {
-        (Some((ctor, params)), ValueKind::TypeCon(..)) => {
+        (Some((ctor, params)), ValueKind::TypeCon(_, _, instance)) => {
             let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            ctor_piece(kernel, ctor, params, solution, at)?
+            ctor_piece(kernel, ctor, (params, instance), solution, at)?
         }
         (None, ValueKind::TupleTy(telescope, _)) => {
             (Piece::Tuple(telescope), binders(kernel, telescope, at)?)

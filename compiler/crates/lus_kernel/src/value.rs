@@ -308,7 +308,9 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             spine_parts(spine, visit);
             return Some(*lvl);
         }
-        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine, _) => spine_parts(spine, visit),
+        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine, _) => {
+            spine_parts(spine, visit)
+        }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
@@ -1200,8 +1202,9 @@ pub struct Env(Option<Rc<EnvCell>>);
 pub struct Renaming {
     /// The node of each own level.
     pub own: BTreeMap<LevelId, Level>,
-    /// The definition and the node of the mark, where it has inner levels.
-    pub inner: Option<(lus_term::ids::GlobalId, Level)>,
+    /// The context of the member mentioned and the node of the mark, where
+    /// it has inner levels.
+    pub inner: Option<(lus_term::ids::ContextId, Level)>,
 }
 
 /// The variables bound last at once, and the ones bound before them.
@@ -1323,7 +1326,7 @@ impl Env {
     /// Constant: one shared node for the renaming.
     pub fn renamed_at(
         renaming: BTreeMap<LevelId, Level>,
-        inner: Option<(lus_term::ids::GlobalId, Level)>,
+        inner: Option<(lus_term::ids::ContextId, Level)>,
     ) -> Self {
         Env::bare(Some(Rc::new(Renaming {
             own: renaming,
@@ -1346,7 +1349,7 @@ impl Env {
     pub fn levels_only(&self) -> Self {
         match self.renaming() {
             None => Env(None),
-            Some(_) if self.len() == 0 => self.clone(),
+            Some(_) if self.is_empty() => self.clone(),
             Some(renaming) => Env::bare(Some(Rc::clone(renaming))),
         }
     }

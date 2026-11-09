@@ -2327,7 +2327,9 @@ impl Signature {
     ///
     /// Constant time.
     pub fn block_of(&self, id: ContextId) -> ContextId {
-        self.context(id).and_then(|context| context.block).unwrap_or(id)
+        self.context(id)
+            .and_then(|context| context.block)
+            .unwrap_or(id)
     }
 
     /// True where the contexts `one` and `other` are of members of one

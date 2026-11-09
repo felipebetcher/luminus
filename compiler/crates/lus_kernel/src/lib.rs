@@ -334,6 +334,7 @@ impl Why {
             Why::Subjective => Blame::Rule(CheckCode::CapturesAFact),
             Why::Sequential => Blame::Rule(CheckCode::NotOfSequentialInvariant),
             Why::MayNotEnd(_) => Blame::Rule(CheckCode::MayNotEndInErasedPosition),
+            Why::Universe => Blame::Rule(CheckCode::UniverseCycle),
             Why::Malformed
             | Why::Variance
             | Why::Meta
@@ -345,7 +346,6 @@ impl Why {
             | Why::Unproved
             | Why::Evidence
             | Why::Reading(_)
-            | Why::Universe
             | Why::Instance
             | Why::Positivity { .. }
             | Why::Recursion
@@ -1369,26 +1369,25 @@ impl Checking {
             Some(cycles) => cycles,
             None => cycles_of(&kernel, globals, refusals),
         };
+        // A block's constraints are what its members' checks derived, so it
+        // ends after its last member (`docs/compiler.md` 3.5).
+        let last_members = level::last_members(signature, globals);
         for &id in globals {
-            if taken_at.contains_key(&id) {
-                continue;
+            if let Err(refusal) = check_levels_of(
+                &mut kernel,
+                &taken_at,
+                refusals,
+                &cycles,
+                keeping.then_some(self.trace_reads),
+                &mut runs,
+                id,
+            ) {
+                refusals.push(refusal);
             }
-            if refused(refusals, id) {
-                continue;
-            }
-            let checked = if keeping {
-                let (checked, run) = verdict::traced(&mut kernel, self.trace_reads, |kernel| {
-                    check_rest(kernel, &cycles, id).and_then(|()| level::check_global(kernel, id))
-                });
-                runs.entry(id).or_default().rest = Some(run);
-                checked
-            } else {
-                // The levels its check needed are those the context of its
-                // block declares (`docs/compiler.md` 3.5).
-                check_rest(&mut kernel, &cycles, id)
-                    .and_then(|()| level::check_global(&mut kernel, id))
-            };
-            if let Err(refusal) = checked {
+            if let Some(&block) = last_members.get(&id)
+                && let Err(refusal) = level::end_block(&mut kernel, block, id)
+                && !refused(refusals, id)
+            {
                 refusals.push(refusal);
             }
         }
@@ -1401,7 +1400,38 @@ impl Checking {
         kernel.levels.end_module();
         self.kept = Some(kernel.keep());
     }
+}
 
+/// The checks of `id` after typing, its levels last, unless its verdict was
+/// taken or it was refused.
+#[allow(clippy::too_many_arguments)]
+fn check_levels_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    taken_at: &BTreeMap<GlobalId, usize>,
+    refusals: &[Refusal],
+    cycles: &ending::Cycles,
+    keeping: Option<bool>,
+    runs: &mut BTreeMap<GlobalId, verdict::Runs>,
+    id: GlobalId,
+) -> Result<(), Refusal> {
+    if taken_at.contains_key(&id) || refusals.iter().any(|r| r.global == id) {
+        return Ok(());
+    }
+    // `keeping` says whether the verdict is kept, and whether its check
+    // notes what it reads.
+    if let Some(trace) = keeping {
+        let (checked, run) = verdict::traced(kernel, trace, |kernel| {
+            check_rest(kernel, cycles, id).and_then(|()| level::check_global(kernel, id))
+        });
+        runs.entry(id).or_default().rest = Some(run);
+        return checked;
+    }
+    // The levels its check needed are kept for its block
+    // (`docs/compiler.md` 3.5).
+    check_rest(kernel, cycles, id).and_then(|()| level::check_global(kernel, id))
+}
+
+impl Checking {
     /// True once a global of a module checked so far was refused.
     pub fn refused(&self) -> bool {
         !self.refusals.is_empty()

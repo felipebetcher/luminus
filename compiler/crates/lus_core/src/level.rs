@@ -251,15 +251,6 @@ pub struct LevelGraph {
     >,
 }
 
-thread_local! {
-    /// DEBUG: the first level of the statement being checked.
-    pub static DEBUG_STATEMENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// DEBUG: the levels of the contexts closed so far, and the statements
-    /// already reported.
-    pub static DEBUG_OWNED: std::cell::RefCell<(std::collections::BTreeSet<LevelId>, std::collections::BTreeSet<u32>)> =
-        std::cell::RefCell::new(Default::default());
-}
-
 /// The constraints between the own and the inner levels of a definition, by
 /// level.
 type WithinIndex = BTreeMap<LevelId, Vec<(LevelId, u32, bool)>>;
@@ -782,9 +773,7 @@ impl LevelGraph {
                 self.add_eq(node, theirs, origin)?;
             }
         }
-        if !lus_term::debug_on!("LUS_NO_ACROSS") {
-            self.across_marks(cx, one, other, origin)?;
-        }
+        self.across_marks(cx, one, other, origin)?;
         self.links.entry(one).or_default().push(other);
         self.links.entry(other).or_default().push(one);
         self.links_log.push((one, other));
@@ -922,7 +911,11 @@ impl LevelGraph {
                         marked.global.index(),
                         scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
                         scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
-                        scheme.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+                        scheme
+                            .within
+                            .iter()
+                            .map(|(a, b, k)| (a.index(), b.index(), *k))
+                            .collect::<Vec<_>>(),
                         marked.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
                     );
                 }
@@ -997,9 +990,12 @@ impl LevelGraph {
         let key = (global, mine_former);
         let paths = self.through_inner(key, scheme);
         for &(from, to, steps) in paths.iter() {
-            let (Some(&a1), Some(&b1), Some(&a2), Some(&b2)) =
-                (mine.get(from), mine.get(to), theirs.get(from), theirs.get(to))
-            else {
+            let (Some(&a1), Some(&b1), Some(&a2), Some(&b2)) = (
+                mine.get(from),
+                mine.get(to),
+                theirs.get(from),
+                theirs.get(to),
+            ) else {
                 continue;
             };
             let (a1, b1) = (self.resolve(cx, a1)?, self.resolve(cx, b1)?);
@@ -1062,7 +1058,8 @@ impl LevelGraph {
             paths.extend(ends.into_iter().map(|(to, steps)| (from_place, to, steps)));
         }
         let paths = std::rc::Rc::new(paths);
-        self.paths_index.insert((global, former), std::rc::Rc::clone(&paths));
+        self.paths_index
+            .insert((global, former), std::rc::Rc::clone(&paths));
         paths
     }
 
@@ -1165,7 +1162,6 @@ impl LevelGraph {
     /// `lus_elab::top::attempts_short`.
     pub fn begin_statement(&mut self) {
         self.statement = self.level_count();
-        DEBUG_STATEMENT.with(|at| at.set(self.statement));
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
@@ -1426,28 +1422,6 @@ impl LevelGraph {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
         }
-        if steps > 0 && Some(b) == self.bottom && lus_term::debug_on!("LUS_LEVEL_TRACE") {
-            eprintln!("LUSINTOBOTTOM {} {}", a.index(), std::backtrace::Backtrace::force_capture());
-        }
-        DEBUG_OWNED.with(|owned| {
-            let owned = owned.borrow();
-            if owned.0.is_empty() {
-                return;
-            }
-            let start = self.statement;
-            let foreign = |x: LevelId, y: LevelId| owned.0.contains(&x) && y.index() >= start;
-            if (foreign(a, b) || foreign(b, a)) && !owned.1.contains(&start) {
-                eprintln!(
-                    "LUSCHECKERFOREIGN {} {} {} {}",
-                    start,
-                    a.index(),
-                    b.index(),
-                    std::backtrace::Backtrace::force_capture()
-                );
-                drop(owned);
-                DEBUG_OWNED.with(|owned| owned.borrow_mut().1.insert(start));
-            }
-        });
         if !self.edge_set.insert((a, b, steps)) {
             return Ok(());
         }
@@ -1619,21 +1593,7 @@ fn read_at(
             let at = read_at(cx, scheme, own, mark, at, rec.saturating_add(1))?;
             Ok(cx.inner_level(body, at))
         }
-        None => {
-            DEBUG_OWNED.with(|owned| {
-                if owned.borrow().0.contains(&level) {
-                    eprintln!(
-                        "LUSREADAT level={} mark={} own={:?} levels={:?} inner={:?}",
-                        level.index(),
-                        mark.index(),
-                        own.iter().map(|l| l.index()).collect::<Vec<_>>(),
-                        scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
-                        scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>()
-                    );
-                }
-            });
-            Ok(level)
-        }
+        None => Ok(level),
     }
 }
 

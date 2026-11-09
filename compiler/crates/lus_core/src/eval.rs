@@ -2705,13 +2705,6 @@ pub(crate) fn global_value<'r>(
     id: GlobalId,
     levels: Levels<'r>,
 ) -> Result<Value<'r>, CoreError> {
-    if levels.is_empty()
-        && let Some(scheme) = cx.signature.level_context(id)
-        && let Some(first) = scheme.levels.first()
-        && crate::level::DEBUG_OWNED.with(|owned| owned.borrow().0.contains(first))
-    {
-        crate::value::debug_trace_empty(id.index());
-    }
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.presence(), decl.unfold) {
         // A lemma never unfolds: its value is a proof, and no rule reads one
@@ -2899,8 +2892,7 @@ fn instance_levels<'r>(
             return Ok(Levels::empty());
         }
         let made: Vec<LevelId> = own.iter().map(|&level| env.stands_at(cx, level)).collect();
-        debug_levels_out(&made);
-        return Ok(cx.region.run(made.into_iter()));
+        return Ok(cx.region.run(made));
     }
     let mut levels = Vec::with_capacity(written.len() as usize);
     for &sort in cx.store.terms(written) {
@@ -2909,7 +2901,6 @@ fn instance_levels<'r>(
             _ => return Err(CoreError::Malformed),
         }
     }
-    debug_levels_out(&levels);
     Ok(cx.region.run_of(&levels))
 }
 
@@ -7473,26 +7464,5 @@ mod tests {
         };
         assert_eq!(id, loose);
         assert!(matches!(spine.as_slice(), [Elim::App(args)] if args.is_empty()));
-    }
-}
-
-/// DEBUG: a backtrace where an instance read here gives the level
-/// `LUS_TRACE_OUT_LEVEL` names while a later statement is checked.
-fn debug_levels_out(levels: &[LevelId]) {
-    thread_local! {
-        static WANTED: Cell<Option<Option<u32>>> = const { Cell::new(None) };
-    }
-    let wanted = WANTED.with(|wanted| {
-        if let Some(known) = wanted.get() {
-            return known;
-        }
-        let known = std::env::var("LUS_TRACE_OUT_LEVEL").ok().and_then(|t| t.parse().ok());
-        wanted.set(Some(known));
-        known
-    });
-    let Some(wanted) = wanted else { return };
-    let statement = crate::level::DEBUG_STATEMENT.with(|at| at.get());
-    if statement > wanted + 50 && levels.iter().any(|level| level.index() == wanted) {
-        crate::value::debug_trace_empty(u32::MAX - 3);
     }
 }

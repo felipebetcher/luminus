@@ -4277,8 +4277,8 @@ fn proj_field_type<S: Terms>(
             let earlier = earlier(kernel)?;
             binder_type(kernel, telescope, binder, &earlier)
         }
-        ValueKind::TypeCon(id, args, ..) => {
-            let (fields, env) = record_fields(kernel, *id, args, at)?;
+        ValueKind::TypeCon(id, args, instance) => {
+            let (fields, env) = record_fields(kernel, *id, args, instance, at)?;
             let Some(binder) = fields.get(field as usize) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -4289,8 +4289,9 @@ fn proj_field_type<S: Terms>(
     }
 }
 
-/// The fields of a record type at its parameters, and the environment the
-/// field types stand in (the parameters). A path is for a type with exactly
+/// The fields of a record type at its parameters and its instance, and the
+/// environment the field types stand in: the parameters, with the levels of
+/// the former read at the instance (`lang.md` 1.4). A path is for a type with exactly
 /// one constructor, but a quotient, and that constructor may refine an
 /// index: the type of a field names the parameters and the fields before it,
 /// never an index, so the indices of the type are not read (`lang.md` 2.10).
@@ -4299,8 +4300,10 @@ fn record_fields<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     args: &[Value],
+    instance: &crate::value::Instance,
     at: Origin,
 ) -> Result<(Vec<Binder>, Env), Refusal> {
+    let base = eval::former_env(kernel, id, instance);
     let store = kernel.store;
     let signature = kernel.signature;
     let found = signature.type_con(id).and_then(|decl| {
@@ -4317,7 +4320,7 @@ fn record_fields<S: Terms>(
         (whole && !quotient).then(|| (fields.to_vec(), params))
     });
     match found.and_then(|(fields, params)| Some((fields, args.get(..params)?))) {
-        Some((fields, given)) => Ok((fields, Env::new().extend(given))),
+        Some((fields, given)) => Ok((fields, base.extend(given))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }

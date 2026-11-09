@@ -533,7 +533,7 @@ fn same_form<S: Terms>(
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
-            (ValueKind::Ctor(c, xs, ..), ValueKind::Ctor(d, ys, ..)) => {
+            (ValueKind::Ctor(c, xs, instance), ValueKind::Ctor(d, ys, ..)) => {
                 if c != d || xs.len() != ys.len() {
                     return Ok(false);
                 }
@@ -545,7 +545,7 @@ fn same_form<S: Terms>(
                     // function.
                     converts(kernel, cx, &one, &other)?
                 } else {
-                    let telescope = ctor_telescope(kernel, *c)?;
+                    let telescope = ctor_telescope(kernel, *c, instance)?;
                     let pairs = xs.iter().zip(ys).enumerate();
                     if !parts(kernel, cx, &telescope, xs, pairs, &mut todo)? {
                         return Ok(false);
@@ -674,17 +674,20 @@ fn converts<S: Terms>(
 /// The telescope of a constructor's type: the parameters of its former, read
 /// as erased, then its fields (`lang.md` 2.3).
 fn ctor_telescope<S: Terms>(
-    kernel: &Kernel<'_, S>,
+    kernel: &mut Kernel<'_, S>,
     ctor: lus_term::ids::CtorId,
+    instance: &crate::value::Instance,
 ) -> Result<Telescope, Refusal> {
     let decl = kernel.signature.ctor(ctor);
     let owner = decl.and_then(|decl| kernel.signature.type_con(decl.type_con));
-    let (Some(decl), Some(owner)) = (decl, owner) else {
+    let (Some(decl), Some(owner)) = (decl.copied(), owner.map(|owner| owner.own_params)) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
+    // The parameters and the fields stand at the levels of the instance.
+    let env = eval::former_env(kernel, decl.type_con, instance);
     Ok(Telescope {
-        env: Env::new(),
-        id: owner.own_params,
+        env,
+        id: owner,
         rest: Some(decl.own_fields),
         implicit_first: true,
         made: None,
@@ -1225,7 +1228,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             return Ok(Next::Go(Control::Return(value.clone())));
         }
         self.push(Frame::Global(id))?;
-        Ok(Next::Go(Control::Eval(body, Env::new())))
+        let env = eval::standing_env(self.kernel, id);
+        Ok(Next::Go(Control::Eval(body, env)))
     }
 
     /// The body of a global that runs here: a transparent definition with a
@@ -1296,7 +1300,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         };
         let term = decl.ty;
         let ty = apart(self.kernel, |kernel| {
-            let ty = eval::eval(kernel, &Env::new(), term)?;
+            let env = eval::standing_env(kernel, id);
+            let ty = eval::eval(kernel, &env, term)?;
             eval::whnf(kernel, &ty)
         })?;
         self.types.insert(id, ty.clone());
@@ -1398,8 +1403,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     _ => None,
                 }
             }
-            ValueKind::Ctor(ctor, taken, ..) => {
-                let telescope = ctor_telescope(self.kernel, *ctor)?;
+            ValueKind::Ctor(ctor, taken, instance) => {
+                let telescope = ctor_telescope(self.kernel, *ctor, instance)?;
                 let mut earlier = taken.to_vec();
                 earlier.extend(done.iter().cloned());
                 Some((telescope, taken.len().saturating_add(at), earlier))
@@ -1819,7 +1824,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             return self.apply(value, args, at);
         }
         self.push(Frame::Unfold { id, args, at })?;
-        Ok(Next::Go(Control::Eval(body, Env::new())))
+        let env = eval::standing_env(self.kernel, id);
+        Ok(Next::Go(Control::Eval(body, env)))
     }
 
     /// True when `term`, under `env`, is a loop that is an action, called
@@ -2146,8 +2152,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                         && store
                             .fix_data(*id)
                             .is_some_and(|data| data.unfold == Unfold::Transparent) => {}
-                ValueKind::Ctor(ctor, args, ..) => {
-                    let parts = self.ctor_parts(*ctor, args)?;
+                ValueKind::Ctor(ctor, args, instance) => {
+                    let parts = self.ctor_parts(*ctor, args, instance)?;
                     todo.extend(parts);
                 }
                 ValueKind::Tuple(fields) => {
@@ -2183,6 +2189,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         &mut self,
         ctor: lus_term::ids::CtorId,
         args: &[Value],
+        instance: &crate::value::Instance,
     ) -> Result<Vec<(Value, Value)>, Refusal> {
         let store = self.kernel.store;
         let Some((params, count)) = eval::ctor_shape(self.kernel, ctor) else {
@@ -2205,7 +2212,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 continue;
             }
             let before = args.get(..params + at).unwrap_or(&[]);
-            let env = Env::new().extend(before);
+            // The field types stand at the levels of the instance.
+            let base = apart(self.kernel, |kernel| {
+                let type_con = kernel.signature.ctor(ctor).map(|decl| decl.type_con);
+                Ok(type_con.map(|id| eval::former_env(kernel, id, instance)))
+            })?
+            .unwrap_or_default();
+            let env = base.extend(before);
             let ty = apart(self.kernel, |kernel| eval::eval(kernel, &env, binder.ty))?;
             if let Some(field) = args.get(params + at) {
                 parts.push((field.clone(), ty));

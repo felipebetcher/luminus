@@ -546,7 +546,11 @@ fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> 
 /// form, at its parameters: the record a cell of it is where an access
 /// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
 /// `ctor` is not one of its constructors.
-fn arm_telescope<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
+fn arm_telescope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    ctor: CtorId,
+) -> Option<Telescope> {
     let ValueKind::TypeCon(id, args, instance) = ty.kind() else {
         return None;
     };
@@ -844,13 +848,15 @@ fn occurring_in<S: Terms>(
         // A decided proof is read by its goal: two proofs of one goal are
         // one value, so a local only its hypotheses read is not in it
         // (`lang.md` 2.6, 3.1). A spine its goal does not fit is read whole.
-        ValueKind::Decided(id, spine, at) => match crate::conv::decided_goal(kernel, (*id, at), spine)? {
-            Some((goal, rest)) => {
-                occurring(kernel, &goal, range, depth, found)?;
-                spine_of = rest;
+        ValueKind::Decided(id, spine, at) => {
+            match crate::conv::decided_goal(kernel, (*id, at), spine)? {
+                Some((goal, rest)) => {
+                    occurring(kernel, &goal, range, depth, found)?;
+                    spine_of = rest;
+                }
+                None => spine_of = spine,
             }
-            None => spine_of = spine,
-        },
+        }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)

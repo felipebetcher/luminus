@@ -1,21 +1,25 @@
 //! Universe levels (`lang.md` 1.4, `docs/compiler.md` 3.5). The checker
-//! writes a level context for each block, and the kernel checks each global
-//! against the context of its block. It computes no scheme and keeps no
-//! graph of the whole program: an instance is read off the declared context
-//! of the global it mentions, and the constraints the check of a global
-//! needs are read through the nodes no term names and asked of the declared
-//! context, as Rocq's kernel checks a polymorphic constant against its
-//! declared universe context (`kernel/typeops.ml`, `check_poly_constraints`).
+//! writes the choices of each block: its levels, the levels each member
+//! writes at a mention, the inner levels read at a mention's mark, the
+//! levels named only in proofs, the variance of each level and the instance
+//! at each mention. The kernel derives the constraints. It types each member
+//! of a block, reads the constraints that typing needs through the nodes no
+//! term names onto the levels of the block, of the program and the lowest
+//! level, and keeps the result as the block's constraints once every member
+//! is checked. A later mention puts them on the nodes of its instance. The
+//! derived constraints must go up a level around no cycle, or the block is
+//! refused (LUS2006). This is a function of the terms: the kernel searches
+//! and chooses nothing.
 //!
-//! A level a term names is one of: a level of the context of its block, a
-//! level of the program, which no context holds, or the lowest level. The
-//! constraints between levels of the program that the contexts declare hold
-//! for the whole program, and have no cycle that goes up a level.
+//! The levels of the program, of cells of static memory, are one at every
+//! mention, so what a block derives between them holds for the whole
+//! program, which is checked once more at the end.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use lus_term::check::{CheckCode, CheckError, Datum};
 use lus_term::ids::{ContextId, GlobalId, LevelId, Origin};
 use lus_term::level::LevelContext;
 use lus_term::signature::Signature;
@@ -48,19 +52,129 @@ pub struct Constraint {
     pub origin: Origin,
 }
 
+/// A level the constraints of a block name: the lowest level, or a level of
+/// the core, of the block or of the program.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Named {
+    /// The lowest level (`lang.md` 1.4).
+    Lowest,
+    /// A level of the core.
+    At(LevelId),
+}
+
+/// One constraint a check derived, `from + steps <= to`, with the global
+/// whose check first needed it and the term that asked for it there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Edge {
+    /// The level that is below.
+    pub from: Named,
+    /// The level that is above.
+    pub to: Named,
+    /// How many levels `to` is at least above `from`.
+    pub steps: u32,
+    /// The global whose check needed it.
+    pub global: GlobalId,
+    /// The term that asked for it.
+    pub origin: Origin,
+}
+
+/// Derived constraints by their two ends, each with the most steps asked.
+type Edges = BTreeMap<(Named, Named), Edge>;
+
+/// Adds `edge` to `edges`, keeping the most steps between its two ends.
+fn add_edge(edges: &mut Edges, edge: Edge) {
+    if edge.from == edge.to && edge.steps == 0 {
+        return;
+    }
+    let slot = edges.entry((edge.from, edge.to)).or_insert(edge);
+    if slot.steps < edge.steps {
+        *slot = edge;
+    }
+}
+
+/// The constraints a block derived, as a later mention reads them.
+#[derive(Debug, Default)]
+struct Block {
+    /// Every constraint, in the order of their ends.
+    edges: Vec<Edge>,
+    /// By each level of the block an edge names: the other end, the steps,
+    /// and whether the level is the smaller side.
+    around: BTreeMap<LevelId, Vec<(Named, u32, bool)>>,
+    /// The steps of every constraint together: a walk that goes further
+    /// goes up a cycle, which the block's check refused.
+    bound: u32,
+}
+
+impl Block {
+    /// The constraints `edges` of the block that holds the levels `owned`
+    /// says are its own.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the edges, times the logarithm of the levels.
+    fn of(edges: Vec<Edge>, own: impl Fn(LevelId) -> bool) -> Block {
+        let mut around: BTreeMap<LevelId, Vec<(Named, u32, bool)>> = BTreeMap::new();
+        let mut bound = 0u32;
+        for edge in &edges {
+            bound = bound.saturating_add(edge.steps);
+            if let Named::At(level) = edge.from
+                && own(level)
+            {
+                around
+                    .entry(level)
+                    .or_default()
+                    .push((edge.to, edge.steps, true));
+            }
+            if let Named::At(level) = edge.to
+                && own(level)
+            {
+                around
+                    .entry(level)
+                    .or_default()
+                    .push((edge.from, edge.steps, false));
+            }
+        }
+        Block {
+            edges,
+            around,
+            bound,
+        }
+    }
+}
+
+/// A mention of a member of another block the check of a global made: its
+/// instance gets the constraints of that block when the check ends.
+#[derive(Clone, Debug)]
+struct Mention {
+    /// The context of the member mentioned.
+    context: ContextId,
+    /// The node of each level the member writes.
+    own: Vec<(LevelId, Level)>,
+    /// The term that made the mention.
+    origin: Origin,
+}
+
+/// The mention a mark node marks, as its first inner read gave it.
+#[derive(Clone, Debug)]
+struct Marked {
+    /// The context of the member mentioned.
+    context: ContextId,
+    /// The node of each level the member writes.
+    own: Rc<BTreeMap<LevelId, Level>>,
+}
+
 /// The level graph of the kernel: one node for each level of the core and
-/// one for each level a check needs that no term names, and the constraints
-/// the checks of the current module asked for. A mention of a global stands
-/// at nodes of its own, under the declared context of its block (`lang.md`
-/// 1.4).
+/// one for each level a check needs that no term names, the constraints
+/// the checks of the current module asked for, and the constraints each
+/// block derived (`lang.md` 1.4).
 ///
 /// # Invariants
 ///
 /// Every [`Level`] in `constraints` and in `of_core` is below `nodes`.
-/// `constraints` holds only the constraints of the module being checked:
-/// [`Graph::end_module`] drops them once each global was checked against its
-/// context. `owned` and `program` hold what [`Graph::read_contexts`] read of
-/// the first `read` contexts of the signature.
+/// `constraints`, `mentions`, `marks` and the nodes of marks hold only what
+/// the checks of the module being checked made: [`Graph::end_module`] drops
+/// them. `blocks` holds the blocks whose every member given was checked;
+/// `building` those whose members are being checked.
 ///
 /// # Mirrors
 ///
@@ -77,11 +191,14 @@ pub struct Graph {
     constraints: Vec<Constraint>,
     /// The places in `constraints` of those each global's check asked for.
     by_global: BTreeMap<GlobalId, Vec<u32>>,
-    /// What the checks of the globals of each block may assume, by the first
-    /// context of the block: its `within` and the program's constraints read
-    /// so far, with the longest paths asked of them kept.
-    assumed: BTreeMap<ContextId, Rc<RefCell<Hypotheses>>>,
-    /// The inner levels of each context, read off its declaration.
+    /// The mentions of members of other blocks each check made.
+    mentions: BTreeMap<GlobalId, Vec<Mention>>,
+    /// The mention each node of a mark with an inner level read marks.
+    marked: BTreeMap<Level, Marked>,
+    /// The marks with an inner level read each check made, in order.
+    marks: BTreeMap<GlobalId, Vec<Level>>,
+    /// The inner levels and the mark of each context, read off its
+    /// declaration.
     withins: RefCell<BTreeMap<ContextId, Rc<Within>>>,
     /// The node of each inner level read at a mark, by the node of the mark
     /// and the level of the body.
@@ -98,17 +215,29 @@ pub struct Graph {
     bottom: Option<Level>,
     /// How many contexts of the signature were read.
     read: u32,
-    /// The context each level of a context read belongs to.
+    /// The block each level of a context read belongs to.
     owned: BTreeMap<LevelId, ContextId>,
-    /// The constraints between levels of no context that the contexts read
-    /// declare: they hold for the whole program.
-    program: Vec<(LevelId, LevelId, u32)>,
-    /// The contexts found consistent and closed, and the global that first
-    /// named each.
+    /// The constraints between levels of the program and the lowest level
+    /// the checks derived: they hold for the whole program.
+    program: Edges,
+    /// The contexts whose shape was checked.
     checked: BTreeSet<ContextId>,
-    /// DEBUG: the context of each global, to trace foreign levels.
-    trace: Option<BTreeMap<GlobalId, Option<ContextId>>>,
-    traced: BTreeSet<GlobalId>,
+    /// What the checks of the members of each block checked so far derived,
+    /// by the first context of the block.
+    building: BTreeMap<ContextId, Edges>,
+    /// The constraints of each block whose members were all checked.
+    blocks: BTreeMap<ContextId, Rc<Block>>,
+    /// The constraints of each block read onto the levels a mention of the
+    /// member of a context writes, by that context.
+    projected: BTreeMap<ContextId, Rc<Vec<Edge>>>,
+    /// What the check of each global derived, for its verdict.
+    derived: BTreeMap<GlobalId, Vec<Edge>>,
+    /// The node each level of another block a check read at no instance
+    /// stands at, by the check and the level: one instance of that block
+    /// for the check.
+    standing: BTreeMap<(GlobalId, LevelId), Level>,
+    /// The blocks each check read so, by their first context.
+    standing_blocks: BTreeMap<GlobalId, BTreeSet<ContextId>>,
 }
 
 /// A declaration a mention with no instance names: a global, or a type
@@ -123,66 +252,13 @@ pub enum Declared {
 
 /// The levels the body of a definition names that a mention writes none of:
 /// an unfolding at a mention reads each at the mark of the mention
-/// (`lang.md` 1.4, `docs/compiler.md` 3.3).
+/// (`docs/compiler.md` 3.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Within {
     /// The inner levels.
     pub inner: BTreeSet<LevelId>,
     /// The level of the context that marks a mention.
     pub mark: Option<LevelId>,
-    /// What the context declares of its levels and its inner levels
-    /// together, by each level an edge names that is one of them: the other
-    /// end, the steps, and whether the level is the smaller side.
-    pub around: BTreeMap<LevelId, Vec<(Point, u32, bool)>>,
-    /// The steps of every constraint of the context together: a walk that
-    /// goes further goes up a cycle, which the check of the context refuses.
-    pub bound: u32,
-}
-
-/// One end of an edge of a [`Within`].
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Point {
-    /// A level of the context, or an inner level, which a mention reads at a
-    /// node of its own.
-    Own(LevelId),
-    /// A level outside the context, the same at every mention.
-    Outside(LevelId),
-}
-
-impl Within {
-    /// The inner levels of `context`, by level.
-    ///
-    /// # Cost
-    ///
-    /// Linear in the edges of the context, times the logarithm of its
-    /// levels.
-    fn of(context: &LevelContext) -> Within {
-        let inner: BTreeSet<LevelId> = context.inner.iter().copied().collect();
-        let point = |level: LevelId| match context.place(level).is_some() || inner.contains(&level)
-        {
-            true => Point::Own(level),
-            false => Point::Outside(level),
-        };
-        let mut around: BTreeMap<LevelId, Vec<(Point, u32, bool)>> = BTreeMap::new();
-        for &(from, to, steps) in &context.within {
-            let (from, to) = (point(from), point(to));
-            if let Point::Own(level) = from {
-                around.entry(level).or_default().push((to, steps, true));
-            }
-            if let Point::Own(level) = to {
-                around.entry(level).or_default().push((from, steps, false));
-            }
-        }
-        Within {
-            inner,
-            mark: context.mark,
-            around,
-            bound: context
-                .within
-                .iter()
-                .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps)),
-        }
-    }
 }
 
 impl Graph {
@@ -246,33 +322,70 @@ impl Graph {
         bottom
     }
 
-    /// The inner levels of the context `id`, as declared.
+    /// The node a sort at `level`, read at no instance, stands at in the
+    /// check of `global`, whose block is `here` (`lang.md` 1.4). A level of
+    /// another block stands at one instance of that block made for the
+    /// check, under the block's constraints, put when the check ends
+    /// ([`check_global`]); any other level at its own node.
     ///
     /// # Cost
     ///
-    /// A lookup; the first time, one [`Within::of`].
+    /// Two lookups; the first read of a level of another block in a check
+    /// makes one node.
+    pub fn read_level(
+        &mut self,
+        level: LevelId,
+        global: GlobalId,
+        here: Option<ContextId>,
+    ) -> Level {
+        match self.owned.get(&level).copied() {
+            Some(block) if Some(block) != here => {
+                if let Some(&node) = self.standing.get(&(global, level)) {
+                    return node;
+                }
+                let node = self.fresh();
+                self.standing.insert((global, level), node);
+                self.standing_blocks
+                    .entry(global)
+                    .or_default()
+                    .insert(block);
+                node
+            }
+            _ => self.of_core(level),
+        }
+    }
+
+    /// The inner levels and the mark of the context `id`, as declared.
+    ///
+    /// # Cost
+    ///
+    /// A lookup; the first time, a copy of the inner levels.
     pub fn within(&self, signature: &Signature, id: ContextId) -> Option<Rc<Within>> {
         if let Some(found) = self.withins.borrow().get(&id) {
             return Some(Rc::clone(found));
         }
-        let made = Rc::new(Within::of(signature.context(id)?));
+        let context = signature.context(id)?;
+        let made = Rc::new(Within {
+            inner: context.inner.iter().copied().collect(),
+            mark: context.mark,
+        });
         self.withins.borrow_mut().insert(id, Rc::clone(&made));
         Some(made)
     }
 
-    /// The node of the inner level `level` of `within`, read at the mention
-    /// whose levels stand at `own` and whose mark stands at `mark`: one node
-    /// made at the first read, with what the context declares of `level`
-    /// there, asked for by the check of `global` (`docs/compiler.md` 3.3).
+    /// The node of the inner level `level` of the member of context
+    /// `context`, read at the mention whose levels stand at `own` and whose
+    /// mark stands at `mark`, in the check of `global`: one node, made at
+    /// the first read (`docs/compiler.md` 3.3). The constraints of the block
+    /// on it are put when the check ends ([`check_global`]).
     ///
     /// # Cost
     ///
-    /// One lookup; the first time, a walk of the declared constraints from
-    /// `level` through the inner levels that have no node at `mark` yet, and
-    /// one constraint for each level it ends at.
+    /// One lookup; the first time at a mark, a copy of `own`, and two
+    /// constraints for each mark linked to it that read `level`.
     pub fn inner_node(
         &mut self,
-        within: &Within,
+        context: ContextId,
         level: LevelId,
         mark: Level,
         own: &BTreeMap<LevelId, Level>,
@@ -283,56 +396,12 @@ impl Graph {
         }
         let node = self.fresh();
         self.inner_nodes.insert((mark, level), node);
-        // What the context declares of `level`, read through each inner
-        // level that has no node at this mark yet: that one can be any level
-        // the constraints allow, so what is below it is below what is above
-        // it. Elimination of those is exact for constraints `x + k <= y`.
-        for up in [true, false] {
-            let mut ends: BTreeMap<Point, u32> = BTreeMap::new();
-            let mut passed: BTreeMap<LevelId, u32> = BTreeMap::new();
-            let mut todo: Vec<(LevelId, u32)> = vec![(level, 0)];
-            while let Some((at, so_far)) = todo.pop() {
-                for &(other, steps, smaller) in
-                    within.around.get(&at).map(Vec::as_slice).unwrap_or(&[])
-                {
-                    let total = so_far.saturating_add(steps);
-                    match other {
-                        _ if smaller != up => {}
-                        Point::Own(other) if other == level => {}
-                        Point::Own(other)
-                            if within.inner.contains(&other)
-                                && !self.inner_nodes.contains_key(&(mark, other)) =>
-                        {
-                            if total <= within.bound
-                                && passed.get(&other).is_none_or(|&was| was < total)
-                            {
-                                passed.insert(other, total);
-                                todo.push((other, total));
-                            }
-                        }
-                        _ => {
-                            let slot = ends.entry(other).or_insert(total);
-                            *slot = (*slot).max(total);
-                        }
-                    }
-                }
-            }
-            for (other, steps) in ends {
-                let at = match other {
-                    Point::Outside(other) => self.of_core(other),
-                    Point::Own(other) => match own.get(&other) {
-                        Some(&at) => at,
-                        None => match self.inner_nodes.get(&(mark, other)) {
-                            Some(&at) => at,
-                            None => self.of_core(other),
-                        },
-                    },
-                };
-                match up {
-                    true => self.steps(node, at, steps, global, Origin::CHECKER),
-                    false => self.steps(at, node, steps, global, Origin::CHECKER),
-                }
-            }
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.marked.entry(mark) {
+            slot.insert(Marked {
+                context,
+                own: Rc::new(own.clone()),
+            });
+            self.marks.entry(global).or_default().push(mark);
         }
         // The marks conversion found to mark the same term read the same
         // inner level.
@@ -417,15 +486,17 @@ impl Graph {
         self.nodes
     }
 
-    /// A mention of a global of context `context` that writes no instance,
-    /// outside the block: a new node for each level of the context, under
-    /// its constraints, asked for by `origin` in the check of `global`.
+    /// A mention of the member of context `id`, whose declaration is
+    /// `context`, that writes no instance, outside its block: a new node for
+    /// each level it writes, under the constraints of its block, asked for
+    /// by `origin` in the check of `global`.
     ///
     /// # Cost
     ///
     /// One [`Graph::fresh`] for each level, and [`Graph::instance`].
     pub fn mention(
         &mut self,
+        id: ContextId,
         context: &LevelContext,
         global: GlobalId,
         origin: Origin,
@@ -435,34 +506,33 @@ impl Graph {
             .iter()
             .map(|&id| (id, self.fresh()))
             .collect();
-        self.instance(context, &renamed, global, origin);
+        self.instance(id, &renamed, global, origin);
         renamed
     }
 
-    /// A mention of a global of context `context` at `renamed`, which gives
-    /// each level of the context a node, with the constraints of the context
-    /// put on those nodes, asked for by `origin` in the check of `global`
-    /// (`lang.md` 1.4): what the instance must satisfy. A level `renamed`
-    /// does not hold stands at its own node.
+    /// A mention of the member of context `id` at `renamed`, which gives
+    /// each level it writes a node, asked for by `origin` in the check of
+    /// `global` (`lang.md` 1.4). The constraints of its block are put on
+    /// those nodes when the check of `global` ends ([`check_global`]).
     ///
     /// # Cost
     ///
-    /// One constraint for each edge of the context.
+    /// A copy of `renamed`.
     pub fn instance(
         &mut self,
-        context: &LevelContext,
+        id: ContextId,
         renamed: &BTreeMap<LevelId, Level>,
         global: GlobalId,
         origin: Origin,
     ) {
-        for &(from, to, steps) in &context.edges {
-            let mut node = |id: LevelId| match renamed.get(&id) {
-                Some(&node) => node,
-                None => self.of_core(id),
-            };
-            let (lower, upper) = (node(from), node(to));
-            self.steps(lower, upper, steps, global, origin);
-        }
+        self.mentions.entry(global).or_default().push(Mention {
+            context: id,
+            own: renamed
+                .iter()
+                .map(|(&level, &node)| (level, node))
+                .collect(),
+            origin,
+        });
     }
 
     /// Records `lower < upper`, asked for by `origin` in the check of `global`.
@@ -507,45 +577,6 @@ impl Graph {
         global: GlobalId,
         origin: Origin,
     ) {
-        if let Some(trace) = &self.trace {
-            let mine = trace.get(&global).copied().flatten();
-            let foreign = [lower, upper].iter().any(|node| {
-                self.core
-                    .get(node)
-                    .and_then(|level| self.owned.get(level))
-                    .is_some_and(|owner| Some(*owner) != mine)
-            });
-            if foreign && self.traced.insert(global) {
-                let show = |node: &Level| {
-                    self.core
-                        .get(node)
-                        .map(|level| (level.index(), self.owned.get(level).map(|c| c.index())))
-                };
-                eprintln!(
-                    "LUSTRACE {} {:?} {:?} {}",
-                    global.index(),
-                    show(&lower),
-                    show(&upper),
-                    std::backtrace::Backtrace::force_capture()
-                );
-            }
-        }
-        if lus_term::debug_number!("LUS_TRACE_GLOBAL")
-            == Some(global.index())
-        {
-            let at = self.constraints.len();
-            eprintln!(
-                "LUSCON {} origin={} {}->{} +{} core {:?} {:?} {}",
-                at,
-                origin.0,
-                lower.0,
-                upper.0,
-                steps,
-                self.core.get(&lower).map(|l| l.index()),
-                self.core.get(&upper).map(|l| l.index()),
-                std::backtrace::Backtrace::force_capture()
-            );
-        }
         self.by_global
             .entry(global)
             .or_default()
@@ -565,18 +596,54 @@ impl Graph {
         &self.constraints
     }
 
-    /// Reads the contexts the signature added since the last read: the
-    /// levels each holds, and the constraints each declares between levels
-    /// of no context, which hold for the whole program (`lang.md` 1.4).
+    /// What the check of `global` derived, read onto the levels of its
+    /// block, of the program and the lowest one: what a verdict of it
+    /// keeps.
+    pub fn derived(&self, global: GlobalId) -> &[Edge] {
+        self.derived.get(&global).map_or(&[], Vec::as_slice)
+    }
+
+    /// Puts back what the check of the member `global` of a block derived,
+    /// as a verdict kept it, in place of the check.
     ///
     /// # Cost
     ///
-    /// Linear in the size of the contexts added, times the logarithm of the
-    /// levels read.
+    /// A lookup of the block, and one insertion for each edge.
+    pub fn take_derived(&mut self, signature: &Signature, global: GlobalId, edges: Vec<Edge>) {
+        match signature.context_id(global) {
+            Some(context) => {
+                let block = signature.block_of(context);
+                let owned = &self.owned;
+                let ours = |named: Named| match named {
+                    Named::Lowest => false,
+                    Named::At(level) => owned.get(&level) == Some(&block),
+                };
+                for &edge in &edges {
+                    match ours(edge.from) || ours(edge.to) {
+                        true => add_edge(self.building.entry(block).or_default(), edge),
+                        false => add_edge(&mut self.program, edge),
+                    }
+                }
+            }
+            None => {
+                for &edge in &edges {
+                    add_edge(&mut self.program, edge);
+                }
+            }
+        }
+        self.derived.insert(global, edges);
+    }
+
+    /// Reads the contexts the signature added since the last read: the
+    /// block each of their levels belongs to.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the levels of the contexts added, times the logarithm of
+    /// the levels read.
     pub fn read_contexts(&mut self, signature: &Signature) {
         self.lowest = signature.lowest();
         let count = signature.context_count();
-        let mut declared = Vec::new();
         for index in self.read..count {
             let id = ContextId::new(index);
             let Some(context) = signature.context(id) else {
@@ -586,39 +653,12 @@ impl Graph {
             for &level in context.levels.iter().chain(&context.inner) {
                 self.owned.insert(level, block);
             }
-            let mine = |level: LevelId| {
-                context.place(level).is_some() || context.inner.binary_search(&level).is_ok()
-            };
-            declared.extend(
-                context
-                    .within
-                    .iter()
-                    .filter(|&&(from, to, _)| !mine(from) && !mine(to))
-                    .copied(),
-            );
         }
         self.read = count.max(self.read);
-        if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-            self.trace = Some(
-                (0..signature.global_count())
-                    .map(GlobalId::new)
-                    .map(|global| (global, signature.context_id(global)))
-                    .collect(),
-            );
-        }
-        // An edge that names a level of a context is that context's, not the
-        // program's.
-        let owned = &self.owned;
-        self.program.extend(
-            declared
-                .into_iter()
-                .filter(|(from, to, _)| !owned.contains_key(from) && !owned.contains_key(to)),
-        );
     }
 
     /// Drops what the checks of a module asked for, once each global was
-    /// checked against its context: no constraint of one block is read by
-    /// another.
+    /// checked: what a block derived is all a later check reads of it.
     ///
     /// # Cost
     ///
@@ -626,7 +666,11 @@ impl Graph {
     pub fn end_module(&mut self) {
         self.constraints.clear();
         self.by_global.clear();
-        self.assumed.clear();
+        self.mentions.clear();
+        self.standing.clear();
+        self.standing_blocks.clear();
+        self.marked.clear();
+        self.marks.clear();
         self.inner_nodes.clear();
         self.links.clear();
         self.mark_nodes.clear();
@@ -645,151 +689,650 @@ impl Graph {
     fn named(&self, node: Level) -> bool {
         self.core.contains_key(&node) || Some(node) == self.bottom
     }
-}
 
-/// A level of the hypotheses a check reads: the lowest level, or a level of
-/// the core.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Point2 {
-    Lowest,
-    At(LevelId),
-}
-
-/// What a check may assume of levels: the constraints a context declares,
-/// with those of the program, and the lowest level below every level.
-/// It answers whether they entail a constraint, by the longest path between
-/// its two ends; it searches and chooses nothing.
-///
-/// # Invariants
-///
-/// `out` holds, for each level, the constraints from it, `(to, steps)`.
-/// Once [`Hypotheses::consistent`] said yes, no cycle goes up a level, so a
-/// longest path is finite.
-#[derive(Default, Debug)]
-struct Hypotheses {
-    out: BTreeMap<Point2, Vec<(Point2, u32)>>,
-    /// The longest paths from each level asked so far.
-    from: BTreeMap<Point2, BTreeMap<Point2, u32>>,
-    /// The steps of every constraint together: no path that goes up no
-    /// cycle is longer, so a longer one goes up a cycle.
-    bound: u32,
-    /// True once a path was found to go up a cycle: such constraints hold
-    /// of no levels, and entail nothing a check may rely on.
-    cyclic: bool,
-}
-
-impl Hypotheses {
-    /// The constraints `edges`, with `lowest` read as the lowest level.
-    fn of<'a>(
-        edges: impl IntoIterator<Item = &'a (LevelId, LevelId, u32)>,
-        lowest: Option<LevelId>,
-    ) -> Hypotheses {
-        let point = |level: LevelId| match Some(level) == lowest {
-            true => Point2::Lowest,
-            false => Point2::At(level),
-        };
-        let mut out: BTreeMap<Point2, Vec<(Point2, u32)>> = BTreeMap::new();
-        let mut bound = 0u32;
-        for &(from, to, steps) in edges {
-            out.entry(point(from)).or_default().push((point(to), steps));
-            out.entry(point(to)).or_default();
-            bound = bound.saturating_add(steps);
-        }
-        Hypotheses {
-            out,
-            from: BTreeMap::new(),
-            bound,
-            cyclic: false,
+    /// The node `named` stands at in a mention whose written levels stand
+    /// at `own` and whose inner levels read stand at `inner`.
+    fn node_of(
+        &mut self,
+        named: Named,
+        own: &dyn Fn(LevelId) -> Option<Level>,
+        mark: Option<Level>,
+    ) -> Level {
+        match named {
+            Named::Lowest => self.bottom(),
+            Named::At(level) => match own(level) {
+                Some(node) => node,
+                None => match mark.and_then(|mark| self.inner_nodes.get(&(mark, level))) {
+                    Some(&node) => node,
+                    None => self.of_core(level),
+                },
+            },
         }
     }
-
-    /// True when no cycle of the constraints goes up a level, counting the
-    /// lowest level below every level: a level at most the lowest one with
-    /// a step into it is such a cycle (`lang.md` 1.4).
-    ///
-    /// # Cost
-    ///
-    /// One [`strong_components`] over the constraints and an edge from the
-    /// lowest level to each level.
-    fn consistent(&self) -> bool {
-        let mut points: Vec<Point2> = self.out.keys().copied().collect();
-        if !points.contains(&Point2::Lowest) {
-            points.push(Point2::Lowest);
-        }
-        let index: BTreeMap<Point2, u32> = points
+}
+/// Checks the shape of the context `id` (`docs/compiler.md` 3.5): its
+/// levels and its inner levels are sorted and apart, each level has a
+/// variance, and its mark is one of its levels. A refusal stands at
+/// `global`, a global of the block.
+///
+/// # Cost
+///
+/// Linear in the levels of the context, once for each context.
+fn check_shape<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: ContextId,
+    global: GlobalId,
+) -> Result<(), Refusal> {
+    if kernel.levels.checked.contains(&id) {
+        return Ok(());
+    }
+    let malformed = Refusal {
+        origin: Origin::CHECKER,
+        global,
+        why: Why::Malformed,
+        error: None,
+    };
+    let Some(context) = kernel.signature.context(id) else {
+        return Err(malformed);
+    };
+    let sorted = |levels: &[LevelId]| levels.windows(2).all(|pair| pair[0] < pair[1]);
+    let shaped = sorted(&context.levels)
+        && sorted(&context.inner)
+        && sorted(&context.held)
+        && context.variance.len() == context.levels.len()
+        && context
+            .mark
+            .is_none_or(|mark| context.place(mark).is_some())
+        && context
+            .inner
             .iter()
-            .enumerate()
-            .map(|(at, point)| (*point, count(at)))
+            .all(|level| context.place(*level).is_none());
+    if !shaped {
+        return Err(malformed);
+    }
+    kernel.levels.checked.insert(id);
+    Ok(())
+}
+
+/// The constraints of the block of the context `id`, read onto the levels a
+/// mention of its member writes, the levels of the program and the lowest
+/// one: its inner levels read through, which is exact for constraints
+/// `x + k <= y`. `None` where the block was not checked.
+///
+/// # Cost
+///
+/// A lookup; the first time for a context, one [`project`] of the block's
+/// constraints.
+fn projected<S: Terms>(kernel: &mut Kernel<'_, S>, id: ContextId) -> Option<Rc<Vec<Edge>>> {
+    if let Some(found) = kernel.levels.projected.get(&id) {
+        return Some(Rc::clone(found));
+    }
+    let signature = kernel.signature;
+    let block = kernel.levels.blocks.get(&signature.block_of(id))?;
+    let context = signature.context(id)?;
+    let keep = |named: Named| match named {
+        Named::Lowest => true,
+        Named::At(level) => context.inner.binary_search(&level).is_err(),
+    };
+    let made = Rc::new(project(&block.edges, keep).unwrap_or_default());
+    kernel.levels.projected.insert(id, Rc::clone(&made));
+    Some(made)
+}
+
+/// Puts on the nodes of each mention the check of `id` made of a member of
+/// another block the constraints of that block (`lang.md` 1.4): those on
+/// the levels the mention writes, and those on each inner level read at
+/// its mark, with every inner level read nowhere at that mark read
+/// through. Elimination of those is exact for constraints `x + k <= y`, so
+/// the order the inner levels were read in changes nothing.
+///
+/// # Cost
+///
+/// For each mention, one constraint for each constraint its member's
+/// [`projected`] gives; for each inner level read at a mark, a walk of the
+/// block's constraints from it through the inner levels read nowhere.
+fn expand<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
+    let signature = kernel.signature;
+    let here = signature.context_id(id).map(|c| signature.block_of(c));
+    let mentions = kernel.levels.mentions.remove(&id).unwrap_or_default();
+    for mention in mentions {
+        // A mention inside its block stands at the block's own levels,
+        // whose constraints are what this check derives.
+        if Some(signature.block_of(mention.context)) == here {
+            continue;
+        }
+        let Some(edges) = projected(kernel, mention.context) else {
+            continue;
+        };
+        let own = |level: LevelId| {
+            mention
+                .own
+                .binary_search_by_key(&level, |&(at, _)| at)
+                .ok()
+                .and_then(|at| mention.own.get(at))
+                .map(|&(_, node)| node)
+        };
+        for edge in edges.iter() {
+            let lower = kernel.levels.node_of(edge.from, &own, None);
+            let upper = kernel.levels.node_of(edge.to, &own, None);
+            kernel
+                .levels
+                .steps(lower, upper, edge.steps, id, mention.origin);
+        }
+    }
+    // The levels of another block read at no instance stand at one instance
+    // of it: its constraints, read onto the levels read.
+    let standing = kernel
+        .levels
+        .standing_blocks
+        .remove(&id)
+        .unwrap_or_default();
+    for block_id in standing {
+        let Some(block) = kernel.levels.blocks.get(&block_id).cloned() else {
+            continue;
+        };
+        let read: BTreeMap<LevelId, Level> = kernel
+            .levels
+            .standing
+            .range((id, LevelId::new(0))..)
+            .take_while(|((global, _), _)| *global == id)
+            .filter(|((_, level), _)| kernel.levels.owned.get(level) == Some(&block_id))
+            .map(|(&(_, level), &node)| (level, node))
             .collect();
-        let at = |point: &Point2| index.get(point).copied().unwrap_or(0);
-        let mut successors: Vec<Vec<u32>> = vec![Vec::new(); points.len()];
-        for (from, edges) in &self.out {
-            if let Some(slot) = successors.get_mut(at(from) as usize) {
-                slot.extend(edges.iter().map(|(to, _)| at(to)));
-            }
+        let owned = &kernel.levels.owned;
+        let keep = |named: Named| match named {
+            Named::Lowest => true,
+            Named::At(level) => read.contains_key(&level) || owned.get(&level) != Some(&block_id),
+        };
+        let edges = project(&block.edges, keep).unwrap_or_default();
+        let own = |level: LevelId| read.get(&level).copied();
+        for edge in edges {
+            let lower = kernel.levels.node_of(edge.from, &own, None);
+            let upper = kernel.levels.node_of(edge.to, &own, None);
+            kernel
+                .levels
+                .steps(lower, upper, edge.steps, id, Origin::CHECKER);
         }
-        let lowest = at(&Point2::Lowest);
-        if let Some(slot) = successors.get_mut(lowest as usize) {
-            slot.extend(0..count(points.len()));
-        }
-        let component = strong_components(&successors);
-        let comp = |point: &Point2| component.get(at(point) as usize).copied();
-        self.out.iter().all(|(from, edges)| {
-            edges
-                .iter()
-                .all(|(to, steps)| *steps == 0 || comp(from) != comp(to))
-        })
     }
-
-    /// True when the constraints entail `lower + steps <= upper`.
-    ///
-    /// # Cost
-    ///
-    /// The first question from `lower` relaxes the longest paths from it,
-    /// each constraint read once for each time the path to its start grows;
-    /// later questions from it are one lookup.
-    fn entail(&mut self, lower: Point2, upper: Point2, steps: u32) -> bool {
-        if steps == 0 && (lower == upper || lower == Point2::Lowest) {
-            return true;
+    let marks = kernel.levels.marks.remove(&id).unwrap_or_default();
+    for mark in marks {
+        let Some(marked) = kernel.levels.marked.get(&mark).cloned() else {
+            continue;
+        };
+        let block_id = signature.block_of(marked.context);
+        if Some(block_id) == here {
+            continue;
         }
-        let paths = self.longest_from(lower);
-        let (to_lowest, to_upper) = (paths.get(&Point2::Lowest).copied(), paths.get(&upper).copied());
-        if self.cyclic {
-            return false;
-        }
-        // A level at most the lowest one with a path is below every level.
-        if lower != Point2::Lowest && to_lowest.is_some_and(|at| at >= steps) {
-            return true;
-        }
-        to_upper.is_some_and(|at| at >= steps)
-    }
-
-    /// The longest path from `start` to each level it reaches.
-    fn longest_from(&mut self, start: Point2) -> &BTreeMap<Point2, u32> {
-        if !self.from.contains_key(&start) {
-            let mut best: BTreeMap<Point2, u32> = BTreeMap::new();
-            let mut todo = vec![(start, 0u32)];
-            while let Some((at, so_far)) = todo.pop() {
-                for &(to, steps) in self.out.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
-                    let total = so_far.saturating_add(steps);
-                    // Longer than every step together: the path goes up a
-                    // cycle, and grows without end.
-                    if total > self.bound {
-                        self.cyclic = true;
-                        todo.clear();
-                        break;
-                    }
-                    if best.get(&to).is_none_or(|&was| was < total) {
-                        best.insert(to, total);
-                        todo.push((to, total));
+        let (Some(block), Some(context)) = (
+            kernel.levels.blocks.get(&block_id).cloned(),
+            signature.context(marked.context),
+        ) else {
+            continue;
+        };
+        let read: Vec<(LevelId, Level)> = kernel
+            .levels
+            .inner_nodes
+            .range((mark, LevelId::new(0))..)
+            .take_while(|((at, _), _)| *at == mark)
+            .map(|(&(_, level), &node)| (level, node))
+            .collect();
+        let own = |level: LevelId| marked.own.get(&level).copied();
+        for &(level, node) in &read {
+            for up in [true, false] {
+                let ends = walk(&block, context, &read, level, up);
+                for (other, steps) in ends {
+                    let at = kernel.levels.node_of(other, &own, Some(mark));
+                    match up {
+                        true => kernel.levels.steps(node, at, steps, id, Origin::CHECKER),
+                        false => kernel.levels.steps(at, node, steps, id, Origin::CHECKER),
                     }
                 }
             }
-            self.from.insert(start, best);
         }
-        static EMPTY: BTreeMap<Point2, u32> = BTreeMap::new();
-        self.from.get(&start).unwrap_or(&EMPTY)
     }
+}
+
+/// The ends of the constraints of `block` from the inner level `level` of
+/// the member of `context`, upward where `up` holds and downward
+/// otherwise, read through each inner level not in `read`: each end with
+/// the most steps to it.
+///
+/// # Cost
+///
+/// A walk of the constraints from `level`, each inner level entered once
+/// for each time the steps to it grow, no further than the block's bound.
+fn walk(
+    block: &Block,
+    context: &LevelContext,
+    read: &[(LevelId, Level)],
+    level: LevelId,
+    up: bool,
+) -> BTreeMap<Named, u32> {
+    let unread = |other: LevelId| {
+        context.inner.binary_search(&other).is_ok()
+            && read.binary_search_by_key(&other, |&(at, _)| at).is_err()
+    };
+    let mut ends: BTreeMap<Named, u32> = BTreeMap::new();
+    let mut passed: BTreeMap<LevelId, u32> = BTreeMap::new();
+    let mut todo: Vec<(LevelId, u32)> = vec![(level, 0)];
+    while let Some((at, so_far)) = todo.pop() {
+        for &(other, steps, smaller) in block.around.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+            if smaller != up {
+                continue;
+            }
+            let total = so_far.saturating_add(steps);
+            match other {
+                Named::At(other) if other == level => {}
+                Named::At(other) if unread(other) => {
+                    if total <= block.bound && passed.get(&other).is_none_or(|&was| was < total) {
+                        passed.insert(other, total);
+                        todo.push((other, total));
+                    }
+                }
+                _ => {
+                    let slot = ends.entry(other).or_insert(total);
+                    *slot = (*slot).max(total);
+                }
+            }
+        }
+    }
+    ends
+}
+
+/// Checks the levels of the global `id` (`docs/compiler.md` 3.5): the shape
+/// and the variances of the context of its block, then the constraints its
+/// check needed, with those of the blocks it mentions put on their
+/// instances, read through the nodes no term names. Each level they name
+/// must be a level of the block, of the program or the lowest one. What
+/// they say is kept for the block, and checked with the rest of it at
+/// [`end_block`]. A global with no context stands at levels of the
+/// program: what its check needed joins the constraints of the program, as
+/// a monomorphic universe constraint does in Rocq.
+///
+/// # Errors
+///
+/// `Why::Universe` where the check needed a cycle that goes up a level;
+/// `Why::Instance` where a level belongs to another block.
+///
+/// # Cost
+///
+/// [`check_shape`] once for each context, one [`expand`], and one
+/// [`read_through`] of the constraints the check of `id` recorded.
+///
+/// # Called by
+///
+/// [`crate::Checking::module`].
+pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
+    let context = kernel.signature.context_id(id);
+    if let Some(context) = context {
+        check_shape(kernel, context, id)?;
+        check_variance(kernel, context, id)?;
+    }
+    expand(kernel, id);
+    let mine: Vec<Constraint> = kernel
+        .levels
+        .by_global
+        .get(&id)
+        .map(|places| {
+            places
+                .iter()
+                .filter_map(|&at| kernel.levels.constraints.get(at as usize).copied())
+                .collect()
+        })
+        .unwrap_or_default();
+    if mine.is_empty() {
+        return Ok(());
+    }
+    let signature = kernel.signature;
+    let declared = context.and_then(|context| signature.context(context));
+    let graph = &kernel.levels;
+    // A level the block names only inside a proof is one the check may
+    // choose: it is read through, as a level no term names (`lang.md` 1.5).
+    let held: &[LevelId] = declared.map_or(&[], |context| context.held.as_slice());
+    let named = |node: Level| {
+        graph.named(node)
+            && graph
+                .core
+                .get(&node)
+                .is_none_or(|level| held.binary_search(level).is_err())
+    };
+    let needed = read_through(&mine, named).map_err(|_| {
+        let cycle = cycle_of(&mine).unwrap_or_default();
+        universe(id, &cycle)
+    })?;
+    let ours = |level: LevelId| {
+        declared.is_some_and(|context| {
+            context.place(level).is_some() || context.inner.binary_search(&level).is_ok()
+        })
+    };
+    let mut edges: Vec<Edge> = Vec::with_capacity(needed.len());
+    for (from, to, steps, first) in needed {
+        let point = |node: Option<Level>| -> Option<Named> {
+            let Some(node) = node else {
+                return Some(Named::Lowest);
+            };
+            match graph.core_of(node) {
+                None => Some(Named::Lowest),
+                Some(level) if ours(level) || !graph.owned.contains_key(&level) => {
+                    Some(Named::At(level))
+                }
+                Some(_) => None,
+            }
+        };
+        let (Some(from_p), Some(to_p)) = (point(from), point(Some(to))) else {
+            return Err(Refusal {
+                origin: first.origin,
+                global: id,
+                why: Why::Instance,
+                error: None,
+            });
+        };
+        let (from, to) = (from_p, to_p);
+        if from == to && steps == 0 {
+            continue;
+        }
+        edges.push(Edge {
+            from,
+            to,
+            steps,
+            global: id,
+            origin: first.origin,
+        });
+    }
+    let block = context.map(|context| signature.block_of(context));
+    let owned = &kernel.levels.owned;
+    let in_block = |named: Named| match (named, block) {
+        (Named::At(level), Some(block)) => owned.get(&level) == Some(&block),
+        _ => false,
+    };
+    let mut program = false;
+    for &edge in &edges {
+        match (block, in_block(edge.from) || in_block(edge.to)) {
+            (Some(block), true) => add_edge(kernel.levels.building.entry(block).or_default(), edge),
+            _ => {
+                add_edge(&mut kernel.levels.program, edge);
+                program = true;
+            }
+        }
+    }
+    kernel.levels.derived.insert(id, edges);
+    if program && let Some(cycle) = program_cycle(&kernel.levels) {
+        return Err(universe(id, &cycle));
+    }
+    Ok(())
+}
+
+/// The last global of `globals` of each block, by global: the block whose
+/// constraints are complete once its check ends.
+///
+/// # Cost
+///
+/// A lookup of the context of each global, and a map of the blocks.
+pub fn last_members(signature: &Signature, globals: &[GlobalId]) -> BTreeMap<GlobalId, ContextId> {
+    let mut last: BTreeMap<ContextId, GlobalId> = BTreeMap::new();
+    for &global in globals {
+        if let Some(context) = signature.context_id(global) {
+            last.insert(signature.block_of(context), global);
+        }
+    }
+    last.into_iter()
+        .map(|(block, global)| (global, block))
+        .collect()
+}
+
+/// Ends the check of the block `block`, once each of its members given was
+/// checked, `at` last (`lang.md` 1.4): the constraints its members' checks
+/// derived, with those of the program, must go up a level around no
+/// cycle. They are then its constraints, which a later mention puts on its
+/// instance, and what they say of the levels of the program, read through
+/// the block's own, holds for the whole program.
+///
+/// # Errors
+///
+/// `Why::Universe` at `at`, with the steps of the cycle.
+///
+/// # Cost
+///
+/// One [`cycle_of`] over the block's constraints and the program's, and
+/// one [`project`] of the block's onto the levels of the program.
+///
+/// # Called by
+///
+/// [`crate::Checking::module`].
+pub fn end_block<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    block: ContextId,
+    at: GlobalId,
+) -> Result<(), Refusal> {
+    let graph = &mut kernel.levels;
+    let edges: Vec<Edge> = graph
+        .building
+        .remove(&block)
+        .map(|edges| edges.into_values().collect())
+        .unwrap_or_default();
+    let owned = &graph.owned;
+    let ours = |level: LevelId| owned.get(&level) == Some(&block);
+    let made = Rc::new(Block::of(edges, ours));
+    graph.blocks.insert(block, Rc::clone(&made));
+    if made.edges.is_empty() {
+        return Ok(());
+    }
+    let all: Vec<Edge> = made
+        .edges
+        .iter()
+        .chain(graph.program.values())
+        .copied()
+        .collect();
+    if let Some(cycle) = named_cycle(&all) {
+        return Err(universe(at, &cycle));
+    }
+    let keep = |named: Named| match named {
+        Named::Lowest => true,
+        Named::At(level) => !ours(level),
+    };
+    let onto_program = project(&made.edges, keep).unwrap_or_default();
+    for edge in onto_program {
+        add_edge(&mut graph.program, edge);
+    }
+    Ok(())
+}
+
+/// The check of the levels of the whole program, once every module is
+/// checked: the constraints the checks derived between levels of the
+/// program go up a level around no cycle (`lang.md` 1.4). The refusal
+/// stands at `last`.
+///
+/// # Cost
+///
+/// One [`cycle_of`] over the constraints of the program.
+///
+/// # Called by
+///
+/// [`crate::Checking::finish`].
+pub fn check_program<S: Terms>(kernel: &mut Kernel<'_, S>, last: GlobalId) -> Result<(), Refusal> {
+    match program_cycle(&kernel.levels) {
+        None => Ok(()),
+        Some(cycle) => Err(universe(last, &cycle)),
+    }
+}
+
+/// A cycle of the constraints of the program that goes up a level, where
+/// one does.
+fn program_cycle(graph: &Graph) -> Option<Vec<Constraint>> {
+    let edges: Vec<Edge> = graph.program.values().copied().collect();
+    named_cycle(&edges)
+}
+
+/// The refusal of the levels of `global`, which go up a level around
+/// `cycle` (LUS2006, `lang.md` 1.4): the writer's error, shown at the step
+/// of the cycle the source wrote last, with each step the source wrote.
+fn universe(global: GlobalId, cycle: &[Constraint]) -> Refusal {
+    let origin = cycle
+        .iter()
+        .map(|step| step.origin)
+        .filter(|origin| !origin.is_checker())
+        .max_by_key(|origin| origin.0)
+        .unwrap_or(Origin::CHECKER);
+    let mut error = CheckError::new(origin, CheckCode::UniverseCycle);
+    let mut named: BTreeSet<GlobalId> = BTreeSet::new();
+    for step in cycle {
+        if named.insert(step.global) {
+            error.data.push(("definition", Datum::Global(step.global)));
+        }
+        if !step.origin.is_checker() {
+            let says = match step.steps {
+                0 => "needs a level at least this high",
+                _ => "needs a level above this one",
+            };
+            error.related.push((step.origin, says));
+        }
+    }
+    Refusal {
+        origin,
+        global,
+        why: Why::Universe,
+        error: Some(Box::new(error)),
+    }
+}
+
+/// The derived constraints `edges` as constraints between nodes, one node
+/// for each level they name and one for the lowest level, below every
+/// other: the nodes and the constraints.
+fn as_nodes(edges: &[Edge]) -> (Vec<Named>, Vec<Constraint>) {
+    let mut names: Vec<Named> = vec![Named::Lowest];
+    let mut index: BTreeMap<Named, Level> = BTreeMap::new();
+    index.insert(Named::Lowest, Level(0));
+    let mut node = |named: Named| {
+        let next = Level(count(names.len()));
+        *index.entry(named).or_insert_with(|| {
+            names.push(named);
+            next
+        })
+    };
+    let constraints = edges
+        .iter()
+        .map(|edge| Constraint {
+            lower: node(edge.from),
+            upper: node(edge.to),
+            steps: edge.steps,
+            global: edge.global,
+            origin: edge.origin,
+        })
+        .collect();
+    (names, constraints)
+}
+
+/// A cycle of `edges` that goes up a level, the lowest level below every
+/// level, where one does: a level at most the lowest one with a step into
+/// it is one (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// As [`cycle_of`], with one constraint more for each level.
+fn named_cycle(edges: &[Edge]) -> Option<Vec<Constraint>> {
+    let (names, mut constraints) = as_nodes(edges);
+    let lowest = Level(0);
+    for at in 1..names.len() {
+        constraints.push(Constraint {
+            lower: lowest,
+            upper: Level(count(at)),
+            steps: 0,
+            global: GlobalId::new(0),
+            origin: Origin::CHECKER,
+        });
+    }
+    cycle_of(&constraints)
+}
+
+/// The constraints `edges` read onto the levels `keep` holds, through the
+/// others: [`read_through`] of them. Exact for constraints `x + k <= y`.
+///
+/// # Errors
+///
+/// The constraint that goes up a level inside a cycle, where one does.
+///
+/// # Cost
+///
+/// One [`read_through`] of the edges.
+fn project(edges: &[Edge], keep: impl Fn(Named) -> bool) -> Result<Vec<Edge>, Constraint> {
+    let (names, constraints) = as_nodes(edges);
+    let name = |node: Level| names.get(node.0 as usize).copied().unwrap_or(Named::Lowest);
+    let needed = read_through(&constraints, |node| keep(name(node)))?;
+    Ok(needed
+        .into_iter()
+        .map(|(from, to, steps, first)| Edge {
+            from: from.map_or(Named::Lowest, name),
+            to: name(to),
+            steps,
+            global: first.global,
+            origin: first.origin,
+        })
+        .filter(|edge| edge.from != edge.to || edge.steps > 0)
+        .collect())
+}
+
+/// A cycle of `constraints` that goes up a level, where one does: each step
+/// in order, the last back to the first.
+///
+/// # Cost
+///
+/// One [`strong_components`] over the constraints, and one walk inside the
+/// component of the first constraint that goes up a level in one.
+fn cycle_of(constraints: &[Constraint]) -> Option<Vec<Constraint>> {
+    let mut index: BTreeMap<Level, u32> = BTreeMap::new();
+    for constraint in constraints {
+        for node in [constraint.lower, constraint.upper] {
+            let next = count(index.len());
+            index.entry(node).or_insert(next);
+        }
+    }
+    let at = |node: Level| index.get(&node).copied().unwrap_or(0) as usize;
+    let mut successors: Vec<Vec<u32>> = vec![Vec::new(); index.len()];
+    let mut out: Vec<Vec<&Constraint>> = vec![Vec::new(); index.len()];
+    for constraint in constraints {
+        if let Some(slot) = successors.get_mut(at(constraint.lower)) {
+            slot.push(count(at(constraint.upper)));
+        }
+        if let Some(slot) = out.get_mut(at(constraint.lower)) {
+            slot.push(constraint);
+        }
+    }
+    let component = strong_components(&successors);
+    let comp = |node: Level| component.get(at(node)).copied();
+    let first = constraints
+        .iter()
+        .find(|c| c.steps > 0 && comp(c.lower) == comp(c.upper))?;
+    // The way back from the upper end of `first` to its lower end, inside
+    // their component, by a walk that keeps the step into each node.
+    let mut came: BTreeMap<Level, &Constraint> = BTreeMap::new();
+    let mut todo = std::collections::VecDeque::from([first.upper]);
+    while let Some(node) = todo.pop_front() {
+        if node == first.lower {
+            break;
+        }
+        for &step in out.get(at(node)).map(Vec::as_slice).unwrap_or(&[]) {
+            if comp(step.upper) == comp(first.lower)
+                && step.upper != first.upper
+                && !came.contains_key(&step.upper)
+            {
+                came.insert(step.upper, step);
+                todo.push_back(step.upper);
+            }
+        }
+    }
+    let mut steps = vec![*first];
+    let mut node = first.lower;
+    let mut back = Vec::new();
+    while node != first.upper {
+        let Some(step) = came.get(&node) else {
+            break;
+        };
+        back.push(**step);
+        node = step.lower;
+    }
+    back.reverse();
+    steps.extend(back);
+    Some(steps)
 }
 
 /// One edge of what a check needs, read through the nodes no term names:
@@ -1004,409 +1547,6 @@ fn check_variance<S: Terms>(
         }
     }
     Ok(())
-}
-
-/// Checks that the context `id` is consistent and closed (`docs/compiler.md`
-/// 3.5): its levels are sorted, each has a variance, its mark is one of
-/// them and its inner levels are none of them; each constraint names only
-/// its levels, levels of no context and the lowest level; its constraints,
-/// with those of the program, go up a level around no cycle; and the
-/// constraints a mention must satisfy entail what it declares of its levels
-/// with its inner levels read through, so that its inner levels exist at
-/// every instance. A refusal stands at `global`, a global of the block.
-///
-/// # Cost
-///
-/// Linear in the size of the context, with a lookup of each level it names,
-/// one [`Hypotheses::consistent`], and one longest-path question for each
-/// constraint between its levels read through its inner levels.
-fn check_context<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    id: ContextId,
-    global: GlobalId,
-) -> Result<(), Refusal> {
-    if kernel.levels.checked.contains(&id) {
-        return Ok(());
-    }
-    let refuse = |why: Why| Refusal {
-        origin: Origin::CHECKER,
-        global,
-        why,
-        error: None,
-    };
-    let Some(context) = kernel.signature.context(id) else {
-        return Err(refuse(Why::Malformed));
-    };
-    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-        eprintln!(
-            "LUSCONTEXT {} levels={:?} inner={:?} mark={:?} variance={:?} edges={:?} within={:?}",
-            global.index(),
-            context.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
-            context.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
-            context.mark.map(|l| l.index()),
-            context.variance,
-            context
-                .edges
-                .iter()
-                .map(|(a, b, k)| (a.index(), b.index(), *k))
-                .collect::<Vec<_>>(),
-            context
-                .within
-                .iter()
-                .map(|(a, b, k)| (a.index(), b.index(), *k))
-                .collect::<Vec<_>>(),
-        );
-    }
-    let sorted = |levels: &[LevelId]| levels.windows(2).all(|pair| pair[0] < pair[1]);
-    let shaped = sorted(&context.levels)
-        && sorted(&context.inner)
-        && context.variance.len() == context.levels.len()
-        && context
-            .mark
-            .is_none_or(|mark| context.place(mark).is_some())
-        && context
-            .inner
-            .iter()
-            .all(|level| context.place(*level).is_none());
-    if !shaped {
-        return Err(refuse(Why::Malformed));
-    }
-    let lowest = kernel.levels.lowest;
-    let mine = |level: LevelId| {
-        context.place(level).is_some() || context.inner.binary_search(&level).is_ok()
-    };
-    let block = kernel.signature.block_of(id);
-    let closed = |level: LevelId| {
-        mine(level)
-            || Some(level) == lowest
-            || kernel
-                .levels
-                .owned
-                .get(&level)
-                .is_none_or(|owner| *owner == block)
-    };
-    let all = context.edges.iter().chain(&context.within);
-    if !all.clone().all(|&(from, to, _)| closed(from) && closed(to)) {
-        if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-            let open: Vec<(u32, Option<u32>)> = all
-                .clone()
-                .flat_map(|&(from, to, _)| [from, to])
-                .filter(|&level| !closed(level))
-                .map(|level| (level.index(), kernel.levels.owned.get(&level).map(|c| c.index())))
-                .collect();
-            eprintln!("LUSNOTCLOSED {} block={} {:?}", global.index(), block.index(), open);
-        }
-        return Err(refuse(Why::Instance));
-    }
-    let program = &kernel.levels.program;
-    let whole = Hypotheses::of(context.within.iter().chain(program), lowest);
-    if !whole.consistent() {
-        return Err(refuse(Why::Universe));
-    }
-    // The inner levels exist at every instance: what the context declares
-    // of its levels, read through its inner levels, the constraints of an
-    // instance entail.
-    let mut asked = Hypotheses::of(context.edges.iter().chain(program), lowest);
-    let inner: BTreeSet<LevelId> = context.inner.iter().copied().collect();
-    let point = |level: LevelId| match Some(level) == lowest {
-        true => Point2::Lowest,
-        false => Point2::At(level),
-    };
-    let mut nodes: BTreeMap<LevelId, Level> = BTreeMap::new();
-    let mut levels: Vec<LevelId> = Vec::new();
-    let mut node = |level: LevelId| {
-        let next = Level(count(levels.len()));
-        *nodes.entry(level).or_insert_with(|| {
-            levels.push(level);
-            next
-        })
-    };
-    let edges: Vec<Constraint> = context
-        .within
-        .iter()
-        .map(|&(from, to, steps)| Constraint {
-            lower: node(from),
-            upper: node(to),
-            steps,
-            global,
-            origin: Origin::CHECKER,
-        })
-        .collect();
-    let named = |node: Level| {
-        levels
-            .get(node.0 as usize)
-            .is_some_and(|level| !inner.contains(level))
-    };
-    let Ok(needed) = read_through(&edges, named) else {
-        return Err(refuse(Why::Universe));
-    };
-    for (from, to, steps, _) in needed {
-        let level = |node: Level| levels.get(node.0 as usize).copied();
-        let lower = match from {
-            None => Point2::Lowest,
-            Some(from) => level(from).map_or(Point2::Lowest, point),
-        };
-        let Some(upper) = level(to).map(point) else {
-            return Err(refuse(Why::Malformed));
-        };
-        if !asked.entail(lower, upper, steps) {
-            if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-                eprintln!("LUSINNEREXIST {} {:?} {:?} {}", global.index(), lower, upper, steps);
-            }
-            return Err(refuse(Why::Instance));
-        }
-    }
-    kernel.levels.checked.insert(id);
-    Ok(())
-}
-
-/// Checks the levels of the global `id` against the context of its block
-/// (`docs/compiler.md` 3.5): its context is consistent and closed, each
-/// level its check named is a level of the context, of the program or the
-/// lowest one, and every constraint its check needed, read through the
-/// nodes no term names, is one the context declares, with those of the
-/// program. That covers the instance of each mention: its constraints are
-/// among those the check needed. A global with no context stands at levels
-/// of the program: what its check needed between them joins the
-/// constraints of the program, which must stay without a cycle that goes
-/// up a level, as a monomorphic universe constraint does in Coq.
-///
-/// # Errors
-///
-/// `Why::Universe` where the check needed a cycle that goes up a level, or
-/// the context has one, or a global with no context closes one in the
-/// program; `Why::Instance` where a level belongs to another
-/// context or a constraint is not declared.
-///
-/// # Cost
-///
-/// [`check_context`] once for each context, then one [`read_through`] of
-/// the constraints the check of `id` recorded and a longest-path question
-/// for each constraint it gives, each start answered once.
-///
-/// # Called by
-///
-/// [`crate::Checking::module`].
-pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
-    let context = kernel.signature.context_id(id);
-    if context.is_none() && lus_term::debug_on!("LUS_LEVEL_TRACE") {
-        eprintln!("LUSNOCTX {}", id.index());
-    }
-    if let Some(context) = context
-        && let Err(refusal) = check_context(kernel, context, id)
-    {
-        if !lus_term::debug_on!("LUS_LEVEL_COUNT") {
-            return Err(refusal);
-        }
-        kernel.levels.checked.insert(context);
-        eprintln!("LUSCTX {} {:?}", id.index(), refusal.why);
-    }
-    if let Some(context) = context {
-        check_variance(kernel, context, id)?;
-    }
-    let mine: Vec<Constraint> = kernel
-        .levels
-        .by_global
-        .get(&id)
-        .map(|places| {
-            places
-                .iter()
-                .filter_map(|&at| kernel.levels.constraints.get(at as usize).copied())
-                .collect()
-        })
-        .unwrap_or_default();
-    if mine.is_empty() {
-        return Ok(());
-    }
-    let graph = &kernel.levels;
-    // A level the block names only inside a proof is one the check may
-    // choose: it is read through, as a level no term names (`lang.md` 1.5).
-    let held: &[LevelId] = context
-        .and_then(|context| kernel.signature.context(context))
-        .map_or(&[], |context| context.held.as_slice());
-    let named = |node: Level| {
-        graph.named(node)
-            && graph
-                .core
-                .get(&node)
-                .is_none_or(|level| held.binary_search(level).is_err())
-    };
-    let needed = read_through(&mine, named).map_err(|cycle| Refusal {
-        origin: cycle.origin,
-        global: id,
-        why: Why::Universe,
-        error: None,
-    })?;
-    let declared = context.and_then(|context| kernel.signature.context(context));
-    let empty = LevelContext::default();
-    let declared = declared.unwrap_or(&empty);
-    let lowest = graph.lowest;
-    // The members of a block share `within`, so what they may assume is
-    // read once for the block.
-    let shared = match context {
-        Some(context) => {
-            let block = kernel.signature.block_of(context);
-            let found = graph.assumed.get(&block).cloned();
-            match found {
-                Some(found) => found,
-                None => {
-                    let made = Rc::new(RefCell::new(Hypotheses::of(
-                        declared.within.iter().chain(&graph.program),
-                        lowest,
-                    )));
-                    kernel.levels.assumed.insert(block, Rc::clone(&made));
-                    made
-                }
-            }
-        }
-        None => Rc::new(RefCell::new(Hypotheses::of(graph.program.iter(), lowest))),
-    };
-    let graph = &kernel.levels;
-    let mut hypotheses = shared.borrow_mut();
-    let ours = |level: LevelId| {
-        declared.place(level).is_some() || declared.inner.binary_search(&level).is_ok()
-    };
-    let counting = lus_term::debug_on!("LUS_LEVEL_COUNT");
-    let class = |node: Option<Level>| -> String {
-        let Some(node) = node else {
-            return "lowest".into();
-        };
-        match graph.core_of(node) {
-            None => "lowest".into(),
-            Some(level) if declared.mark == Some(level) => format!("mark:{}", level.index()),
-            Some(level) if declared.place(level).is_some() => format!("own:{}", level.index()),
-            Some(level) if declared.inner.binary_search(&level).is_ok() => {
-                let alias = declared.aliases.iter().any(|(_, at)| *at == level);
-                let marks = graph.mark_nodes.contains(&node);
-                match (alias, marks) {
-                    (_, true) => format!("innermark:{}", level.index()),
-                    (true, _) => format!("inneralias:{}", level.index()),
-                    _ => format!("inner:{}", level.index()),
-                }
-            }
-            Some(level) if !graph.owned.contains_key(&level) => {
-                format!("program:{}", level.index())
-            }
-            Some(level) => {
-                let owner = graph.owned.get(&level).copied();
-                let first = (0..kernel.signature.global_count())
-                    .map(GlobalId::new)
-                    .find(|&global| kernel.signature.context_id(global) == owner);
-                format!(
-                    "foreign:{}@{}",
-                    level.index(),
-                    first.map_or(u32::MAX, |global| global.index())
-                )
-            }
-        }
-    };
-    let mut missing = 0usize;
-    let mut monomorphic: Vec<((LevelId, LevelId, u32), Origin)> = Vec::new();
-    for (from, to, steps, first) in needed {
-        let refuse = |why: Why| Refusal {
-            origin: first.origin,
-            global: id,
-            why,
-            error: None,
-        };
-        let point = |node: Option<Level>| -> Result<Point2, Refusal> {
-            let Some(node) = node else {
-                return Ok(Point2::Lowest);
-            };
-            match graph.core_of(node) {
-                None => Ok(Point2::Lowest),
-                Some(level) if ours(level) || !graph.owned.contains_key(&level) => {
-                    Ok(Point2::At(level))
-                }
-                Some(_) => Err(refuse(Why::Instance)),
-            }
-        };
-        let points = point(from).and_then(|lower| Ok((lower, point(Some(to))?)));
-        let entailed = match &points {
-            Ok((lower, upper)) => hypotheses.entail(*lower, *upper, steps),
-            Err(_) => false,
-        };
-        if entailed {
-            continue;
-        }
-        // A global with no context is at the levels of the program: what
-        // its check needs holds for the whole program (`lang.md` 1.4).
-        if context.is_none()
-            && let Ok((lower, upper)) = points
-        {
-            let at = |point: Point2| match point {
-                Point2::Lowest => lowest,
-                Point2::At(level) => Some(level),
-            };
-            if let (Some(lower), Some(upper)) = (at(lower), at(upper)) {
-                monomorphic.push(((lower, upper, steps), first.origin));
-                continue;
-            }
-        }
-        if counting {
-            missing += 1;
-            let name = kernel.signature.global(id).map(|decl| decl.name.clone());
-            eprintln!(
-                "LUSMISS {:?} {} {} {} {} origin={} nodes={:?}->{} first={}->{}",
-                name,
-                id.index(),
-                class(from),
-                class(Some(to)),
-                steps,
-                first.origin.0,
-                from.map(|n| n.0),
-                to.0,
-                first.lower.0,
-                first.upper.0
-            );
-            continue;
-        }
-        return Err(match points {
-            Err(refusal) => refusal,
-            Ok(_) => refuse(Why::Instance),
-        });
-    }
-    let _ = missing;
-    // The refusal stands at the step that closes a cycle.
-    for (edge, origin) in monomorphic {
-        kernel.levels.program.push(edge);
-        let lowest = kernel.levels.lowest;
-        if !Hypotheses::of(&kernel.levels.program, lowest).consistent() {
-            return Err(Refusal {
-                origin,
-                global: id,
-                why: Why::Universe,
-                error: None,
-            });
-        }
-    }
-    Ok(())
-}
-
-/// The check of the levels of the whole program, once every module is
-/// checked: the constraints the contexts declare between levels of the
-/// program go up a level around no cycle (`lang.md` 1.4). The refusal
-/// stands at `last`.
-///
-/// # Cost
-///
-/// One [`Hypotheses::consistent`] over the constraints of the program.
-///
-/// # Called by
-///
-/// [`crate::Checking::finish`].
-pub fn check_program<S: Terms>(kernel: &mut Kernel<'_, S>, last: GlobalId) -> Result<(), Refusal> {
-    kernel.levels.read_contexts(kernel.signature);
-    let lowest = kernel.levels.lowest;
-    match Hypotheses::of(&kernel.levels.program, lowest).consistent() {
-        true => Ok(()),
-        false => Err(Refusal {
-            origin: Origin::CHECKER,
-            global: last,
-            why: Why::Universe,
-            error: None,
-        }),
-    }
 }
 
 /// Puts the content `P` of the library's `Invariant`, the sort of the second

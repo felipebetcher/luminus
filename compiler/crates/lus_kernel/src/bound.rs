@@ -62,7 +62,10 @@ fn read_kind<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     use ValueKind as V;
     match value.kind() {
-        V::Var(_, spine) | V::Global(_, spine, ..) | V::Fix(_, _, spine) | V::Decided(_, spine, _) => {
+        V::Var(_, spine)
+        | V::Global(_, spine, ..)
+        | V::Fix(_, _, spine)
+        | V::Decided(_, spine, _) => {
             if let Some(found) = refined(kernel, depth, value)? {
                 return Ok(Some(found));
             }
