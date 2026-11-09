@@ -620,6 +620,10 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 
 /// Whether the term is a record written in place: a constructor applied, or
 /// a tuple.
+///
+/// # Cost
+///
+/// One read of the term, and of the head of an application.
 pub(crate) fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
     match store.term(term) {
         Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(..))),
@@ -720,6 +724,11 @@ pub(crate) fn held_field<S: Terms>(
 /// # Cost
 ///
 /// Constant: one read of the table.
+///
+/// # Mirrors
+///
+/// `lus_core::check::ends::holds_may_not_end`, a record that holds what
+/// may not end (`lang.md` 2.8).
 ///
 /// # Called by
 ///

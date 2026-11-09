@@ -51,6 +51,10 @@ impl Order {
     }
 
     /// True for the strict orders.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one comparison.
     pub fn is_strict(self) -> bool {
         matches!(
             self,

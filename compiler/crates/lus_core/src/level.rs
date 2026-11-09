@@ -294,7 +294,7 @@ impl LevelGraph {
     ///
     /// # Called by
     ///
-    /// [`crate::instance::mention`], and the cache of `lus_elab` where it
+    /// [`crate::instance::mention`], and the cache of [`lus_elab`] where it
     /// takes a statement.
     pub fn add_steps(
         &mut self,
@@ -607,6 +607,11 @@ impl LevelGraph {
     }
 
     /// The marks the run wrote from the level `first` on.
+    ///
+    /// # Cost
+    ///
+    /// One range of the map of marks: logarithmic in the marks, and linear
+    /// in those it gives.
     pub fn marks_from(&self, first: u32) -> Vec<LevelId> {
         self.marks
             .range(LevelId::new(first)..)

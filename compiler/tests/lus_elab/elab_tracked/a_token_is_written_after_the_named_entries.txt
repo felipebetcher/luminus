@@ -1,4 +1,4 @@
-error[LUS2020]: an entry is not written as the callee asks: write `token`: a bare name fills the binder of its name
+warning[LUS2020]: an entry is not written as the callee asks: write `token`: a bare name fills the binder of its name
  --> main.lus:2:56
   |
 2 | order = function (token: Token, x: u64) -> u64 { spend(token = token, x) };

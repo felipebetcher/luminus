@@ -2310,6 +2310,10 @@ pub(crate) struct WaitingLambda<'r> {
 /// stands in is checked: one whose binders are still of a type not known
 /// waits no more, and says nothing.
 ///
+/// # Cost
+///
+/// One [`spelled_lambda`] of each lambda that waited.
+///
 /// # Called by
 ///
 /// `crate::call::match_with`.

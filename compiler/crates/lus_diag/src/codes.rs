@@ -337,8 +337,8 @@ codes! {
 /// in the table of `lang.md` section 8, marked retired, and no constant may
 /// take its number again.
 pub const RETIRED: &[u16] = &[
-    6, 1001, 1008, 2004, 2005, 2007, 2050, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014, 4015,
-    4017, 6003, 6007, 6012, 9001, 9004,
+    6, 1001, 1008, 2004, 2005, 2007, 2033, 2050, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014,
+    4015, 4017, 6003, 6007, 6012, 9001, 9004,
 ];
 
 /// The "Error" column of the row of a retired code.

@@ -590,7 +590,7 @@ fn binders_and_result<'r>(
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
     if written == PiClass::Computed && !checker_runs && pending.is_none() {
-        key_types_name_keys(ctx, from, &binders, &locals)?;
+        key_types_name_keys(ctx, from, &binders, (&entries, &locals))?;
     }
     let of_result = ctx.fresh_level();
     // A bare entry of the result names one of the parameters, which stand
@@ -607,9 +607,10 @@ fn binders_and_result<'r>(
 }
 
 /// LUS2018 at the first key whose type names a binder of the signature that
-/// is not chosen at compile time (`lang.md` 2.15): a key is closed where
-/// the function is compiled, and so is its type. The binders stand from the
-/// local `from`, one local each.
+/// runs and is not chosen at compile time (`lang.md` 2.15): a key is closed
+/// where the function is compiled, and so is its type. An erased binder
+/// has no value that runs, so a key's type may name it. The binders stand
+/// from the local `from`, one local each.
 ///
 /// # Cost
 ///
@@ -619,18 +620,14 @@ fn key_types_name_keys<'r>(
     ctx: &mut Ctx<'_, 'r>,
     from: usize,
     binders: &[Binder],
-    locals: &[SignatureLocal<'r>],
+    (entries, locals): (&[Entry<'r>], &[SignatureLocal<'r>]),
 ) -> Elab<'r, ()> {
     let from = u32::try_from(from).unwrap_or(u32::MAX);
     let mut chosen = Vec::with_capacity(binders.len());
-    for (at, (binder, local)) in binders.iter().zip(locals).enumerate() {
+    for (at, ((binder, entry), local)) in binders.iter().zip(entries).zip(locals).enumerate() {
         let depth = Lvl(from.saturating_add(u32::try_from(at).unwrap_or(u32::MAX)));
-        chosen.push(lus_core::check::is_chosen(
-            ctx.cx(),
-            binder,
-            &local.ty,
-            depth,
-        )?);
+        let erased = entry.class == Class4::Zero;
+        chosen.push(erased || lus_core::check::is_chosen(ctx.cx(), binder, &local.ty, depth)?);
         if !binder.key {
             continue;
         }
@@ -650,7 +647,7 @@ fn key_types_name_keys<'r>(
             .map(|other| ctx.text_of(other.name))
             .unwrap_or_default();
         let why = format!(
-            "the type of the key `{key}` names `{other}`, which is no key: a key is closed at compile time, so its type names keys only"
+            "the type of the key `{key}` names `{other}`, which runs: a key is closed at compile time, so its type names no binder that runs"
         );
         return Err(ElabError::of(
             Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, ctx.loc(origin), why.clone())

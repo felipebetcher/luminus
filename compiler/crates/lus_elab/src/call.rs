@@ -1441,6 +1441,10 @@ fn written_at_call<'r>(
 /// binder (`lang.md` 2.3). The declaration read the class of the binder,
 /// which says whether it is a token: at the call its type may wait on an
 /// unknown still.
+///
+/// # Cost
+///
+/// Constant.
 pub(crate) fn found_where_left_out(binder: &mut Binder) {
     binder.role = match binder.role {
         Role::Written { token: true } => Role::Found,
@@ -1465,6 +1469,12 @@ pub(crate) enum LeftOutBy {
 /// fix writes that `= _` at each declaration: the declarations of the
 /// binders the checker copies, as those of the future of an async function,
 /// keep the places of the binders they copy.
+///
+/// # Cost
+///
+/// Linear in the binders left out: the text of each name, and one
+/// [`crate::edits::declared`] of each, which reads the source of its
+/// declaration.
 pub(crate) fn left_out_written<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
@@ -2766,14 +2776,21 @@ fn read_entries<'r>(
                 .get(next_by_position..at)
                 .is_some_and(|before| before.iter().any(|binder| binder.role == Role::Defaulted));
             // The one entry of a tuple value gives a field of any role, and
-            // the variable of its name is written `(name)` (`lang.md` 2.13).
-            if pun && call.one_entry == OneEntry::Named {
-                return Err(entry_error(
+            // the variable of its name is written `(name)` (`lang.md` 2.13):
+            // `(name = name)` means the same, a warning whose fix writes the
+            // name alone. A tuple the checker wrote says nothing.
+            if pun && call.one_entry == OneEntry::Named && !call.made {
+                let entry = Span::new(name.span.start, ctx.expr_loc(arg.value).span.end);
+                let mut diagnostic = entry_diagnostic(
                     loc,
                     &text,
                     format!("write `({text})`: one bare name is the field of its name"),
                     "write the name",
-                ));
+                );
+                if crate::edits::value_is(ctx, arg, &text) {
+                    diagnostic = diagnostic.with_edit(ctx.loc_of_span(entry), text.clone());
+                }
+                ctx.spell(diagnostic);
             }
             match (kind, role) {
                 // The one entry of a tuple value names its field on a tuple

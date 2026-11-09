@@ -1062,18 +1062,19 @@ pub(crate) fn chosen<S: Terms>(
 }
 
 /// Refuses a function type of `cx` that runs, `telescope`, where the type of
-/// a key names a binder before it that is not chosen at compile time
-/// (`lang.md` 2.15): a key is closed where the function is compiled, and so
-/// is its type.
+/// a key names a binder before it that runs and is not chosen at compile
+/// time (`lang.md` 2.15): a key is closed where the function is compiled,
+/// and so is its type.
 ///
 /// # Cost
 ///
-/// One [`chosen`] of the telescope, and one [`crate::forms::free_indices`]
-/// of the type of each key, with one memo shared by all of them.
+/// One [`chosen`] of the telescope, one [`class::class_of`] of the type of
+/// each binder, and one [`crate::forms::free_indices`] of the type of each
+/// key, with one memo shared by all of them.
 ///
 /// # Called by
 ///
-/// `crate::typing::type_of` at a `Pi` of a function that runs.
+/// `crate::typing::type_of`, at the type of a function that runs.
 pub(crate) fn key_types_name_keys<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1084,6 +1085,25 @@ pub(crate) fn key_types_name_keys<S: Terms>(
     let Some(list) = kernel.store.telescope(telescope).map(<[_]>::to_vec) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
+    // The binders that run: of a class in the program, as written or by
+    // their type.
+    let mut runs = Vec::with_capacity(list.len());
+    let mut inner = cx.clone();
+    let mut vars = Vec::with_capacity(list.len());
+    for binder in &list {
+        let ty = binder_type(kernel, &binders, binder, &vars)?;
+        let class = class::class_of(kernel, &inner, &ty)?;
+        runs.push(match binder.written {
+            Written::Ghost => false,
+            Written::None => class != Class4::Zero,
+            Written::Once | Written::Tracked => true,
+        });
+        vars.push(Value::var(inner.depth()));
+        inner = inner.push(Local {
+            ty,
+            definition: None,
+        });
+    }
     let mut memo = BTreeMap::new();
     for (at, binder) in list.iter().enumerate() {
         if !binder.key {
@@ -1095,7 +1115,10 @@ pub(crate) fn key_types_name_keys<S: Terms>(
         let named = crate::forms::free_indices(kernel, term, &mut memo)?;
         let at = u32::try_from(at).unwrap_or(u32::MAX);
         let names_no_key = named.iter().any(|ix| {
-            *ix < at && usize::try_from(at - 1 - ix).is_ok_and(|place| !chosen.contains(&place))
+            *ix < at
+                && usize::try_from(at - 1 - ix).is_ok_and(|place| {
+                    !chosen.contains(&place) && runs.get(place).copied().unwrap_or(true)
+                })
         });
         if names_no_key {
             return Err(kernel.refuse_at(binder.ty, Why::Chosen));

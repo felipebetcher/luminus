@@ -7282,6 +7282,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Notes a second spelling of one meaning, a warning (`lang.md` 8). The
     /// definition is checked as it is written. A spelling with no edit that
     /// writes the first one is not reported.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one push.
     pub(crate) fn spell(&mut self, diagnostic: lus_diag::diagnostic::Diagnostic) {
         if diagnostic.edits.is_empty() {
             return;

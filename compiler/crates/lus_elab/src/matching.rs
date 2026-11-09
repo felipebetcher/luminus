@@ -4492,9 +4492,10 @@ pub(crate) fn match_fields<'r>(
         let Some(binder) = binders.get(at) else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        if !by_name(binder) {
-            return Err(by_position(ctx, label, shown));
-        }
+        // A field taken by position written by its name means that field: a
+        // second spelling, read as written. Its fix would write every
+        // positional field in its place, which a pattern of one entry cannot,
+        // so there is none and nothing is said (`lang.md` 8).
         if slots.get(at).copied().flatten().is_some() {
             return Err(given_twice(ctx, label));
         }
@@ -5134,22 +5135,6 @@ fn no_field<'r>(
     )
 }
 
-/// LUS2020: a field of an erased value given by name that is taken by
-/// position.
-fn by_position<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, shown: Shown) -> ElabError<'r> {
-    let text = ctx.text(label.sym).to_string();
-    let what = match shown {
-        Shown::Ctor(ctor) => format!("`.{}`", ctor_text(ctx, ctor)),
-        Shown::Tuple => "this tuple".to_string(),
-    };
-    entry_error(
-        ctx,
-        label.span,
-        format!("{what} takes `{text}` by position: write the pattern alone, in its place"),
-        &format!("{what} takes its fields by position"),
-    )
-}
-
 /// LUS2055: one field given twice: an entry is written once (`lang.md`
 /// 2.3 and section 8).
 fn given_twice<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident) -> ElabError<'r> {
@@ -5186,10 +5171,25 @@ fn leave_it_out<'r>(
     let before = place
         .and_then(|at| at.checked_sub(1))
         .and_then(|at| written.get(at));
+    // The one entry of a constructor goes with its parentheses: `.Some(value
+    // = _)` is `.Some`.
+    let alone = || {
+        let loc = ctx.loc_of_span(span);
+        let text = ctx.session().sources.text(loc.file);
+        let before = text.get(..span.start as usize)?.trim_end();
+        let after = text.get(span.end as usize..)?;
+        let rest = after.trim_start();
+        let open = u32::try_from(before.len().checked_sub(1)?).ok()?;
+        let close = u32::try_from(text.len() - rest.len() + 1).ok()?;
+        let named = before
+            .strip_suffix('(')?
+            .ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        (named && rest.starts_with(')')).then(|| Span::new(open, close))
+    };
     let deleted = match (next, before) {
         (Some(next), _) => Some(Span::new(span.start, entry_of(ctx, next).start)),
         (None, Some(before)) => Some(Span::new(entry_of(ctx, before).end, span.end)),
-        (None, None) => None,
+        (None, None) => alone(),
     };
     let loc = ctx.loc_of_span(span);
     let mut diagnostic = Diagnostic::new(

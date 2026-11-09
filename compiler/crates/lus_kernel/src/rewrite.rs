@@ -93,6 +93,10 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
 /// [`crate::former_mentions`] of each type former it reaches: linear in the
 /// terms they hold. Each lemma is asked once, when the table of rules
 /// reaches it.
+///
+/// # Mirrors
+///
+/// `lus_core::rewrite::reached_after`, the same reach (`lang.md` 1.5).
 fn reaches_after<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     use std::collections::BTreeSet;
     let (store, signature) = (kernel.store, kernel.signature);
