@@ -907,7 +907,7 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 /// `crate::atomic::Walk::function`, `crate::atomic::Walk::looped`,
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_loop`,
 /// [`crate::typing::checked_type`].
-pub(crate) fn self_type<S: Terms>(
+pub fn self_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
     id: FixId,
@@ -4105,7 +4105,7 @@ pub fn is_value_form<S: Terms>(
 /// # Called by
 ///
 /// `crate::running::erased_args`, [`crate::typing::is_value_form`].
-pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
+pub fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {

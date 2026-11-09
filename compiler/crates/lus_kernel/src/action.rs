@@ -1164,7 +1164,7 @@ pub fn runs_code<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<b
 ///
 /// `crate::typing::let_body`, `crate::typing::checked_type`,
 /// `crate::marks::Walk::count_term`, `crate::atomic::Walk::walk_term`.
-pub(crate) fn bound_new_value<S: Terms>(
+pub fn bound_new_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     term: TermId,

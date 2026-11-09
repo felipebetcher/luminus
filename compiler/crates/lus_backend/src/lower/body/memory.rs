@@ -37,18 +37,20 @@
 //! **Erased memory.** A content and a fact have class `ghost`, so no runtime
 //! position holds one, and they lower to nothing.
 
-use lus_core::check::tokens::is_some_type;
-use lus_core::eval::{Cx, eval, force};
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_kernel::eval::whnf;
+use lus_kernel::forms::is_some_type;
+
+use super::super::judge::{Context, Elim, Judge, Judged, Value, ValueKind};
 use lus_term::error::MAX_DEPTH;
 use lus_term::ids::{CtorId, FormId, Lvl, Origin, TermId};
 use lus_term::integer::Width;
 use lus_term::library::Known;
-use lus_term::term::{Binder, Form, Term};
+use lus_term::term::{Form, Term};
 
-use super::super::erase::core_error;
+use super::super::erase::opened_fields;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
+use super::Reads;
 use super::{Lowering, Tail, Walk, count, internal};
 use crate::layout::{Layouts, Target};
 use crate::lower::externs::Fill;
@@ -65,12 +67,12 @@ const LOOP_FROM: u64 = 16;
 /// `[e; n]` kept as its element, so that a write of it into a cell is a loop
 /// of `n` stores of `e`, or `memset` where the bytes of `e` are one
 /// (`lang.md` 5). Its value may hold more leaves than a value holds.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Repeat {
     /// The leaves of `e`, computed once.
     item: Vec<ValueId>,
     /// The type of an element.
-    elem: TermId,
+    elem: Value,
     /// `n`.
     times: u64,
     /// The byte every byte of `e` is, when `e` is such a literal.
@@ -119,7 +121,7 @@ impl Repeat {
 }
 
 /// A field of a value held whole in memory, lowered (`lang.md` 5).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Part {
     /// Its leaves.
     Leaves(Vec<ValueId>),
@@ -277,7 +279,7 @@ impl<'r> Lowering<'_, 'r> {
     /// The leaves of a binder that lives in a cell: a load of each.
     pub(super) fn read_slot(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         level: Lvl,
         origin: Origin,
     ) -> Result<Option<Vec<ValueId>>, LowerError> {
@@ -296,7 +298,7 @@ impl<'r> Lowering<'_, 'r> {
     /// one may read a slot another writes, as two states that swap do.
     pub(super) fn write_in_place(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         mut writes: Vec<(ValueId, ValueId, Lay)>,
         origin: Origin,
     ) -> Result<(), LowerError> {
@@ -342,7 +344,7 @@ impl<'r> Lowering<'_, 'r> {
     /// an array held in memory, which is moved by it (`lang.md` 5).
     pub(super) fn ready_copy(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         paths: &LeafPaths,
         origin: Origin,
     ) -> Result<(), LowerError> {
@@ -359,7 +361,7 @@ impl<'r> Lowering<'_, 'r> {
     /// other form is a token or a fact, which is nothing.
     pub(super) fn form(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         id: FormId,
         origin: Origin,
         tail: Tail,
@@ -373,7 +375,10 @@ impl<'r> Lowering<'_, 'r> {
         let leaves = match form {
             // What the cell gives is its address, its access and its frame
             // mark, and only the address is in the program: the slot.
-            Form::Cell(ty) => match self.cell_lay(w.leaves, ty, origin) {
+            Form::Cell(ty) => match self
+                .value_here(ty, origin)
+                .and_then(|value| self.cell_lay(w.leaves, &value, origin))
+            {
                 Ok(lay) => w.one(Op::Slot(lay), origin)?,
                 // An array whose length runs, `alloca` of `memory.lus`: a
                 // variable-length array where the cell stands, which its
@@ -456,7 +461,7 @@ impl<'r> Lowering<'_, 'r> {
     /// folds onto the symbol.
     pub(super) fn static_element(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         args: lus_term::term::Range<TermId>,
         origin: Origin,
         tail: Tail,
@@ -474,7 +479,8 @@ impl<'r> Lowering<'_, 'r> {
             _ => None,
         }
         .ok_or_else(|| internal(origin, "an element address at no machine number"))?;
-        let lay = self.cell_lay(w.leaves, ty, origin)?;
+        let ty = self.value_here(ty, origin)?;
+        let lay = self.cell_lay(w.leaves, &ty, origin)?;
         let base = self.lower(w, at, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -500,14 +506,13 @@ impl<'r> Lowering<'_, 'r> {
     /// all the same.
     fn cell_lay(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        ty: TermId,
+        leaves: &mut Leaves,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Lay, LowerError> {
-        let ty = self.value_here(ty, origin)?;
-        let depth = self.scope.depth();
-        let ty = self.close_erased(depth, &ty, origin)?;
-        match self.lay_here(leaves, depth, &ty, origin) {
+        let cx = self.scope.cx().clone();
+        let ty = self.close_erased(&cx, ty)?;
+        match self.lay_here(leaves, &cx, &ty, origin) {
             Ok(lay) => Ok(lay),
             Err(LowerError::NoLayout {
                 why: NoLayout::NoSize,
@@ -522,7 +527,7 @@ impl<'r> Lowering<'_, 'r> {
     /// length is the number of, lowered where the cell stands.
     fn cell_of_length(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         ty: TermId,
         origin: Origin,
         rec: u32,
@@ -536,7 +541,8 @@ impl<'r> Lowering<'_, 'r> {
             Some(Term::App(_, args)) => store.terms(args).last().copied().ok_or_else(runs)?,
             _ => return Err(runs()),
         };
-        let of = self.cell_lay(w.leaves, elem, origin)?;
+        let elem = self.value_here(elem, origin)?;
+        let of = self.cell_lay(w.leaves, &elem, origin)?;
         let count = self.lower(w, count, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -551,16 +557,15 @@ impl<'r> Lowering<'_, 'r> {
     /// address itself.
     fn field_in(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         at: TermId,
         field: u32,
         origin: Origin,
     ) -> Result<Option<(LayoutId, u32)>, LowerError> {
-        let fail = |error| core_error(origin, error);
         let ty = self.type_here(at, origin)?;
         let mut record = ref_pointee(self.cx, &ty)
             .ok_or_else(|| internal(origin, "the address of a field of what is no address"))?;
-        let mut depth = self.scope.depth();
+        let mut cx = self.scope.cx().clone();
         // A cell of a value with parameters of its type left out is the cell
         // of that value: its fields are those of the type of the value
         // (`lang.md` 2.10). The parameters are erased, so a variable stands
@@ -569,37 +574,28 @@ impl<'r> Lowering<'_, 'r> {
         // before its last, `(k: ghost u64, v: Point)`, is a record, and its
         // fields are its own.
         for _ in 0..MAX_DEPTH {
-            let forced = force(self.cx, record).map_err(fail)?;
-            let Value::TupleTy(closure, _) = &forced else {
+            let forced = whnf(self.cx, &record).at(origin)?;
+            let ValueKind::TupleTy(telescope, _) = forced.kind() else {
                 break;
             };
-            let binders: Vec<Binder> = self
-                .cx
-                .store()
-                .telescope(closure.telescope)
-                .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
-                .to_vec();
-            if !is_some_type(self.cx, &binders) {
+            if !is_some_type(self.cx, telescope).at(origin)? {
                 break;
             }
-            let Some((last, left)) = binders.split_last() else {
+            let (fields, inner) = opened_fields(self.cx, &cx, telescope)?;
+            let Some(last) = fields.last() else {
                 break;
             };
-            let mut env: Env = closure.env;
-            for _ in left {
-                env = env.push(self.cx.region(), Value::var(depth));
-                depth = Lvl(depth.0.saturating_add(1));
-            }
-            record = eval(self.cx, &env, last.ty).map_err(fail)?;
+            record = last.ty.clone();
+            cx = inner;
         }
-        let record = self.close_erased(depth, &record, origin)?;
-        match self.lay_here(leaves, depth, &record, origin)? {
+        let record = self.close_erased(&cx, &record)?;
+        match self.lay_here(leaves, &cx, &record, origin)? {
             // A field of no byte, an empty record, has no place in the
             // struct: nothing is loaded or stored there, and its address is
             // that of the record (`lang.md` section 5).
             Lay::Struct(of) => Ok(leaves
-                .field_index(self.cx, self.levels, self.names, depth, &record, field)
-                .map_err(|error| self.leaf_error(error, origin, depth, &record))?
+                .field_index(self.cx, self.names, &cx, &record, field)
+                .map_err(|error| self.leaf_error(error, origin, &cx, &record))?
                 .map(|index| (of, index))),
             Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
@@ -616,7 +612,7 @@ impl<'r> Lowering<'_, 'r> {
     /// field is found as the field of a record is.
     fn arm_in(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         at: TermId,
         ctor: CtorId,
         field: u32,
@@ -629,18 +625,18 @@ impl<'r> Lowering<'_, 'r> {
                 "the address of a field of a constructor of what is no address",
             )
         })?;
-        let depth = self.scope.depth();
-        let cell = self.close_erased(depth, &cell, origin)?;
+        let cx = self.scope.cx().clone();
+        let cell = self.close_erased(&cx, &cell)?;
         let found = leaves
-            .ctor_field_index(self.cx, self.levels, self.names, depth, &cell, ctor, field)
-            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?;
+            .ctor_field_index(self.cx, self.names, &cx, &cell, ctor, field)
+            .map_err(|error| self.leaf_error(error, origin, &cx, &cell))?;
         let Some((number, index)) = found else {
             return Ok(match self.field_in(leaves, at, field, origin)? {
                 Some((of, field)) => ArmPlace::Field(of, field),
                 None => ArmPlace::Byte(0),
             });
         };
-        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(leaves, depth, &cell, origin)? else {
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(leaves, &cx, &cell, origin)? else {
             return Err(internal(
                 origin,
                 "a cell of several constructors that holds no variant",
@@ -665,8 +661,8 @@ impl<'r> Lowering<'_, 'r> {
     /// How many elements `[e; n]` has: `n` closed, or a number that runs.
     fn count_of(&mut self, term: TermId, origin: Origin) -> Result<Count, LowerError> {
         let value = self.value_here(term, origin)?;
-        let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-        if let Some(number) = forced.as_nat()
+        let forced = whnf(self.cx, &value).at(origin)?;
+        if let ValueKind::Nat(number) = forced.kind()
             && let Ok(number) = u64::try_from(number)
         {
             return Ok(Count::Closed(number));
@@ -695,7 +691,7 @@ impl<'r> Lowering<'_, 'r> {
     /// lowered; and `None` too when the element ends the block.
     pub(super) fn repeat_of(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         origin: Origin,
         rec: u32,
@@ -704,6 +700,7 @@ impl<'r> Lowering<'_, 'r> {
             return Ok(None);
         };
         let byte = self.one_byte(item);
+        let elem = self.value_here(elem, origin)?;
         let item = self.lower(w, item, Tail::No, rec)?;
         if !w.live {
             return Ok(None);
@@ -764,13 +761,13 @@ impl<'r> Lowering<'_, 'r> {
     /// element never is.
     pub(super) fn fill(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         base: ValueId,
         repeat: &Repeat,
         fill: Fill,
         origin: Origin,
     ) -> Result<(), LowerError> {
-        let lay = self.cell_lay(w.leaves, repeat.elem, origin)?;
+        let lay = self.cell_lay(w.leaves, &repeat.elem, origin)?;
         if let (Some(byte), Some(memset)) = (repeat.byte, fill.memset) {
             let size = one_of(
                 w.one(Op::SizeOf(Lay::array(lay, repeat.times)), origin)?,
@@ -858,11 +855,11 @@ impl<'r> Lowering<'_, 'r> {
     /// address is the value (`lang.md` 5).
     pub(super) fn held_repeat(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         repeat: &Repeat,
         origin: Origin,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let elem = self.cell_lay(w.leaves, repeat.elem, origin)?;
+        let elem = self.cell_lay(w.leaves, &repeat.elem, origin)?;
         let slot = w.one(Op::Slot(Lay::array(elem, repeat.times)), origin)?;
         let base = one_of(slot.clone(), origin)?;
         let fill = self
@@ -878,7 +875,7 @@ impl<'r> Lowering<'_, 'r> {
     /// of a write (`lang.md` 5).
     pub(super) fn write_parts(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         base: ValueId,
         block: Block<'_>,
         parts: &[Part],
@@ -924,7 +921,7 @@ impl<'r> Lowering<'_, 'r> {
     /// first at the place of its leaf `start`.
     fn store_leaves(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         base: ValueId,
         block: Block<'_>,
         start: usize,
@@ -970,13 +967,31 @@ impl<'r> Lowering<'_, 'r> {
         Ok(())
     }
 
+    /// The leaves of a list of elements of type `elem`, each lowered: the
+    /// leaves of each in order, or the address of a slot that holds them
+    /// when they are more than a value lists (`lang.md` 5).
+    pub(super) fn list_leaves(
+        &mut self,
+        w: &mut Walk<'_>,
+        elem: &Value,
+        each: Vec<Vec<ValueId>>,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let total = each.iter().map(Vec::len).sum::<usize>();
+        if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES && !self.unbounded {
+            self.held_list(w, elem, &each, origin)
+        } else {
+            Ok(each.into_iter().flatten().collect())
+        }
+    }
+
     /// `[a, b]` of more leaves than a value lists, as a value: a new slot of
     /// the frame with each element stored in its cell, whose address is the
     /// value (`lang.md` 5).
     fn held_list(
         &mut self,
-        w: &mut Walk<'_, 'r>,
-        elem: TermId,
+        w: &mut Walk<'_>,
+        elem: &Value,
         items: &[Vec<ValueId>],
         origin: Origin,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -1010,7 +1025,7 @@ impl<'r> Lowering<'_, 'r> {
     /// value lists.
     pub(super) fn array_value(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         origin: Origin,
         tail: Tail,
@@ -1031,12 +1046,8 @@ impl<'r> Lowering<'_, 'r> {
                         return Ok(Vec::new());
                     }
                 }
-                let total = each.iter().map(Vec::len).sum::<usize>();
-                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES && !self.unbounded {
-                    self.held_list(w, elem, &each, origin)?
-                } else {
-                    each.into_iter().flatten().collect()
-                }
+                let elem = self.value_here(elem, origin)?;
+                self.list_leaves(w, &elem, each, origin)?
             }
             Term::Repeat(elem, item, count_term) => {
                 let times = match self.count_of(count_term, origin)? {
@@ -1047,9 +1058,9 @@ impl<'r> Lowering<'_, 'r> {
                     Count::Runs => {
                         let of = self.value_here(elem, origin)?;
                         let length = self.value_here(count_term, origin)?;
-                        let ty = Value::Array(self.cx.region().alloc((of, length)));
-                        let depth = self.scope.depth();
-                        self.lay_here(w.leaves, depth, &ty, origin)?;
+                        let ty = Value::new(ValueKind::Array(of, length));
+                        let cx = self.scope.cx().clone();
+                        self.lay_here(w.leaves, &cx, &ty, origin)?;
                         return Err(internal(
                             origin,
                             "an array value whose length runs has a layout",
@@ -1063,6 +1074,7 @@ impl<'r> Lowering<'_, 'r> {
                     return Err(internal(origin, "an array of empty cells as a value"));
                 }
                 let byte = self.one_byte(item);
+                let elem = self.value_here(elem, origin)?;
                 let leaves = self.lower(w, item, Tail::No, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
@@ -1087,20 +1099,20 @@ impl<'r> Lowering<'_, 'r> {
     /// The layout of a type of the scope, or its error.
     pub(super) fn lay_here(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Lay, LowerError> {
         leaves
-            .lay_of(self.cx, self.levels, self.names, depth, ty)
-            .map_err(|error| self.leaf_error(error, origin, depth, ty))
+            .lay_of(self.cx, self.names, cx, ty)
+            .map_err(|error| self.leaf_error(error, origin, cx, ty))
     }
 }
 
 /// The type a `Pointer` points to, when the forced type is one.
-fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
-    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
+fn ref_pointee<'r>(cx: &Judge<'r>, forced: &Value) -> Option<Value> {
+    let ValueKind::Global(id, spine, ..) = forced.kind() else {
         return None;
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -1110,6 +1122,29 @@ fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
         return None;
     }
     args.first().cloned()
+}
+
+/// The scalar at offset `at` of a layout, when one starts there.
+fn scalar_at(
+    laid: &lus_kernel::size::Laid,
+    at: &num_bigint::BigUint,
+    rec: u32,
+) -> Option<lus_kernel::size::Scalar> {
+    use lus_kernel::size::Laid;
+    if rec >= MAX_DEPTH {
+        return None;
+    }
+    match laid {
+        Laid::Scalar(scalar, _) => (*at == num_bigint::BigUint::default()).then_some(*scalar),
+        Laid::Unaligned(inner) | Laid::Array(inner, _) => scalar_at(inner, at, rec + 1),
+        Laid::Bounded { scalar, .. } => scalar_at(scalar, at, rec + 1),
+        Laid::Record(fields, _) => fields.iter().flatten().find_map(|(offset, field)| {
+            (offset <= at)
+                .then(|| scalar_at(field, &(at - offset), rec + 1))
+                .flatten()
+        }),
+        _ => None,
+    }
 }
 
 /// The one value of a list, or a defect.
@@ -1124,8 +1159,8 @@ pub(super) fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, Lo
 }
 
 /// Where each leaf of what a cell of this layout holds sits.
-pub(in crate::lower) fn leaf_paths<'r>(
-    leaves: &Leaves<'r>,
+pub(in crate::lower) fn leaf_paths(
+    leaves: &Leaves,
     lay: &Lay,
     origin: Origin,
 ) -> Result<LeafPaths, LowerError> {
@@ -1135,8 +1170,8 @@ pub(in crate::lower) fn leaf_paths<'r>(
     Ok(out)
 }
 
-fn paths_into<'r>(
-    leaves: &Leaves<'r>,
+fn paths_into(
+    leaves: &Leaves,
     lay: &Lay,
     prefix: &mut Vec<Access>,
     out: &mut LeafPaths,
@@ -1230,8 +1265,8 @@ fn paths_into<'r>(
 /// of its first leaf there, its scalar, and the layout of the array or the
 /// type held whole in memory that it is the address of. Gives the number
 /// after the last leaf in memory.
-pub(in crate::lower) fn value_places<'r>(
-    leaves: &Leaves<'r>,
+pub(in crate::lower) fn value_places(
+    leaves: &Leaves,
     lay: &Lay,
     first: usize,
     out: &mut Vec<(usize, Ty, Option<Lay>)>,
@@ -1288,8 +1323,8 @@ pub(in crate::lower) fn value_places<'r>(
 /// Whether an array of `many` elements of `of` is held in memory: its
 /// leaves would be more than a value lists (`lang.md` 5). The count is the
 /// one of the table of leaves, where an array held inside `of` is one leaf.
-fn is_held<'r>(
-    leaves: &Leaves<'r>,
+fn is_held(
+    leaves: &Leaves,
     of: &Lay,
     many: u64,
     rec: u32,
@@ -1302,8 +1337,8 @@ fn is_held<'r>(
 
 /// How many leaves the fields of a struct have together as a value, a held
 /// array or record counted as one.
-fn fields_width<'r>(
-    leaves: &Leaves<'r>,
+fn fields_width(
+    leaves: &Leaves,
     id: LayoutId,
     rec: u32,
     origin: Origin,
@@ -1323,8 +1358,8 @@ fn fields_width<'r>(
 
 /// Whether a record laid out as this struct is held whole in memory: its
 /// fields have more leaves than a value lists (`lang.md` 5).
-pub(in crate::lower) fn held_struct<'r>(
-    leaves: &Leaves<'r>,
+pub(in crate::lower) fn held_struct(
+    leaves: &Leaves,
     id: LayoutId,
     rec: u32,
     origin: Origin,
@@ -1337,8 +1372,8 @@ pub(in crate::lower) fn held_struct<'r>(
 
 /// Where each leaf of the fields of a record held whole sits in its block:
 /// the paths of its struct, the record itself not taken as one leaf.
-pub(in crate::lower) fn inner_paths<'r>(
-    leaves: &Leaves<'r>,
+pub(in crate::lower) fn inner_paths(
+    leaves: &Leaves,
     id: LayoutId,
     origin: Origin,
 ) -> Result<LeafPaths, LowerError> {
@@ -1362,7 +1397,7 @@ pub(in crate::lower) fn inner_paths<'r>(
 
 /// How many leaves a value of what this layout holds has, a held array
 /// counted as one, or `u64::MAX` past that.
-fn width<'r>(leaves: &Leaves<'r>, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, LowerError> {
+fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, LowerError> {
     if rec >= MAX_DEPTH {
         return Err(LowerError::TooDeep { origin });
     }
@@ -1385,8 +1420,8 @@ fn width<'r>(leaves: &Leaves<'r>, lay: &Lay, rec: u32, origin: Origin) -> Result
 }
 
 /// The address of one leaf, from the address of what holds it.
-fn leaf_address<'r>(
-    w: &mut Walk<'_, 'r>,
+fn leaf_address(
+    w: &mut Walk<'_>,
     base: ValueId,
     path: &[Access],
     origin: Origin,
@@ -1427,8 +1462,8 @@ fn leaf_address<'r>(
 }
 
 /// A `memcpy` of a held array of this layout from one block to another.
-pub(super) fn copy_held<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn copy_held(
+    w: &mut Walk<'_>,
     to: ValueId,
     from: ValueId,
     lay: &Lay,
@@ -1450,8 +1485,8 @@ pub(super) fn copy_held<'r>(
 
 /// A load of each leaf, in order. A held array is copied into a new slot,
 /// which is its value.
-pub(super) fn load_all<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn load_all(
+    w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,
     origin: Origin,
@@ -1519,19 +1554,36 @@ pub(in crate::lower) struct NicheAt {
 }
 
 impl NicheAt {
-    /// The niche of the checker's layout of a type of the niche shape.
-    pub(in crate::lower) fn of_free(
-        count: usize,
-        held: usize,
-        free: &lus_core::layout::Free,
-    ) -> Option<NicheAt> {
-        Some(NicheAt {
-            count,
+    /// The niche of the kernel's layout of a type of the niche shape: the
+    /// record of each constructor, the one `held` is its record, and the
+    /// `width` bytes at `at` where the `j`-th other is `low + j`.
+    pub(in crate::lower) fn of_laid(laid: &lus_kernel::size::Laid) -> Option<NicheAt> {
+        let lus_kernel::size::Laid::Niche {
+            ctors,
             held,
-            at: u64::try_from(&free.at).ok()?,
-            width: u64::from(free.width),
-            address: free.address,
-            low: u128::try_from(&free.lo).ok()?,
+            at,
+            width,
+            low,
+            ..
+        } = laid
+        else {
+            return None;
+        };
+        let address = matches!(
+            scalar_at(ctors.get(*held)?, at, 0),
+            Some(
+                lus_kernel::size::Scalar::Address
+                    | lus_kernel::size::Scalar::Handle
+                    | lus_kernel::size::Scalar::Code
+            )
+        );
+        Some(NicheAt {
+            count: ctors.len(),
+            held: *held,
+            at: u64::try_from(at).ok()?,
+            width: u64::from(*width),
+            address,
+            low: u128::try_from(low).ok()?,
         })
     }
 
@@ -1575,8 +1627,8 @@ impl NicheAt {
 /// Writes the value of the constructor `number` in the niche of a type of
 /// the niche shape at `base`: nothing for the one held, whose fields hold
 /// it (`lang.md` 5).
-pub(super) fn niche_store<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn niche_store(
+    w: &mut Walk<'_>,
     base: ValueId,
     niche: &NicheAt,
     number: usize,
@@ -1608,8 +1660,8 @@ pub(super) fn niche_store<'r>(
 /// of its tag, and where each leaf of the value of each constructor sits in
 /// its block on `target`. A held array has to be in one piece there, as its
 /// leaves lie in the variant.
-pub(in crate::lower) fn held_parts<'r>(
-    leaves: &Leaves<'r>,
+pub(in crate::lower) fn held_parts(
+    leaves: &Leaves,
     lay: Lay,
     target: Target,
     origin: Origin,
@@ -1684,8 +1736,8 @@ pub(in crate::lower) fn held_parts<'r>(
 }
 
 /// The address `offset` bytes from `base`, inside the block it starts.
-pub(super) fn at_byte<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn at_byte(
+    w: &mut Walk<'_>,
     base: ValueId,
     offset: u64,
     origin: Origin,
@@ -1708,8 +1760,8 @@ pub(super) fn at_byte<'r>(
 /// Each leaf of what the place at `base` holds, read where it stands: a
 /// load, or for a held array its address. Only a place nothing writes, as
 /// read-only static data, is read so (`lang.md` 5).
-pub(super) fn read_in_place<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn read_in_place(
+    w: &mut Walk<'_>,
     base: ValueId,
     paths: &[(Vec<Access>, Ty)],
     origin: Origin,
@@ -1741,8 +1793,8 @@ pub(super) fn read_in_place<'r>(
 /// first the leaf `start`: a load of each, and for a held array or type its
 /// address in the block, since nothing writes the block after it is made
 /// (`lang.md` 5).
-pub(super) fn read_leaves<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn read_leaves(
+    w: &mut Walk<'_>,
     base: ValueId,
     block: Block<'_>,
     start: usize,
@@ -1784,8 +1836,8 @@ pub(super) fn read_leaves<'r>(
 
 /// The scalar of every leaf of what a place of this layout holds, in order,
 /// however many: as static data holds them.
-pub(super) fn every_leaf<'r>(
-    leaves: &Leaves<'r>,
+pub(super) fn every_leaf(
+    leaves: &Leaves,
     lay: &Lay,
     origin: Origin,
 ) -> Result<Vec<Ty>, LowerError> {
@@ -1794,8 +1846,8 @@ pub(super) fn every_leaf<'r>(
     Ok(out)
 }
 
-fn every_leaf_into<'r>(
-    leaves: &Leaves<'r>,
+fn every_leaf_into(
+    leaves: &Leaves,
     lay: &Lay,
     out: &mut Vec<Ty>,
     rec: u32,
@@ -1831,8 +1883,8 @@ fn every_leaf_into<'r>(
 }
 
 /// A store of each leaf, in order. A held array is copied from its block.
-pub(super) fn store_all<'r>(
-    w: &mut Walk<'_, 'r>,
+pub(super) fn store_all(
+    w: &mut Walk<'_>,
     base: ValueId,
     paths: &[(Vec<Access>, Ty)],
     leaves: &[ValueId],
@@ -1867,8 +1919,8 @@ pub(super) fn store_all<'r>(
 /// `start` of the block at `base`, where a loop of `[e; n]` fills it; `None`
 /// where a leaf may lie below its alignment, which such a loop does not
 /// store at.
-fn field_at<'r>(
-    w: &mut Walk<'_, 'r>,
+fn field_at(
+    w: &mut Walk<'_>,
     base: ValueId,
     block: Block<'_>,
     start: usize,
@@ -1900,8 +1952,8 @@ fn field_at<'r>(
 }
 
 /// Opens `from`, a block of no parameters, and goes on from it to `to`.
-fn jump_from<'r>(
-    w: &mut Walk<'_, 'r>,
+fn jump_from(
+    w: &mut Walk<'_>,
     from: BlockId,
     to: BlockId,
     args: Vec<ValueId>,

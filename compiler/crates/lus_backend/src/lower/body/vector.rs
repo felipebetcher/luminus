@@ -2,12 +2,13 @@
 //! written (`lang.md` 2.15). Code that runs receives it as one constant
 //! vector, and not as the calls of `splat` and `insert` it is written with.
 
-use lus_core::simd::literal_term;
 use lus_term::ids::{Origin, TermId};
 use lus_term::term::Term;
 
 use super::super::LowerError;
+use super::super::judge::Judged;
 use super::super::leaves::Leaves;
+use super::Reads;
 use super::{Lowering, internal};
 use crate::rir::{Ty, VectorTy};
 
@@ -19,32 +20,45 @@ impl<'r> Lowering<'_, 'r> {
     /// the vector alone: what it states of the lanes is a proof.
     pub(super) fn vector_constant(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         term: TermId,
         origin: Origin,
     ) -> Result<Option<(VectorTy, Vec<u64>)>, LowerError> {
-        let Some(literal) = literal_term(self.cx, term) else {
+        if !lus_kernel::vectors::is_value_term(self.cx, term) {
+            return Ok(None);
+        }
+        let value = self.value_here(term, origin)?;
+        let Some(constant) = lus_kernel::vectors::constant(self.cx, &value).at(origin)? else {
             return Ok(None);
         };
-        let ty = Ty::of_bits(literal.lane.width.bits())
-            .and_then(|lane| VectorTy::new(lane, literal.lanes.count()))
+        let ty = Ty::of_bits(constant.ty.width.bits())
+            .and_then(|lane| VectorTy::new(lane, constant.count))
             .ok_or_else(|| internal(origin, "a vector literal of no vector type"))?;
-        if literal.items.len() != ty.count() as usize {
-            return Err(internal(
-                origin,
-                "a vector literal with another count of items than its lanes",
-            ));
+        // The innermost call is `splat`, of every lane; each `insert` after
+        // it, from the inside out, sets one.
+        let mut items = vec![0u64; ty.count() as usize];
+        for (lane, bits) in constant.items.iter().rev() {
+            match lane {
+                None => items.iter_mut().for_each(|item| *item = *bits),
+                Some(lane) => {
+                    let slot = usize::try_from(*lane)
+                        .ok()
+                        .and_then(|lane| items.get_mut(lane))
+                        .ok_or_else(|| internal(origin, "a lane past the vector"))?;
+                    *slot = *bits;
+                }
+            }
         }
         if matches!(self.cx.store().term(term), Some(Term::App(..))) {
             let whole = self.type_here(term, origin)?;
-            let depth = self.scope.depth();
-            if self.leaves_of(leaves, depth, &whole, origin)? != [Ty::Vector(ty)] {
+            let cx = self.scope.cx().clone();
+            if self.leaves_of(leaves, &cx, &whole, origin)? != [Ty::Vector(ty)] {
                 return Err(internal(
                     origin,
                     "a call of a vector literal whose fields that run are not its vector",
                 ));
             }
         }
-        Ok(Some((ty, literal.items)))
+        Ok(Some((ty, items)))
     }
 }

@@ -20,13 +20,9 @@ use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
 use crate::rir::{CType, DataId, Lay, Program};
 
-// The body and the externs are read on the kernel by #811's port; until it
-// lands they are left out of the build.
-#[cfg(any())]
 pub mod body;
 pub mod elide;
 pub mod erase;
-#[cfg(any())]
 pub mod externs;
 pub mod facts;
 pub mod forward;
@@ -207,34 +203,6 @@ fn unkinded(judge: &Judge<'_>, info: &CheckInfo) -> Result<(), Vec<LowerError>> 
     }
 }
 
-/// The body of the lowering, until the port of `body.rs` lands.
-#[cfg(not(any()))]
-fn lower_program(
-    _judge: &mut Judge<'_>,
-    _info: &CheckInfo,
-    _names: &dyn Fn(Name) -> String,
-    _global_name: &dyn Fn(GlobalId) -> String,
-    _entries: Entries<'_>,
-    _target: Target,
-) -> Result<Lowered, Vec<LowerError>> {
-    Err(vec![LowerError::Internal {
-        origin: Origin::CHECKER,
-        what: "the body of the lowering is not ported to the kernel yet",
-    }])
-}
-
-/// What the body of the lowering gives, until the port of `body.rs` lands.
-#[cfg(not(any()))]
-struct Lowered {
-    program: Program,
-    sized: Vec<facts::Sized>,
-    roles: elide::Roles,
-    lambdas: std::collections::BTreeSet<crate::rir::FuncId>,
-    data: Vec<DataId>,
-    laid: Laid,
-}
-
-#[cfg(any())]
 use body::lower_program;
 
 /// The facts of a whole program settled, then the program held against the
