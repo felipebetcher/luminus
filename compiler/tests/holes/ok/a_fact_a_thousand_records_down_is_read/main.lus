@@ -1,0 +1,20 @@
+// `Tower` holds itself at the next depth, and says its fact only at depth
+// 1000. The path into `box` reads every record down to it, each at a type
+// it has not met, so the hole is decided (lang.md 3.1).
+
+(Unit, truncated_difference) = std.prelude;
+
+public Says = function (limit: Natural, depth: Natural) -> Type {
+    match truncated_difference(1000, depth) {
+        .Zero { 5 <= limit }
+        .Successor(_) { Unit }
+    }
+};
+
+public Tower = ghost type (limit: Natural, depth: Natural) {
+    public Tower(says: Says(limit, depth), up: Self(limit, .Successor(depth))),
+};
+
+far = function (limit: Natural, box: ghost Tower(limit, 0)) -> 5 <= limit {
+    _
+};

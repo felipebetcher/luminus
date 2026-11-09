@@ -5,11 +5,11 @@
 
 (Natural, Equal, List, Unit, truncated_difference) = std.prelude;
 
-// A path through records goes through 64 records of one type former at
-// other indices, and stops there: `Tower` holds itself at the next depth,
-// and only at depth 100 does it say the fact.
+// A path through records goes as deep as the checker goes, and stops
+// there: `Tower` holds itself at the next depth, and only at depth 20000
+// does it say the fact.
 public Says = function (limit: Natural, depth: Natural) -> Type {
-    match truncated_difference(100, depth) {
+    match truncated_difference(20000, depth) {
         .Zero { 5 <= limit }
         .Successor(_) { Unit }
     }
