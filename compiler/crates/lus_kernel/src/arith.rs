@@ -229,8 +229,10 @@ struct Opened {
 
 /// The locals of a goal and the proposition under them. A hole whose type is
 /// a function type to a goal form is decided under its parameters too
-/// (`lang.md` section 3), so every function type is opened, but a `Not`,
-/// which is a function type to a type with no constructor, stays whole. The
+/// (`lang.md` section 3), so every function type is opened, but a `Not(P)`,
+/// which is a function type to a type with no constructor, stays whole: it
+/// is a goal form. Where `P` is itself a `Not`, or `Empty`, it is no goal
+/// form, and it is opened as any goal of function type is (3.1). The
 /// first binders are defined to `arguments`, the values the site gives them; the
 /// others are variables.
 fn open_goal<S: Terms>(
@@ -248,7 +250,10 @@ fn open_goal<S: Terms>(
     let mut given = Some(args).filter(|args| !args.is_empty());
     let orders = orders(kernel);
     loop {
-        if given.is_none() && is_not(kernel, &conclusion) {
+        if given.is_none()
+            && let Some(inner) = not_of(kernel, &conclusion)
+            && kept_whole(kernel, &inner)?
+        {
             break;
         }
         // An order of `Natural`, of `Integer` or of `Part` is a function with
@@ -262,7 +267,10 @@ fn open_goal<S: Terms>(
             conclusion = normal;
             break;
         };
-        if given.is_none() && negation(kernel, &normal)?.is_some() {
+        if given.is_none()
+            && let Some(premise) = negation(kernel, &normal)?
+            && kept_whole(kernel, &premise)?
+        {
             conclusion = normal;
             break;
         }
@@ -440,10 +448,26 @@ pub(crate) fn natural_at_most_call<S: Terms>(
     )))
 }
 
-/// True when `value` is a call of `Not` of the prelude.
-fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
-    let not = kernel.signature.builtins().global(Known::PreludeNot);
-    matches!(value.kind(), ValueKind::Global(id, spine, ..) if Some(*id) == not && spine.len() == 1)
+/// The `P` of `value` when it is a call `Not(P)` of the prelude, as written.
+fn not_of<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Value> {
+    let not = kernel.signature.builtins().global(Known::PreludeNot)?;
+    match value.kind() {
+        ValueKind::Global(id, spine, ..) if *id == not => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [inner] => Some(inner.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a negation of `premise` is a goal form, which stays whole: it is
+/// unless `premise` is a `Not` as written or computes to `Empty`, as the
+/// checker reads it (`lang.md` 3.1).
+fn kept_whole<S: Terms>(kernel: &mut Kernel<'_, S>, premise: &Value) -> Result<bool, Refusal> {
+    Ok(not_of(kernel, premise).is_none() && !is_empty(kernel, premise)?)
 }
 
 /// Checks a certificate of 3.1 against `goal` and `hypotheses`, the

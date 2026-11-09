@@ -135,9 +135,18 @@ fn translated_of<'r>(
     }
     // The parameters of a goal of function type are hypotheses after those
     // the hole holds, as the checker reads them (`lang.md` section 3). A
-    // `Not` stays whole, as the kernel opens it.
+    // `Not(P)` stays whole, as the kernel opens it, unless `P` is a `Not` or
+    // `Empty`.
     let not = cx.signature().builtins().global(Known::PreludeNot);
-    let is_not = |value: &CoreValue| matches!(value.applied(), Some((id, [_])) if Some(id) == not);
+    let empty_con = cx.signature().builtins().type_con(Known::PreludeEmpty);
+    let is_not = |value: &CoreValue| match value.applied() {
+        Some((id, [inner])) if Some(id) == not => {
+            !matches!(
+                inner.applied(), Some((id, [_])) if Some(id) == not
+            ) && !matches!(inner, CoreValue::TypeCon(id, args, ..) if args.is_empty() && Some(*id) == empty_con)
+        }
+        _ => false,
+    };
     let mut conclusion = conclusion;
     while !is_not(&conclusion)
         && let CoreValue::Pi(closure, _) = force_at(cx, conclusion, 0).ok()?
