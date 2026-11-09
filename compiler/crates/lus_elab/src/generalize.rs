@@ -333,8 +333,8 @@ fn per_member<'r>(
         .collect();
     // A member that writes every level of the block reads the block as it
     // is; any other needs the mark, to read the rest at.
-    let all = written.iter().all(|levels| *levels == without_mark)
-        || lus_term::debug_on!("LUS_NO_SPLIT");
+    let all =
+        written.iter().all(|levels| *levels == without_mark) || lus_term::debug_on!("LUS_NO_SPLIT");
     if all {
         let formers = block.formers.len();
         return Ok((vec![whole], vec![0; block.globals.len()], vec![0; formers]));
@@ -1079,13 +1079,11 @@ fn read_global<'r>(
         .filter(|&level| made(level) && !typed.contains(&level) && !in_body.contains(&level))
         .collect();
     let mut inner: BTreeSet<LevelId> = in_body
-            .into_iter()
-            .filter(|&level| made(level))
-            .chain(typed.iter().copied())
-            .filter(|level| {
-                marks.contains(level) || aliased.contains(level) || !typed.contains(level)
-            })
-            .collect();
+        .into_iter()
+        .filter(|&level| made(level))
+        .chain(typed.iter().copied())
+        .filter(|level| marks.contains(level) || aliased.contains(level) || !typed.contains(level))
+        .collect();
     inner.extend(aliased.iter().copied());
     // A level only a decided hole names is an inner level: the context
     // declares what the check said of it, and a mention reads it at its

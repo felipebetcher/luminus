@@ -291,8 +291,11 @@ impl<'r> Walk<'_, 'r> {
                         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
                         let env = match self.cx.signature().level_context(id) {
                             Some(scheme) if !reading.own.is_empty() => {
-                                let to: Vec<LevelId> =
-                                    scheme.levels.iter().map(|&l| reading.level(self.cx, l)).collect();
+                                let to: Vec<LevelId> = scheme
+                                    .levels
+                                    .iter()
+                                    .map(|&l| reading.level(self.cx, l))
+                                    .collect();
                                 crate::value::Env::at_levels(
                                     self.cx.region(),
                                     &scheme.levels,
@@ -489,7 +492,12 @@ impl<'r> Walk<'_, 'r> {
             Some(Term::Ctor(id, instance)) => {
                 let former = signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
                 let owner = signature.former_global(former);
-                (signature.former_context(former), instance, owner, Some(former))
+                (
+                    signature.former_context(former),
+                    instance,
+                    owner,
+                    Some(former),
+                )
             }
             Some(Term::Global(id, instance)) => {
                 (signature.level_context(id), instance, Some(id), None)
@@ -503,8 +511,17 @@ impl<'r> Walk<'_, 'r> {
         // new instance at each reading, as the kernel reads it.
         let written: Vec<LevelId> = match instance.is_empty() {
             true => {
-                let fresh = crate::instance::mention_of(self.levels, scheme, (owner, former), Origin::CHECKER)?;
-                scheme.levels.iter().map(|level| fresh.get(level).copied().unwrap_or(*level)).collect()
+                let fresh = crate::instance::mention_of(
+                    self.levels,
+                    scheme,
+                    (owner, former),
+                    Origin::CHECKER,
+                )?;
+                scheme
+                    .levels
+                    .iter()
+                    .map(|level| fresh.get(level).copied().unwrap_or(*level))
+                    .collect()
             }
             false => {
                 let mut written = Vec::with_capacity(instance.len() as usize);
@@ -638,5 +655,3 @@ impl<'r> Walk<'_, 'r> {
         })
     }
 }
-
-

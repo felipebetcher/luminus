@@ -922,7 +922,11 @@ impl LevelGraph {
                         marked.global.index(),
                         scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
                         scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
-                        scheme.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+                        scheme
+                            .within
+                            .iter()
+                            .map(|(a, b, k)| (a.index(), b.index(), *k))
+                            .collect::<Vec<_>>(),
                         marked.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
                     );
                 }
@@ -997,9 +1001,12 @@ impl LevelGraph {
         let key = (global, mine_former);
         let paths = self.through_inner(key, scheme);
         for &(from, to, steps) in paths.iter() {
-            let (Some(&a1), Some(&b1), Some(&a2), Some(&b2)) =
-                (mine.get(from), mine.get(to), theirs.get(from), theirs.get(to))
-            else {
+            let (Some(&a1), Some(&b1), Some(&a2), Some(&b2)) = (
+                mine.get(from),
+                mine.get(to),
+                theirs.get(from),
+                theirs.get(to),
+            ) else {
                 continue;
             };
             let (a1, b1) = (self.resolve(cx, a1)?, self.resolve(cx, b1)?);
@@ -1062,7 +1069,8 @@ impl LevelGraph {
             paths.extend(ends.into_iter().map(|(to, steps)| (from_place, to, steps)));
         }
         let paths = std::rc::Rc::new(paths);
-        self.paths_index.insert((global, former), std::rc::Rc::clone(&paths));
+        self.paths_index
+            .insert((global, former), std::rc::Rc::clone(&paths));
         paths
     }
 
@@ -1427,7 +1435,11 @@ impl LevelGraph {
             return Err(CoreError::BadId);
         }
         if steps > 0 && Some(b) == self.bottom && lus_term::debug_on!("LUS_LEVEL_TRACE") {
-            eprintln!("LUSINTOBOTTOM {} {}", a.index(), std::backtrace::Backtrace::force_capture());
+            eprintln!(
+                "LUSINTOBOTTOM {} {}",
+                a.index(),
+                std::backtrace::Backtrace::force_capture()
+            );
         }
         DEBUG_OWNED.with(|owned| {
             let owned = owned.borrow();

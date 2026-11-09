@@ -1553,9 +1553,10 @@ fn cast_step<S: Terms>(
                 },
             ))))
         }
-        (ValueKind::TypeCon(id, args, ..), ValueKind::TypeCon(other_id, other_args, other_instance))
-            if id == other_id =>
-        {
+        (
+            ValueKind::TypeCon(id, args, ..),
+            ValueKind::TypeCon(other_id, other_args, other_instance),
+        ) if id == other_id => {
             let value = whnf(kernel, value)?;
             let ValueKind::Ctor(ctor, ctor_args, ..) = value.kind() else {
                 return Ok(None);

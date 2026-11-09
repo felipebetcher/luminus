@@ -530,9 +530,7 @@ impl Graph {
                 );
             }
         }
-        if lus_term::debug_number!("LUS_TRACE_GLOBAL")
-            == Some(global.index())
-        {
+        if lus_term::debug_number!("LUS_TRACE_GLOBAL") == Some(global.index()) {
             let at = self.constraints.len();
             eprintln!(
                 "LUSCON {} origin={} {}->{} +{} core {:?} {:?} {}",
@@ -753,7 +751,10 @@ impl Hypotheses {
             return true;
         }
         let paths = self.longest_from(lower);
-        let (to_lowest, to_upper) = (paths.get(&Point2::Lowest).copied(), paths.get(&upper).copied());
+        let (to_lowest, to_upper) = (
+            paths.get(&Point2::Lowest).copied(),
+            paths.get(&upper).copied(),
+        );
         if self.cyclic {
             return false;
         }
@@ -1092,9 +1093,19 @@ fn check_context<S: Terms>(
                 .clone()
                 .flat_map(|&(from, to, _)| [from, to])
                 .filter(|&level| !closed(level))
-                .map(|level| (level.index(), kernel.levels.owned.get(&level).map(|c| c.index())))
+                .map(|level| {
+                    (
+                        level.index(),
+                        kernel.levels.owned.get(&level).map(|c| c.index()),
+                    )
+                })
                 .collect();
-            eprintln!("LUSNOTCLOSED {} block={} {:?}", global.index(), block.index(), open);
+            eprintln!(
+                "LUSNOTCLOSED {} block={} {:?}",
+                global.index(),
+                block.index(),
+                open
+            );
         }
         return Err(refuse(Why::Instance));
     }
@@ -1151,7 +1162,13 @@ fn check_context<S: Terms>(
         };
         if !asked.entail(lower, upper, steps) {
             if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-                eprintln!("LUSINNEREXIST {} {:?} {:?} {}", global.index(), lower, upper, steps);
+                eprintln!(
+                    "LUSINNEREXIST {} {:?} {:?} {}",
+                    global.index(),
+                    lower,
+                    upper,
+                    steps
+                );
             }
             return Err(refuse(Why::Instance));
         }
@@ -1345,7 +1362,7 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         }
         if counting {
             missing += 1;
-            let name = kernel.signature.global(id).map(|decl| decl.name.clone());
+            let name = kernel.signature.global(id).map(|decl| decl.name);
             eprintln!(
                 "LUSMISS {:?} {} {} {} {} origin={} nodes={:?}->{} first={}->{}",
                 name,

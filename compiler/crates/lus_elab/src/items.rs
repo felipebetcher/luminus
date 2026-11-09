@@ -174,7 +174,6 @@ fn blocks(ast: &Ast, items: &mut [Item]) {
         .iter()
         .map(|item| {
             ast.bare_names(vec![NodeId::Stmt(item.definition)])
-                .into_iter()
                 .filter_map(|name| by_name.get(&name.sym).copied())
                 .collect()
         })

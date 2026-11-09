@@ -1137,7 +1137,7 @@ fn same_kept<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     (mine, theirs): (&Instance, &Instance),
-    mut below: Option<&mut Vec<(Level, Level)>>,
+    below: Option<&mut Vec<(Level, Level)>>,
 ) -> bool {
     if mine.is_none() && theirs.is_none() {
         return true;
@@ -1186,7 +1186,7 @@ fn same_kept<S: Terms>(
             }
         }
     }
-    if let Some(below) = below.as_deref_mut() {
+    if let Some(below) = below {
         below.extend(lower);
     }
     gather(kernel, pairs)

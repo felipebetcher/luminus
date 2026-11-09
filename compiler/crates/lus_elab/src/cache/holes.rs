@@ -372,7 +372,10 @@ fn resolvable(taken: &Taken<'_>, made: &Made, outside: &[LevelRef]) -> bool {
         .all(|(mark, global, instance, written_by, inner_of)| {
             fine(mark)
                 && taken.global(&global.0).is_some()
-            && global.1.as_ref().is_none_or(|former| taken.former(former).is_some())
+                && global
+                    .1
+                    .as_ref()
+                    .is_none_or(|former| taken.former(former).is_some())
                 && instance.iter().all(fine)
                 && written_by
                     .as_ref()

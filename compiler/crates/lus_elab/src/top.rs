@@ -642,7 +642,10 @@ fn module_items<'s>(
             // A statement of a block still open waits for the block.
             let so_far = match run.blocks.begun.values().min() {
                 Some(&(globals, type_cons)) => Declared {
-                    globals: (so_far.globals.0, so_far.globals.1.min(globals.max(so_far.globals.0))),
+                    globals: (
+                        so_far.globals.0,
+                        so_far.globals.1.min(globals.max(so_far.globals.0)),
+                    ),
                     type_cons: (
                         so_far.type_cons.0,
                         so_far.type_cons.1.min(type_cons.max(so_far.type_cons.0)),
