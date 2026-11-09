@@ -431,6 +431,25 @@ impl Context {
         self
     }
 
+    /// The same context, with its last local held in the program, though it
+    /// was pushed in an erased position: a binder of a function type that
+    /// runs, held as declared (`lang.md` 1.2). A call given it is read in
+    /// the type as in the body (rule 6 of 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One edit of the last entry, as [`Context::last_held_at_zero`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::typing::open_binder`.
+    fn last_held_in_program(mut self) -> Self {
+        if let Some(last) = self.entries.last_mut() {
+            last.zero = false;
+        }
+        self
+    }
+
     /// The same context, with its last local held `tracked` (`lang.md` 1.2,
     /// 2.4): it is out of the program.
     ///
@@ -1813,6 +1832,17 @@ fn open_binder<S: Terms>(
     let mut inner = cx.push_as(local, closedness);
     if held_tracked {
         inner = inner.last_held_tracked();
+    }
+    // A binder of a function that runs, held in the program, is no ghost in
+    // the function's type either: a call given it there is a term only if it
+    // is one in the body (rule 6 of `lang.md` 1.3).
+    if of == Binds::Function
+        && kind == Kind::Runs
+        && !binder.key
+        && binder.written != Written::Ghost
+        && matches!(counted, Class::One | Class::Many)
+    {
+        inner = inner.last_held_in_program();
     }
     Ok((level, inner))
 }
