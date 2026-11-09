@@ -7836,9 +7836,9 @@ it states a fixed set of facts and decides again, once:
   such an integer is a fact that names its two unknowns and no other, since
   neither has an `x >= 0` of its own.
 
-The round first looks for a refutation over the rationals, one sum of the
-facts with whole multipliers, and then searches over the integers.
-Each is the product of two facts that are at least zero, so it holds. A
+Each is the product of two facts that are at least zero, so it holds. The
+round looks first for a refutation over the rationals, one sum of the facts
+with whole multipliers, and then searches over the integers. A
 product of unknowns that this makes and the problem does not have is an
 unknown of its own, the product of its factors. The
 set is read off the problem and not off the values the procedure met, so
