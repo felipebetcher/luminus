@@ -1891,15 +1891,19 @@ impl<'a, 'r> Translation<'a, 'r> {
     ///
     /// A comparison that cannot be made is read as "not the same", which only
     /// splits one unknown in two: the problem then says less and is harder to
-    /// refute, so a goal may be lost but none is invented. Running out of
-    /// depth is still reported, because that is a term the checker refuses.
+    /// refute, so a goal may be lost but none is invented. A comparison that
+    /// runs past the depth of the checker is one that cannot be made: the
+    /// atoms are terms the program wrote, and only their comparison is deep.
     fn convertible(
         &mut self,
         cx: &mut Cx<'r>,
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<bool, CoreError> {
-        converts_unsolved(cx, self.levels, self.depth, left, right)
+        match converts_unsolved(cx, self.levels, self.depth, left, right) {
+            Err(CoreError::TooDeep) => Ok(false),
+            answer => answer,
+        }
     }
 
     /// What `lang.md` 3.1 lists under "Built in", stated in the order of the

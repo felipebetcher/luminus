@@ -918,9 +918,16 @@ fn match_with<'r>(
     // leave it out (`lang.md` 2.3). It is asked once for each call the
     // program writes, and not again inside that asking.
     let here = ctx.loc(origin);
+    // A `_` whose binder stands in front has its type read off the call as
+    // written, so the call checked again without an entry still reads the
+    // entry through it: the call cannot tell what leaving it out gives.
+    let in_front = args
+        .iter()
+        .any(|arg| matches!(ctx.expr(arg.value), Expr::Hole) && ctx.in_front(arg.value).is_some());
     if !ctx.probing()
         && !leaving_out
         && !call.made
+        && !in_front
         && call.one_entry == OneEntry::No
         && !ctx.binder_sites().inside_a_claim(here)
     {
