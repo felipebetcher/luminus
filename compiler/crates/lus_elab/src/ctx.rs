@@ -7262,7 +7262,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         // A term or an unknown that what is kept names is handed out again,
         // but for what was read before the checkpoint.
-        self.hole_reads.go_back(binder_types);
+        self.hole_reads.go_back(binder_types, terms);
         self.unifier = unifier;
         let Scope {
             locals: _,

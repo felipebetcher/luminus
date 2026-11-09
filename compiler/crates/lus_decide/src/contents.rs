@@ -2027,8 +2027,31 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         written.push(moved_proof(cx, &under, Lvl(count), *hypothesis)?);
     }
-    evidence.map_bound_terms(&mut |term| moved_proof(cx, &under, Lvl(count), term))?;
-    if count > 0 {
+    // The atoms of a certificate are moved onto the kept binders by
+    // renaming their variables, with nothing evaluated: an atom is a term
+    // as it was written, and evaluating it would compute it.
+    let mut place_of: Vec<Option<u32>> = vec![None; depth.0 as usize];
+    for (place, at) in (0u32..).zip(&kept) {
+        if let Some(slot) = place_of.get_mut(*at as usize) {
+            *slot = Some(place);
+        }
+    }
+    evidence.map_bound_terms(&mut |term| {
+        lus_core::weaken::rename(cx, term, depth, &mut |ix| {
+            let at = depth.0.checked_sub(ix.0 + 1).ok_or(CoreError::Malformed)?;
+            let place = place_of
+                .get(at as usize)
+                .copied()
+                .flatten()
+                .ok_or(CoreError::Malformed)?;
+            Ok(Ix(count - 1 - place))
+        })
+    })?;
+    // A goal of function type closed over no local is still written under
+    // a list of locals, an empty one, so that whoever checks it reads the
+    // binders of the function type as its parameters (`lang.md` section 3).
+    let function = matches!(force_at(cx, moved, 0)?, Value::Pi(..));
+    if count > 0 || function {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(
             Term::Pi(telescope, closed, PiClass::Computed),
@@ -2043,7 +2066,7 @@ fn decided<'r>(
         certificate: Some(certificate),
     });
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if count == 0 {
+    if count == 0 && !function {
         return Ok(head);
     }
     let mut args = Vec::with_capacity(kept.len());

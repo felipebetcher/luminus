@@ -7388,18 +7388,25 @@ what it reads and nothing else of the scope.
   is one is its value under the type its binding declares, `let h: P = v;
   h` in the term, so whoever checks it reads `P` as the checker did and not
   the type `v` alone has. A hole whose goal and hypotheses mention no local
-  is the term alone, applied to nothing.
-- **Who checks it** checks it once, over the binders of its goal: it finds
-  the goal a type there, reads the type of each hypothesis under the same
-  binders, and checks the evidence against those, a certificate of 3.1 and
-  a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) alike. The term is
-  closed, so wherever it stands applied, to the locals of its site or to
-  what a substitution made of them, as in the type of a call, it proves its
-  goal at those arguments. Evidence that holds only with what the site
-  defines, a local bound to the value of a statement before it, is read at
-  the arguments, with the definitions of the site. Nothing else of the
-  scope is read, and a term that holds more than its evidence reads is
-  checked the same way.
+  is the term alone, with the goal as it is. Where that goal is a function
+  type and the evidence a certificate, the goal is written over no local,
+  `function () -> G`, and the term stands applied to nothing: whoever
+  checks it reads the binders of `G` as parameters and not as locals.
+- **Who checks it** checks it once, over the binders of its goal: it reads
+  the type of each hypothesis under the same binders, and checks the
+  evidence against those, a certificate of 3.1 and a judgment read off the
+  goal (3.3, 3.5 to 3.8, `Full`) alike. It finds the goal a type once too,
+  over its own binders; a goal that is a type only with what the site
+  refined is found so at the site. The term is closed, so wherever it
+  stands applied, to the locals of its site or to what a substitution made
+  of them, as in the type of a call, it proves its goal at those arguments.
+  Evidence that holds only with what the site defines, a local bound to the
+  value of a statement before it, is read at the arguments, with the
+  definitions of the site. Nothing else of the scope is read, and a term
+  that holds more than its evidence reads is checked the same way. The
+  checker holds more in one case: when the second reading passes the budget
+  of the compiler, the term keeps the first certificate with every
+  hypothesis it was read from.
 
 So what a function stores for a hole depends on what the hole proves, and not
 on how long the function is.
