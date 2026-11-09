@@ -1,0 +1,15 @@
+// `to_bytes` is erased, and the checker reads a call of it as it is written
+// (lang.md 3.5): a `match` on one that runs is refused, and the constant
+// that runs the function is stuck at the call, which it never runs
+// (lang.md 2.15).
+
+bytes = std.bytes;
+
+count = function () -> constant u64 {
+    match bytes.to_bytes(7, T = u64) {   //~ ERROR LUS4003
+        .Nil { 0 }
+        .Prepend(_, _) { 1 }
+    }
+};
+
+ones: u64 = count();   //~ ERROR LUS2029

@@ -4254,6 +4254,8 @@ enum Rule {
     BitsOf,
     /// A lane of a vector of `simd.lus`.
     Lane,
+    /// `value(number(n))` of `bytes.lus` is `n`.
+    ByteValue,
     /// Any other extern the checker computes on literals.
     Machine(Computed),
 }
@@ -4290,6 +4292,7 @@ impl Rule {
             Known::PreludeContentAt => Rule::ContentAt,
             Known::PreludeContents => Rule::Contents,
             Known::BytesLowByte => Rule::LowByte,
+            Known::BytesValue => Rule::ByteValue,
             Known::FixedIntegersNatural => Rule::MachineNat,
             Known::FixedIntegersInteger => Rule::MachineInt,
             Known::FloatsBitsOf => Rule::BitsOf,
@@ -4645,6 +4648,22 @@ fn rule_call<'r>(
                 return Ok(None);
             };
             crate::layout::rep(cx, of, value, depth)
+        }
+        // The number of a byte that is a number (`lang.md` 3.5): a piece of
+        // an address has no number the checker knows.
+        Rule::ByteValue => {
+            let [byte] = args else {
+                return Ok(None);
+            };
+            let number = cx.signature().builtins().global(Known::BytesNumber);
+            let forced = force_at(cx, *byte, depth)?;
+            match forced.global_spine() {
+                Some((head, [Elim::App(inner)])) if Some(head) == number && inner.len() == 1 => {
+                    let digit = force_at(cx, inner[0], depth)?;
+                    Ok(digit.as_integer().map(|_| digit))
+                }
+                _ => Ok(None),
+            }
         }
         Rule::Add => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right)))))

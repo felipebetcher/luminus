@@ -1,0 +1,21 @@
+// A byte that nothing defined becomes some number when it is frozen, which
+// the checker does not know: a `constant` that freezes the padding of a
+// `Shape` is stuck at `freeze_bytes` (lang.md 2.15).
+
+memory = std.memory;
+bytes = std.bytes;
+
+Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+padded = function () -> constant u8 {
+    shape: Shape = .Narrow(byte = 5);
+    raw = bytes.bytes_of(at = shape.pointer);
+    (values) = bytes.freeze_bytes(count = 24, at = raw);
+    bytes.value(b = raw[0])
+};
+
+tag: u8 = padded();   //~ ERROR LUS2029

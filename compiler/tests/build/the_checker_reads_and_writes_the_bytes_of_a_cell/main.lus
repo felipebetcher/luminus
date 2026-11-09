@@ -1,0 +1,157 @@
+// The checker's memory has bytes (lang.md 2.15): a view of a cell as its
+// bytes reads those `to_bytes` gives of its value, a byte that is a number
+// has that number, and a write of a byte changes the value the cell holds.
+// Each constant is computed by the checker, the equations below hold by
+// computation, and the kernel runs each again.
+
+(Host, exit, Exited) = std.effects;
+(Pointer) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+Halves = type {
+    Halves(low: u32, high: u32),
+};
+
+Pair = type {
+    Pair(first: u16, second: u8),
+};
+
+// 258 is 0x0102: its byte 1 is 1.
+second_byte = function () -> constant u8 {
+    cell: u64 = 258;
+    raw = bytes.bytes_of(at = cell.pointer);
+    bytes.value(b = raw[1])
+};
+one: u8 = second_byte();
+same_one: one == 1 = .Reflexivity;
+
+// Frozen, the bytes are numbers, and stay those of 258.
+frozen = function () -> constant u8 {
+    cell: u64 = 258;
+    raw = bytes.bytes_of(at = cell.pointer);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    bytes.value(b = raw[0])
+};
+two: u8 = frozen();
+same_two: two == 2 = .Reflexivity;
+
+// A byte written through the view: the cell holds 256.
+written = function () -> constant u64 {
+    word: u64 = 0;
+    raw = bytes.bytes_of(at = word.pointer);
+    mutable raw[1] = bytes.number(n = 1);
+    word
+};
+two_fifty_six: u64 = written();
+same_256: two_fifty_six == 256 = .Reflexivity;
+
+// The bytes of a `Shape`, read and not written: the cell holds the value
+// they were made from, read again at its own type.
+kept = function () -> constant u64 {
+    shape: Shape = .Wide(low = 7, high = 9);
+    raw = bytes.bytes_of(at = shape.pointer);
+    low_byte = bytes.value(b = raw[8]);
+    match shape {
+        .Wide(low, high) { high }
+        _ { 0 }
+    }
+};
+nine: u64 = kept();
+same_nine: nine == 9 = .Reflexivity;
+
+// A union (lang.md 2.10): a `u64` read as two `u32`, a field of a view at
+// its offset, and written as two `u32` and read as a `u64`.
+low_half = function () -> constant u32 {
+    word: u64 = 8589934593;
+    raw = bytes.bytes_of(at = word.pointer);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    halves = bytes.value_at(T = Halves, raw);
+    halves.low
+};
+low_one: u32 = low_half();
+same_low: low_one == 1 = .Reflexivity;
+
+halves_written = function () -> constant u64 {
+    word: u64 = 8589934593;
+    raw = bytes.bytes_of(at = word.pointer);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    halves = bytes.value_at(T = Halves, raw);
+    mutable halves.low = 4;
+    mutable halves.high = 3;
+    word
+};
+whole: u64 = halves_written();
+same_whole: whole == 12884901892 = .Reflexivity;
+
+// A byte of a field of a `Shape` written: the cell is read by its tag.
+wide_low = function () -> constant u64 {
+    shape: Shape = .Wide(low = 7, high = 9);
+    raw = bytes.bytes_of(at = shape.pointer);
+    mutable raw[8] = bytes.number(n = 8);
+    match shape {
+        .Wide(low, high) { low }
+        _ { 0 }
+    }
+};
+eight: u64 = wide_low();
+same_eight: eight == 8 = .Reflexivity;
+
+// Zeros over an address in an `Option`: its niche reads `.None`.
+emptied = function () -> constant u64 {
+    x: u64 = 5;
+    some: Option(Pointer(u64)) = .Some(value = x.pointer);
+    raw = bytes.bytes_of(at = some.pointer);
+    mutable raw[0] = bytes.number(n = 0);
+    mutable raw[1] = bytes.number(n = 0);
+    mutable raw[2] = bytes.number(n = 0);
+    mutable raw[3] = bytes.number(n = 0);
+    mutable raw[4] = bytes.number(n = 0);
+    mutable raw[5] = bytes.number(n = 0);
+    mutable raw[6] = bytes.number(n = 0);
+    mutable raw[7] = bytes.number(n = 0);
+    match some {
+        .None { 1 }
+        .Some(value) { 2 }
+    }
+};
+none_one: u64 = emptied();
+same_none: none_one == 1 = .Reflexivity;
+
+// A piece of an address written back: the eight pieces are that address,
+// and the niche reads `.Some`.
+kept_some = function () -> constant u64 {
+    x: u64 = 5;
+    some: Option(Pointer(u64)) = .Some(value = x.pointer);
+    raw = bytes.bytes_of(at = some.pointer);
+    first = raw[0];
+    mutable raw[0] = first;
+    match some {
+        .None { 1 }
+        .Some(value) { 2 }
+    }
+};
+some_two: u64 = kept_some();
+same_some: some_two == 2 = .Reflexivity;
+
+// An array of records read element by element, at their offsets.
+paired = function () -> constant u16 {
+    pairs: Array(Pair, 2) = [.Pair(first = 1, second = 2), .Pair(first = 3, second = 4)];
+    raw = bytes.bytes_of(at = pairs.pointer);
+    mutable raw[4] = bytes.number(n = 7);
+    match pairs[1] {
+        .Pair(first, second) { first }
+    }
+};
+seven: u16 = paired();
+same_seven: seven == 7 = .Reflexivity;
+
+main = function (host: Host(.Nil)) -> Exited {
+    exit(status = 0)
+};

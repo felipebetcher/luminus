@@ -7184,9 +7184,32 @@ checker's memory, and a read or a write through it reaches that place. An
 allocation there never fails: one past the bound of the memory cuts the
 evaluation short (LUS9005). A cell ends where the program ends it, the cell of
 a local at the `}` of its scope and an allocation at its `deallocate`, and what it
-held no longer counts against the bound. A cell there holds a value, not
-bytes: `retype`, and every view of a cell as its bytes, which is one, have no
-equation there, and a `constant` that reaches one is stuck at it.
+held no longer counts against the bound. A cell there holds a value until
+a view at another type reads it. `retype` there is an address: the same
+place at the other type. A view at a byte array, `bytes_of`, turns the place
+into its bytes, those `to_bytes` of `bytes.lus` gives of its value (section
+3.5), and the value is kept beside them while no byte is written. An
+address there is its eight pieces, `piece(at, k)`. A read through a view
+reads the bytes back: at the type of the place, the value they were made
+from while no byte was written; at a byte array, the bytes; and at any
+other type by its layout (section 5): an integer from its bytes, the lowest
+first, where each is a `number`; a `Byte`; an address from the eight pieces
+of one address, in order; an array element by element; a record field by
+field at its offsets, a field with no bytes as a name; and a type of
+several constructors by the number of its tag, or by its niche, where a
+number in the niche is the constructor it stands for and the pieces of an
+address are the one held. A field or an element of a view is the range of
+the bytes its layout gives, so `value_at(T = Halves, raw).low` reads the
+bytes of `low`. A step into bytes a write changed, other than a view, reads
+them back the same way first. A byte that holds nothing where one is read,
+and a piece where a number is read, are stuck there, and so is a function's
+code address or a type with no layout. A write through a view puts the bytes
+of the value written in place of those of the place it names, and a write
+at the type of the place puts a value there again. `number(n)` of a literal is a value form there, and
+`value(number(n))` is `n`. `freeze_bytes` gives the numbers of bytes that
+are numbers: a byte that nothing defined becomes some number the checker
+does not know, and the number of a piece is the number of an address, so
+either is stuck there.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
 the checker's `malloc`, and `memory.close_checker_heap` takes it back
 (section 4.2). Tokens
@@ -15720,7 +15743,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2026 | a catch-all that covers one constructor | A warning, and the branch is taken as written. The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `constant` | A warning; unfixed, the computation runs where it stands. The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
-| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
+| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `to_bytes`, which the checker reads as it is written and does not run", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
 | LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `constant T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `linear` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `free` whose type is no `Pointer(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mutable x = e`". There is no shadowing (section 2.7). |

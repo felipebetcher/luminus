@@ -3584,6 +3584,8 @@ enum Builtin {
     Nat,
     Int,
     LowByte,
+    /// `value(number(n))` of `bytes.lus` is `n`.
+    ByteValue,
     BitsOf,
     /// `NaturalLessOrEqual` and `NaturalLess` of two closed numbers: `Unit`
     /// where the order holds and `Empty` where it does not.
@@ -4165,7 +4167,7 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
 
 /// Each global a literal rule computes, by the table of the names of the
 /// library, with its rule.
-fn builtin_names(builtins: &lus_term::signature::Builtins) -> [(Option<GlobalId>, Builtin); 15] {
+fn builtin_names(builtins: &lus_term::signature::Builtins) -> [(Option<GlobalId>, Builtin); 16] {
     [
         (builtins.global(Known::PreludeNaturalSum), Builtin::Add),
         (
@@ -4191,6 +4193,7 @@ fn builtin_names(builtins: &lus_term::signature::Builtins) -> [(Option<GlobalId>
         (builtins.global(Known::FixedIntegersNatural), Builtin::Nat),
         (builtins.global(Known::FixedIntegersInteger), Builtin::Int),
         (builtins.global(Known::BytesLowByte), Builtin::LowByte),
+        (builtins.global(Known::BytesValue), Builtin::ByteValue),
         (builtins.global(Known::FloatsBitsOf), Builtin::BitsOf),
         (
             builtins.global(Known::PreludeNaturalLessOrEqual),
@@ -4270,6 +4273,23 @@ fn compute<S: Terms>(
             };
             Value::new(ValueKind::Integer(ty, low))
         }),
+        // The number of a byte that is a number (`lang.md` 3.5).
+        (Builtin::ByteValue, [byte]) => {
+            let number = kernel.signature.builtins().global(Known::BytesNumber);
+            let byte = whnf(kernel, byte)?;
+            match byte.kind() {
+                ValueKind::Global(head, spine, ..) if Some(*head) == number => {
+                    match spine.as_slice() {
+                        [Elim::App(inner)] if inner.len() == 1 => {
+                            let digit = whnf(kernel, &inner[0])?;
+                            matches!(digit.kind(), ValueKind::Integer(..)).then_some(digit)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
         (Builtin::Pow2, [width]) => match closed_number(kernel, width)? {
             Some(width) => match u32::try_from(&width) {
                 Ok(width) if width <= MAX_POW2 => number(BigUint::from(1u32) << width),
