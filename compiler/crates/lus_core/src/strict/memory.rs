@@ -19,10 +19,16 @@
 //! back as a name, and the cell is found by its address alone. What makes or
 //! moves tokens only, a tracked function, runs nothing.
 //!
-//! **A cell holds a value, not bytes.** It is empty, or it holds one value,
-//! or, once a place inside it was read or written, a content for each field
-//! or for each element. `retype` and the views of a value as bytes have no
-//! equation here, and a `constant` that reaches one is stuck at it.
+//! **A cell holds a value until a view reads its bytes.** It is empty, or it
+//! holds one value, or, once a place inside it was read or written, a
+//! content for each field or for each element. `retype` is a step of an
+//! address too: a view of a place at another type. A view at a byte array,
+//! `bytes_of`, turns the place into its bytes, those `to_bytes` of
+//! `bytes.lus` gives of its value, and keeps the value beside them while no
+//! byte is written. A read at another type reads the bytes back: the value
+//! they were made from at its own type, the number of an integer or a byte
+//! from numbers, and anything else is stuck at `retype`. A write at the type
+//! of the place puts a value there again, and forgets the bytes.
 //!
 //! **A cell ends.** The end of the cell of a local, `deallocate` and `deallocate_array`
 //! take it out of the memory, and what it held no longer counts against the
@@ -41,6 +47,22 @@ use lus_term::ids::{CtorId, GlobalId, Lvl, TermId};
 use lus_term::integer::IntegerType;
 use lus_term::library::Known;
 use lus_term::term::Written;
+
+/// The constructors of `Layout` of the prelude.
+const LAYOUTS: [Known; 12] = [
+    Known::PreludeLayoutScalar,
+    Known::PreludeLayoutArray,
+    Known::PreludeLayoutUnaligned,
+    Known::PreludeLayoutRecord,
+    Known::PreludeLayoutField,
+    Known::PreludeLayoutErased,
+    Known::PreludeLayoutEnd,
+    Known::PreludeLayoutTagged,
+    Known::PreludeLayoutUntagged,
+    Known::PreludeLayoutChoice,
+    Known::PreludeLayoutLast,
+    Known::PreludeLayoutNiche,
+];
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -62,6 +84,9 @@ enum Content<'r> {
     /// A record, field by field: how it is built again, and the content of
     /// each field.
     Fields(Record<'r>, Vec<Content<'r>>),
+    /// The bytes of the place, each a `Byte` or empty, and the value of the
+    /// type of the place they were made from, while no byte was written.
+    Bytes(Vec<Content<'r>>, Option<Value<'r>>),
 }
 
 /// How a record taken apart field by field is built again.
@@ -117,6 +142,7 @@ pub(super) enum Op {
     Free,
     FreeArray,
     MoveArray,
+    FreezeBytes,
 }
 
 impl Op {
@@ -134,6 +160,7 @@ impl Op {
             Op::FreeArray => 7,
             Op::Alloc => 4,
             Op::AllocArray => 5,
+            Op::FreezeBytes => 6,
         }
     }
 
@@ -157,8 +184,8 @@ impl Op {
 }
 
 /// One step from a place to a place inside it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Step {
+#[derive(Clone, Copy)]
+enum Step<'r> {
     /// A field of the record the place holds, by its number.
     Field(u32),
     /// An element of the array the place holds.
@@ -166,6 +193,9 @@ enum Step {
     /// A range of the array the place holds: its first element and its
     /// length.
     Range(usize, usize),
+    /// The place seen at another type, by `retype`: its bytes, or its bytes
+    /// read at that type.
+    View(Value<'r>),
 }
 
 /// A place inside a cell, opened: the number of each child from the root to
@@ -175,6 +205,10 @@ struct Opened<'r> {
     path: Vec<usize>,
     range: Option<(usize, usize)>,
     ty: Value<'r>,
+    /// The type the bytes at `path` are read or written at, and the offset
+    /// in them where that value starts, where the place is a view of the
+    /// place at `path` at a type that is no byte array, or inside one.
+    view: Option<(Value<'r>, usize)>,
 }
 
 /// True for a value that is a symbol of the checker's memory.
@@ -208,8 +242,8 @@ fn call_of<'r>(value: &Value<'r>) -> Option<(GlobalId, Vec<Value<'r>>)> {
 
 /// The steps of a path from the cell outward, with a range followed by an
 /// element or a range read as one step of the array.
-fn normalized(steps: impl IntoIterator<Item = Step>) -> Vec<Step> {
-    let mut out: Vec<Step> = Vec::new();
+fn normalized<'r>(steps: impl IntoIterator<Item = Step<'r>>) -> Vec<Step<'r>> {
+    let mut out: Vec<Step<'r>> = Vec::new();
     for step in steps {
         match (out.last().copied(), step) {
             (Some(Step::Range(from, _)), Step::Element(at)) => {
@@ -234,7 +268,9 @@ fn leaves<'r>(content: &Content<'r>) -> u64 {
     while let Some(next) = todo.pop() {
         match next {
             Content::Empty | Content::Whole(_) => count = count.saturating_add(1),
-            Content::Cells(_, items) | Content::Fields(_, items) => todo.extend(items.iter()),
+            Content::Cells(_, items) | Content::Fields(_, items) | Content::Bytes(items, _) => {
+                todo.extend(items.iter());
+            }
         }
     }
     count
@@ -249,6 +285,11 @@ fn node_at<'c, 'r>(
     for &child in path {
         node = match node {
             Content::Cells(_, items) | Content::Fields(_, items) => {
+                items.get_mut(child).ok_or(CoreError::Malformed)?
+            }
+            // A byte written: the bytes are no longer those of the value.
+            Content::Bytes(items, was) => {
+                *was = None;
                 items.get_mut(child).ok_or(CoreError::Malformed)?
             }
             _ => return Err(Stop::Core(CoreError::Malformed)),
@@ -270,7 +311,7 @@ fn node_in<'c, 'r>(
         .content;
     for &child in path {
         node = match node {
-            Content::Cells(_, items) | Content::Fields(_, items) => {
+            Content::Cells(_, items) | Content::Fields(_, items) | Content::Bytes(items, _) => {
                 items.get(child).ok_or(CoreError::Malformed)?
             }
             _ => return Err(Stop::Core(CoreError::Malformed)),
@@ -283,7 +324,7 @@ fn node_in<'c, 'r>(
 /// value when it is whole, and nothing that is read otherwise.
 fn standing<'r>(content: &Content<'r>) -> Value<'r> {
     match content {
-        Content::Whole(value) => *value,
+        Content::Whole(value) | Content::Bytes(_, Some(value)) => *value,
         _ => super::unread(),
     }
 }
@@ -450,6 +491,7 @@ impl<'r> Run<'_, '_, 'r> {
             (builtins.global(Known::MemoryDeallocate), Op::Free),
             (builtins.global(Known::MemoryDeallocateArray), Op::FreeArray),
             (builtins.global(Known::MemoryMoveArray), Op::MoveArray),
+            (builtins.global(Known::BytesFreezeBytes), Op::FreezeBytes),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;
@@ -514,7 +556,9 @@ impl<'r> Run<'_, '_, 'r> {
                         if (Some(id) == builtins.global(Known::MemoryAtCell)
                             && args.len() == 4)
                             || (Some(id) == builtins.global(Known::MemoryAtOffset)
-                                && args.len() == 5) =>
+                                && args.len() == 5)
+                            || (Some(id) == builtins.global(Known::MemoryRetype)
+                                && args.len() == 4) =>
                     {
                         args[2]
                     }
@@ -544,7 +588,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// The cell an address names, and the steps from it to the place, from
     /// the cell outward. An address the run did not make is stuck at the
     /// function that asked.
-    fn place_of(&mut self, id: GlobalId, at: &Value<'r>) -> Result<(u32, Vec<Step>), Stop> {
+    fn place_of(&mut self, id: GlobalId, at: &Value<'r>) -> Result<(u32, Vec<Step<'r>>), Stop> {
         let builtins = *self.cx.signature().builtins();
         let mut steps = Vec::new();
         let mut current = *at;
@@ -580,6 +624,12 @@ impl<'r> Run<'_, '_, 'r> {
                     let from = self.count_of(id, args[3])?;
                     let count = self.count_of(id, args[4])?;
                     steps.push(Step::Range(from, count));
+                    current = args[2];
+                    continue;
+                }
+                // The same place at another type (`lang.md` 2.15).
+                if Some(head) == builtins.global(Known::MemoryRetype) && args.len() == 4 {
+                    steps.push(Step::View(args[1]));
                     current = args[2];
                     continue;
                 }
@@ -681,6 +731,916 @@ impl<'r> Run<'_, '_, 'r> {
             env = env.push(self.cx.region(), standing(item));
         }
         Ok(eval::eval(self.cx, &env, binder.ty)?)
+    }
+
+    /// `retype(T, U, at, fits)` of an address of the checker's memory: the
+    /// address of the same place at `U`, the call itself, which a read or a
+    /// write takes apart (`lang.md` 2.15). `None` for any other call. The
+    /// proof `fits` is not read.
+    ///
+    /// # Cost
+    ///
+    /// One step, and the walk of [`Run::inside_memory`] over the address.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::byte_call` checks this again:
+    /// the views and the bytes of the checker's memory (`lang.md` 2.15).
+    pub(super) fn view_of(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot<'r>],
+    ) -> Result<Option<Value<'r>>, Stop> {
+        if Some(id) != self.cx.signature().builtins().global(Known::MemoryRetype) || args.len() != 4
+        {
+            return Ok(None);
+        }
+        let at = self.argument(args, 2)?;
+        let at = self.whnf(at)?;
+        if !self.inside_memory(&at) {
+            return Ok(None);
+        }
+        let (from, to) = (self.argument(args, 0)?, self.argument(args, 1)?);
+        self.step()?;
+        let head = crate::make::global_value(self.cx, id)?;
+        let values = self.cx.region().run([from, to, at, super::unread()]);
+        Ok(Some(eval::apply(self.cx, head, values)?))
+    }
+
+    /// `number(n)` of `bytes.lus` at an integer literal: the byte that is
+    /// that number, a value form, as a float literal is (`lang.md` 2.15).
+    /// `None` for any other call.
+    ///
+    /// # Cost
+    ///
+    /// One step, and the strict weak head normal form of the argument.
+    pub(super) fn byte_of(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot<'r>],
+    ) -> Result<Option<Value<'r>>, Stop> {
+        if Some(id) != self.cx.signature().builtins().global(Known::BytesNumber) || args.len() != 1
+        {
+            return Ok(None);
+        }
+        let digit = self.argument(args, 0)?;
+        let digit = self.whnf(digit)?;
+        if digit.as_integer().is_none() {
+            return Ok(None);
+        }
+        self.step()?;
+        let head = crate::make::global_value(self.cx, id)?;
+        Ok(Some(eval::apply(
+            self.cx,
+            head,
+            self.cx.region().run([digit]),
+        )?))
+    }
+
+    /// The id of `retype`, where a view of the checker's memory stops.
+    fn retype_id(&self) -> Result<GlobalId, Stop> {
+        Ok(self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::MemoryRetype)
+            .ok_or(CoreError::BadId)?)
+    }
+
+    /// The element type of `ty` where it is an array of `Byte`.
+    fn byte_element(&self, ty: &Value<'r>) -> Result<Option<Value<'r>>, Stop> {
+        let Value::Array(parts) = force(self.cx, *ty)? else {
+            return Ok(None);
+        };
+        let elem = parts.0;
+        Ok(self.is_byte(&elem)?.then_some(elem))
+    }
+
+    /// Whether `ty` is `Byte`.
+    fn is_byte(&self, ty: &Value<'r>) -> Result<bool, Stop> {
+        let byte = self.cx.signature().builtins().global(Known::PreludeByte);
+        Ok(match force(self.cx, *ty)? {
+            Value::Rigid(Head::Global(id, ..), spine) => spine.is_empty() && Some(id) == byte,
+            _ => false,
+        })
+    }
+
+    /// Whether two closed types are one, read by their formers and their
+    /// arguments. It says no where it cannot tell: the place is then read
+    /// through its bytes, which a view at the same type gives back.
+    fn same_type(&self, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Result<bool, Stop> {
+        if rec >= MAX_DEPTH {
+            return Ok(false);
+        }
+        let next = rec.saturating_add(1);
+        let (one, other) = (force(self.cx, *one)?, force(self.cx, *other)?);
+        Ok(match (&one, &other) {
+            (Value::TypeCon(a, left, ..), Value::TypeCon(b, right, ..)) => {
+                a == b && self.same_types(left, right, next)?
+            }
+            (Value::Ctor(a, left, ..), Value::Ctor(b, right, ..)) => {
+                a == b && self.same_types(left, right, next)?
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                self.same_type(&a.0, &b.0, next)? && self.same_type(&a.1, &b.1, next)?
+            }
+            (Value::Rigid(Head::Global(a, ..), left), Value::Rigid(Head::Global(b, ..), right)) => {
+                let args = |spine: &crate::value::Spine<'r>| -> Option<Vec<Value<'r>>> {
+                    let mut out = Vec::new();
+                    for elim in spine.iter() {
+                        match elim {
+                            Elim::App(args) => out.extend(args.iter().copied()),
+                            _ => return None,
+                        }
+                    }
+                    Some(out)
+                };
+                match (args(left), args(right)) {
+                    (Some(left), Some(right)) => a == b && self.same_types(&left, &right, next)?,
+                    _ => false,
+                }
+            }
+            (Value::Integer(..), Value::Integer(..)) => one.as_integer() == other.as_integer(),
+            _ => match (
+                eval::number_of(self.cx, one, 0)?,
+                eval::number_of(self.cx, other, 0)?,
+            ) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            },
+        })
+    }
+
+    /// [`Run::same_type`] of two lists, pair by pair.
+    fn same_types(&self, one: &[Value<'r>], other: &[Value<'r>], rec: u32) -> Result<bool, Stop> {
+        if one.len() != other.len() {
+            return Ok(false);
+        }
+        for (a, b) in one.iter().zip(other) {
+            if !self.same_type(a, b, rec)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The number `size(ty)` of `memory.lus` gives, run here.
+    fn size_of(&mut self, ty: &Value<'r>) -> Result<usize, Stop> {
+        let size = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::MemorySize)
+            .ok_or(CoreError::BadId)?;
+        let call = self.global(size)?;
+        let args = self.cx.region().run([*ty]);
+        let got = self.eliminate(call, Elim::App(args))?;
+        let got = self.whnf(got)?;
+        let number = eval::number_of(self.cx, got, 0)?.ok_or(Stop::Stuck(Stuck::Extern(size)))?;
+        usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
+    }
+
+    /// The bytes of `value: ty`, those `to_bytes` of `bytes.lus` gives, each
+    /// a `Byte` or empty.
+    fn bytes_of_value(
+        &mut self,
+        ty: &Value<'r>,
+        value: Value<'r>,
+    ) -> Result<Vec<Content<'r>>, Stop> {
+        let builtins = *self.cx.signature().builtins();
+        let to_bytes = builtins
+            .global(Known::BytesToBytes)
+            .ok_or(CoreError::BadId)?;
+        // Its body, which the checker does not unfold where it reads a
+        // call of it (`lang.md` 3.5): here it is run.
+        let body = self
+            .cx
+            .signature()
+            .global(to_bytes)
+            .and_then(|decl| decl.body())
+            .ok_or(Stop::Stuck(Stuck::Extern(to_bytes)))?;
+        let function = eval::eval(self.cx, &Env::empty(), body)?;
+        // `to_bytes` reads the value as an erased position does, an array
+        // as the contents of its cells (`lang.md` 2.10).
+        let value = self.erased_form(ty, value, 0)?;
+        let args = self.cx.region().run([*ty, value]);
+        // The bytes are erased, so they are computed as the checker computes
+        // a type, and every step of that is one of the run.
+        let mut rest = eval::apply(self.cx, function, args)?;
+        let mut bytes = Vec::new();
+        loop {
+            self.step()?;
+            match force(self.cx, rest)? {
+                Value::Ctor(id, args, ..)
+                    if Some(id) == builtins.ctor(Known::PreludeListPrepend) && args.len() == 3 =>
+                {
+                    let content = args.get(1).copied().ok_or(CoreError::Malformed)?;
+                    rest = args.get(2).copied().ok_or(CoreError::Malformed)?;
+                    bytes.push(match force(self.cx, content)? {
+                        Value::Ctor(id, args, ..)
+                            if Some(id) == builtins.ctor(Known::PreludeContentInitialized) =>
+                        {
+                            Content::Whole(args.last().copied().ok_or(CoreError::Malformed)?)
+                        }
+                        Value::Ctor(id, ..)
+                            if Some(id) == builtins.ctor(Known::PreludeContentUninitialized) =>
+                        {
+                            Content::Empty
+                        }
+                        other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
+                    });
+                }
+                Value::Ctor(id, ..) if Some(id) == builtins.ctor(Known::PreludeListNil) => break,
+                other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// `value: ty` as an erased position reads it: each array in it, at any
+    /// depth, the list of the contents of its cells, `.Initialized` of each
+    /// item (`lang.md` 2.10). A value with no array in its type is itself.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the value along its type: linear in its size.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::erased_form` checks this again:
+    /// the value `to_bytes` reads (`lang.md` 2.10).
+    fn erased_form(
+        &mut self,
+        ty: &Value<'r>,
+        value: Value<'r>,
+        rec: u32,
+    ) -> Result<Value<'r>, Stop> {
+        if rec >= MAX_DEPTH {
+            return Err(Stop::CutShort(Limit::Depth));
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        match force(self.cx, *ty)? {
+            Value::Array(parts) => {
+                let elem = parts.0;
+                let (Some(content), Some(full)) = (
+                    builtins.type_con(Known::PreludeContent),
+                    builtins.ctor(Known::PreludeContentInitialized),
+                ) else {
+                    return Err(Stop::Core(CoreError::BadId));
+                };
+                let (_, items) = self.list_parts(value)?;
+                let mut cells = Vec::with_capacity(items.len());
+                for item in items {
+                    let Content::Whole(item) = item else {
+                        return Err(Stop::Core(CoreError::Malformed));
+                    };
+                    let item = self.erased_form(&elem, item, next)?;
+                    cells.push(crate::make::ctor_value(
+                        self.cx,
+                        full,
+                        self.cx.region().run([elem, item]),
+                    ));
+                }
+                let cell =
+                    crate::make::type_con_value(self.cx, content, self.cx.region().run([elem]));
+                self.list_of(cell, cells)
+            }
+            Value::TypeCon(..) | Value::TupleTy(..) => {
+                let (record, items) = match self.whnf(value)? {
+                    Value::Ctor(id, args, ..) => {
+                        let (params, fields) = self.ctor_arity(id)?;
+                        if args.len() != params.saturating_add(fields) {
+                            return Err(Stop::Core(CoreError::Malformed));
+                        }
+                        let params: Vec<Value<'r>> = args.iter().take(params).copied().collect();
+                        let items: Vec<Value<'r>> =
+                            args.iter().skip(params.len()).copied().collect();
+                        (Record::Ctor(id, params), items)
+                    }
+                    Value::Tuple(tuple, fields) => (Record::Tuple(tuple), fields.to_vec()),
+                    other => return Ok(other),
+                };
+                let mut held: Vec<Content<'r>> = Vec::with_capacity(items.len());
+                let mut out = Vec::with_capacity(items.len());
+                for (field, item) in items.iter().enumerate() {
+                    let field_ty = self.field_type(&record, &held, field)?;
+                    held.push(Content::Whole(*item));
+                    out.push(self.erased_form(&field_ty, *item, next)?);
+                }
+                Ok(match record {
+                    Record::Ctor(id, mut params) => {
+                        params.extend(out);
+                        crate::make::ctor_value(self.cx, id, self.cx.region().run(params))
+                    }
+                    Record::Tuple(tuple) => Value::Tuple(tuple, self.cx.region().run(out)),
+                })
+            }
+            _ => Ok(value),
+        }
+    }
+
+    /// Turns the place at `path`, of the type `ty`, into its bytes, where
+    /// it is not already: the bytes of its value, kept beside them, or
+    /// `size(ty)` empty bytes.
+    fn as_bytes(
+        &mut self,
+        id: GlobalId,
+        cell: u32,
+        path: &[usize],
+        ty: &Value<'r>,
+    ) -> Result<(), Stop> {
+        let content = self.node(cell, path)?.clone();
+        let bytes = match content {
+            Content::Bytes(..) => return Ok(()),
+            Content::Empty => {
+                let size = self.size_of(ty)?;
+                Content::Bytes(vec![Content::Empty; size], None)
+            }
+            other => {
+                let value = self.rebuild(id, (other, ty), 0)?;
+                let items = self.bytes_of_value(ty, value)?;
+                Content::Bytes(items, Some(value))
+            }
+        };
+        self.put(cell, path, bytes)
+    }
+
+    /// The value the bytes `items` of a place of the type `place` are, read
+    /// at the type `at`: the value they were made from where `at` is the
+    /// type of the place, the list of the bytes at a byte array, a byte,
+    /// an integer from its numbers, the lowest first, and any other type
+    /// by its layout ([`Run::decode`]).
+    fn read_bytes(
+        &mut self,
+        id: GlobalId,
+        items: &[Content<'r>],
+        was: Option<Value<'r>>,
+        (place, at): (&Value<'r>, &Value<'r>),
+    ) -> Result<Value<'r>, Stop> {
+        if let Some(value) = was
+            && self.same_type(place, at, 0)?
+        {
+            return Ok(value);
+        }
+        let byte = |content: &Content<'r>| match content {
+            Content::Whole(value) => Ok(*value),
+            _ => Err(Stop::Stuck(Stuck::Owes(id))),
+        };
+        if let Some(elem) = self.byte_element(at)? {
+            let (_, count) = self.empty_elements(at)?;
+            let mut values = Vec::with_capacity(count);
+            for item in items.iter().take(count) {
+                values.push(byte(item)?);
+            }
+            if values.len() != count {
+                return Err(Stop::Core(CoreError::Malformed));
+            }
+            return self.list_of(elem, values);
+        }
+        if self.is_byte(at)? {
+            return byte(items.first().ok_or(CoreError::Malformed)?);
+        }
+        if let crate::integer::Integer::Closed(integer) =
+            crate::integer::integer_at(self.cx, at, 0)?
+        {
+            let count = integer.width.bytes() as usize;
+            let number = self
+                .cx
+                .signature()
+                .builtins()
+                .global(Known::BytesNumber)
+                .ok_or(CoreError::BadId)?;
+            let mut bits = 0u64;
+            for (place, item) in items.iter().take(count).enumerate() {
+                let value = self.whnf(byte(item)?)?;
+                let digit = match call_of(&value) {
+                    Some((head, args)) if head == number => match args.as_slice() {
+                        [digit] => match self.whnf(*digit)?.as_integer() {
+                            Some((_, digit)) => digit,
+                            None => return Err(Stop::Stuck(Stuck::Extern(number))),
+                        },
+                        _ => return Err(Stop::Core(CoreError::Malformed)),
+                    },
+                    // A piece of an address has no number here.
+                    _ => return Err(Stop::Stuck(Stuck::Extern(self.retype_id()?))),
+                };
+                bits |= (digit & 0xff) << (8 * place);
+            }
+            return Ok(Value::integer(integer, bits));
+        }
+        // Any other type is read by its layout (`lang.md` 5).
+        let layout = self.layout_of(at)?;
+        self.decode(id, (at, layout), items, 0, 0)
+    }
+
+    /// The layout of a closed type, as the value of `Layout` of the prelude
+    /// that `layout(T)` computes to (`lang.md` 2.10, 5).
+    fn layout_of(&self, ty: &Value<'r>) -> Result<Value<'r>, Stop> {
+        let layout = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeLayoutOf)
+            .ok_or(CoreError::BadId)?;
+        crate::layout::value(self.cx, ty, 0)?.ok_or(Stop::Stuck(Stuck::Extern(layout)))
+    }
+
+    /// Which constructor of `Layout` a layout is, by its name in the
+    /// library, and its arguments.
+    fn layout_parts(&self, layout: &Value<'r>) -> Result<(Known, Vec<Value<'r>>), Stop> {
+        let Value::Ctor(id, args, ..) = force(self.cx, *layout)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let builtins = self.cx.signature().builtins();
+        let known = LAYOUTS
+            .into_iter()
+            .find(|known| builtins.ctor(*known) == Some(id))
+            .ok_or(CoreError::Malformed)?;
+        Ok((known, args.to_vec()))
+    }
+
+    /// A closed number of a layout, as a count of bytes.
+    fn layout_number(&self, value: &Value<'r>) -> Result<usize, Stop> {
+        let number = eval::number_of(self.cx, *value, 0)?.ok_or(CoreError::Malformed)?;
+        usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
+    }
+
+    /// The size of a layout, `size_of` of the prelude.
+    fn layout_size(&self, layout: &Value<'r>, rec: u32) -> Result<usize, Stop> {
+        if rec >= MAX_DEPTH {
+            return Err(Stop::CutShort(Limit::Depth));
+        }
+        let (known, args) = self.layout_parts(layout)?;
+        Ok(match (known, args.as_slice()) {
+            (Known::PreludeLayoutScalar | Known::PreludeLayoutRecord, [_, size, _])
+            | (Known::PreludeLayoutUntagged, [_, size, _]) => self.layout_number(size)?,
+            (Known::PreludeLayoutArray, [element, count]) => self
+                .layout_size(element, rec.saturating_add(1))?
+                .saturating_mul(self.layout_number(count)?),
+            (Known::PreludeLayoutUnaligned, [inner]) => {
+                self.layout_size(inner, rec.saturating_add(1))?
+            }
+            (Known::PreludeLayoutTagged, [_, _, _, size, _]) => self.layout_number(size)?,
+            (Known::PreludeLayoutNiche, [_, _, _, _, _, size, _]) => self.layout_number(size)?,
+            _ => 0,
+        })
+    }
+
+    /// The link of a chain, of fields or of constructors, at `place`.
+    fn chain_at(&self, chain: &Value<'r>, place: usize) -> Result<Value<'r>, Stop> {
+        let mut link = *chain;
+        for _ in 0..place {
+            let (known, args) = self.layout_parts(&link)?;
+            link = match (known, args.as_slice()) {
+                (Known::PreludeLayoutField, [_, _, rest])
+                | (Known::PreludeLayoutChoice, [_, rest]) => *rest,
+                (Known::PreludeLayoutErased, [rest]) => *rest,
+                _ => return Err(Stop::Core(CoreError::Malformed)),
+            };
+        }
+        Ok(link)
+    }
+
+    /// The type a place inside a view of the type `view` is of, and its
+    /// offset in the bytes: a field of a record, an element or a range of
+    /// an array, each where the layout puts it (`lang.md` 2.15). A field of
+    /// a type of several constructors, and one with no bytes, is stuck at
+    /// `retype`.
+    fn inside_view(
+        &mut self,
+        view: Value<'r>,
+        steps: &[Step<'r>],
+    ) -> Result<(Value<'r>, usize), Stop> {
+        let stuck = || -> Result<Stop, Stop> { Ok(Stop::Stuck(Stuck::Extern(self.retype_id()?))) };
+        let mut ty = view;
+        let mut offset = 0usize;
+        for step in steps {
+            match *step {
+                Step::View(other) => {
+                    if !self.same_type(&ty, &other, 0)? {
+                        ty = other;
+                    }
+                }
+                Step::Field(field) => {
+                    let layout = self.layout_of(&ty)?;
+                    let (known, args) = self.layout_parts(&layout)?;
+                    let (Known::PreludeLayoutRecord, [fields, _, _]) = (known, args.as_slice())
+                    else {
+                        return Err(stuck()?);
+                    };
+                    let link = self.chain_at(fields, field as usize)?;
+                    let (known, args) = self.layout_parts(&link)?;
+                    let (Known::PreludeLayoutField, [at, _, _]) = (known, args.as_slice()) else {
+                        return Err(stuck()?);
+                    };
+                    offset = offset.saturating_add(self.layout_number(at)?);
+                    let (record, count) = self.shape(&ty)?;
+                    let before = vec![Content::Empty; count];
+                    ty = self.field_type(&record, &before, field as usize)?;
+                }
+                Step::Element(element) | Step::Range(element, _) => {
+                    let (elem, length) = self.empty_elements(&ty)?;
+                    let size = self.layout_size(&self.layout_of(&elem)?, 0)?;
+                    offset = offset.saturating_add(element.saturating_mul(size));
+                    ty = match *step {
+                        Step::Range(_, count) if count <= length => {
+                            Self::array_type(self.cx.region(), elem, count)
+                        }
+                        Step::Range(..) => return Err(Stop::Core(CoreError::Malformed)),
+                        _ => elem,
+                    };
+                }
+            }
+        }
+        Ok((ty, offset))
+    }
+
+    /// A byte of `items` at `place`, which has to hold one.
+    fn byte_at(id: GlobalId, items: &[Content<'r>], place: usize) -> Result<Value<'r>, Stop> {
+        match items.get(place) {
+            Some(Content::Whole(value)) => Ok(*value),
+            _ => Err(Stop::Stuck(Stuck::Owes(id))),
+        }
+    }
+
+    /// The number the `count` bytes of `items` from `from` are, the lowest
+    /// first, where each is a `number`: `None` where one is a piece of an
+    /// address.
+    fn number_at(
+        &mut self,
+        id: GlobalId,
+        items: &[Content<'r>],
+        (from, count): (usize, usize),
+    ) -> Result<Option<BigUint>, Stop> {
+        let number = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::BytesNumber)
+            .ok_or(CoreError::BadId)?;
+        let mut total = BigUint::from(0u32);
+        for place in (0..count).rev() {
+            let byte = self.whnf(Self::byte_at(id, items, from.saturating_add(place))?)?;
+            let digit = match call_of(&byte) {
+                Some((head, args)) if head == number && args.len() == 1 => {
+                    match self.whnf(args[0])?.as_integer() {
+                        Some((_, digit)) => digit & 0xff,
+                        None => return Err(Stop::Stuck(Stuck::Extern(number))),
+                    }
+                }
+                _ => return Ok(None),
+            };
+            total = (total << 8u32) + BigUint::from(digit);
+        }
+        Ok(Some(total))
+    }
+
+    /// The address the eight bytes of `items` from `from` are the pieces
+    /// of, in order: `None` where they are not.
+    fn address_at(
+        &mut self,
+        id: GlobalId,
+        items: &[Content<'r>],
+        from: usize,
+    ) -> Result<Option<Value<'r>>, Stop> {
+        let piece = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::BytesPiece)
+            .ok_or(CoreError::BadId)?;
+        let mut found: Option<Value<'r>> = None;
+        for place in 0..8usize {
+            let byte = self.whnf(Self::byte_at(id, items, from.saturating_add(place))?)?;
+            let Some((head, args)) = call_of(&byte) else {
+                return Ok(None);
+            };
+            let [_, of, k] = args.as_slice() else {
+                return Ok(None);
+            };
+            if head != piece || eval::number_of(self.cx, *k, 0)? != Some(BigUint::from(place)) {
+                return Ok(None);
+            }
+            let of = self.whnf(*of)?;
+            match found {
+                None => found = Some(of),
+                Some(first) if self.same_address(&first, &of, 0)? => {}
+                Some(_) => return Ok(None),
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether two addresses of the checker's memory, or two closed values,
+    /// are one: the same symbol and the same path to the place.
+    fn same_address(&self, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Result<bool, Stop> {
+        if rec >= MAX_DEPTH {
+            return Ok(false);
+        }
+        match (number_of_symbol(one), number_of_symbol(other)) {
+            (Some(a), Some(b)) => return Ok(a == b),
+            (Some(_), None) | (None, Some(_)) => return Ok(false),
+            (None, None) => {}
+        }
+        Ok(match (one, other) {
+            (Value::Rigid(Head::Form(a), _), Value::Rigid(Head::Form(b), _)) => {
+                match (&**a, &**b) {
+                    (FormValue::Field(base, x, _), FormValue::Field(other_base, y, _)) => {
+                        x == y && self.same_address(base, other_base, rec.saturating_add(1))?
+                    }
+                    _ => false,
+                }
+            }
+            _ => match (call_of(one), call_of(other)) {
+                (Some((f, left)), Some((g, right))) if f == g && left.len() == right.len() => {
+                    let mut all = true;
+                    for (a, b) in left.iter().zip(&right) {
+                        let same = self.same_address(a, b, rec.saturating_add(1))?
+                            || self.same_type(a, b, rec.saturating_add(1))?;
+                        if !same {
+                            all = false;
+                            break;
+                        }
+                    }
+                    all
+                }
+                _ => self.same_type(one, other, rec)?,
+            },
+        })
+    }
+
+    /// The value of the type `ty`, of the layout `layout`, that the bytes of
+    /// `items` from `base` are (`lang.md` 3.5, 5): an integer from its
+    /// numbers, a byte, an address from its eight pieces, an array element
+    /// by element, a record field by field at their offsets, and a type of
+    /// several constructors by its tag or its niche. A byte that holds
+    /// nothing where one is read, and a tag no constructor has, are what a
+    /// read owes and does not meet; anything else it does not read is stuck
+    /// at `retype`.
+    ///
+    /// # Cost
+    ///
+    /// One force of each link of the layout, and one read of each byte the
+    /// value has: linear in its size.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::decode` checks this again: the
+    /// value bytes are read as by a layout (`lang.md` 2.15).
+    fn decode(
+        &mut self,
+        id: GlobalId,
+        (ty, layout): (&Value<'r>, Value<'r>),
+        items: &[Content<'r>],
+        base: usize,
+        rec: u32,
+    ) -> Result<Value<'r>, Stop> {
+        if rec >= MAX_DEPTH {
+            return Err(Stop::CutShort(Limit::Depth));
+        }
+        let next = rec.saturating_add(1);
+        let retype = self.retype_id()?;
+        let stuck = Stop::Stuck(Stuck::Extern(retype));
+        let builtins = *self.cx.signature().builtins();
+        let (known, args) = self.layout_parts(&layout)?;
+        match (known, args.as_slice()) {
+            (Known::PreludeLayoutScalar, [kind, size, _]) => {
+                let size = self.layout_number(size)?;
+                let Value::Ctor(kind, ..) = force(self.cx, *kind)? else {
+                    return Err(Stop::Core(CoreError::Malformed));
+                };
+                if Some(kind) == builtins.ctor(Known::PreludeScalarByte) {
+                    return Self::byte_at(id, items, base);
+                }
+                if Some(kind) == builtins.ctor(Known::PreludeScalarAddress) {
+                    return self.address_at(id, items, base)?.ok_or(stuck);
+                }
+                if Some(kind) != builtins.ctor(Known::PreludeScalarNumber) {
+                    return Err(stuck);
+                }
+                let crate::integer::Integer::Closed(integer) =
+                    crate::integer::integer_at(self.cx, ty, 0)?
+                else {
+                    return Err(stuck);
+                };
+                let bits = self.number_at(id, items, (base, size))?.ok_or(stuck)?;
+                let bits = bits.iter_u64_digits().next().unwrap_or(0);
+                Ok(Value::integer(integer, bits))
+            }
+            (Known::PreludeLayoutArray, [element, count]) => {
+                let (elem, length) = self.empty_elements(ty)?;
+                if self.layout_number(count)? != length {
+                    return Err(Stop::Core(CoreError::Malformed));
+                }
+                let stride = self.layout_size(element, 0)?;
+                let mut values = Vec::with_capacity(length);
+                for place in 0..length {
+                    let from = base.saturating_add(place.saturating_mul(stride));
+                    values.push(self.decode(id, (&elem, *element), items, from, next)?);
+                }
+                self.list_of(elem, values)
+            }
+            (Known::PreludeLayoutRecord, [fields, _, _]) => {
+                let (record, _) = self.shape(ty)?;
+                self.decode_record(id, record, *fields, items, (base, next))
+            }
+            (Known::PreludeLayoutTagged, [constructors, tag, start, _, _]) => {
+                let tag = self.layout_number(tag)?;
+                let start = self.layout_number(start)?;
+                let place = self.number_at(id, items, (base, tag))?.ok_or(stuck)?;
+                let place = usize::try_from(place).map_err(|_| Stop::Stuck(Stuck::Owes(id)))?;
+                self.decode_constructor(
+                    id,
+                    ty,
+                    (*constructors, place),
+                    items,
+                    (base.saturating_add(start), next),
+                )
+            }
+            (Known::PreludeLayoutUntagged, [constructors, _, _]) => {
+                let (known, _) = self.layout_parts(constructors)?;
+                if known != Known::PreludeLayoutLast {
+                    return Err(stuck);
+                }
+                self.decode_constructor(id, ty, (*constructors, 0), items, (base, next))
+            }
+            (Known::PreludeLayoutNiche, [constructors, held, at, width, low, _, _]) => {
+                let held = self.layout_number(held)?;
+                let at = self.layout_number(at)?;
+                let width = self.layout_number(width)?;
+                let low = eval::number_of(self.cx, *low, 0)?.ok_or(CoreError::Malformed)?;
+                let place = match self.number_at(id, items, (base.saturating_add(at), width))? {
+                    Some(number) => {
+                        let all = BigUint::from(1u32) << (8 * width);
+                        let j = ((number + &all) - (&low % &all)) % &all;
+                        let Value::TypeCon(former, ..) = force(self.cx, *ty)? else {
+                            return Err(Stop::Core(CoreError::Malformed));
+                        };
+                        let count = self
+                            .cx
+                            .signature()
+                            .type_con(former)
+                            .map_or(0, |decl| decl.ctors.len());
+                        let others = BigUint::from(count.saturating_sub(1));
+                        if j < others {
+                            let j =
+                                usize::try_from(j).map_err(|_| Stop::Core(CoreError::Malformed))?;
+                            if j < held { j } else { j.saturating_add(1) }
+                        } else {
+                            held
+                        }
+                    }
+                    // The pieces of an address: the address is no niche number.
+                    None => held,
+                };
+                self.decode_constructor(id, ty, (*constructors, place), items, (base, next))
+            }
+            _ => Err(stuck),
+        }
+    }
+
+    /// The value of the constructor at `place` of the type `ty`, whose
+    /// record is the link at `place` of the chain `constructors`, read from
+    /// the bytes from `base`.
+    fn decode_constructor(
+        &mut self,
+        id: GlobalId,
+        ty: &Value<'r>,
+        (constructors, place): (Value<'r>, usize),
+        items: &[Content<'r>],
+        (base, rec): (usize, u32),
+    ) -> Result<Value<'r>, Stop> {
+        let Value::TypeCon(former, args, ..) = force(self.cx, *ty)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let decl = self
+            .cx
+            .signature()
+            .type_con(former)
+            .ok_or(CoreError::BadId)?;
+        let params = self.cx.store().telescope_len(decl.own_params) as usize;
+        // A tag past the constructors is no value of the type.
+        let ctor = *decl.ctors.get(place).ok_or(Stop::Stuck(Stuck::Owes(id)))?;
+        let link = self.chain_at(&constructors, place)?;
+        let (known, link_args) = self.layout_parts(&link)?;
+        let record = match (known, link_args.as_slice()) {
+            (Known::PreludeLayoutChoice, [record, _]) | (Known::PreludeLayoutLast, [record]) => {
+                *record
+            }
+            _ => return Err(Stop::Core(CoreError::Malformed)),
+        };
+        let (known, record_args) = self.layout_parts(&record)?;
+        let (Known::PreludeLayoutRecord, [fields, _, _]) = (known, record_args.as_slice()) else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let params: Vec<Value<'r>> = args.iter().take(params).copied().collect();
+        self.decode_record(id, Record::Ctor(ctor, params), *fields, items, (base, rec))
+    }
+
+    /// The record built as `record` whose fields are the chain `fields`,
+    /// read from the bytes from `base`: a field with no bytes is a name, as
+    /// in a record taken apart (`Run::rebuild`).
+    fn decode_record(
+        &mut self,
+        id: GlobalId,
+        record: Record<'r>,
+        fields: Value<'r>,
+        items: &[Content<'r>],
+        (base, rec): (usize, u32),
+    ) -> Result<Value<'r>, Stop> {
+        let mut values: Vec<Content<'r>> = Vec::new();
+        let mut link = fields;
+        loop {
+            let (known, args) = self.layout_parts(&link)?;
+            link = match (known, args.as_slice()) {
+                (Known::PreludeLayoutField, [at, layout, rest]) => {
+                    let at = self.layout_number(at)?;
+                    let field_ty = self.field_type(&record, &values, values.len())?;
+                    let value = self.decode(
+                        id,
+                        (&field_ty, *layout),
+                        items,
+                        base.saturating_add(at),
+                        rec,
+                    )?;
+                    values.push(Content::Whole(value));
+                    *rest
+                }
+                (Known::PreludeLayoutErased, [rest]) => {
+                    values.push(Content::Whole(self.symbol()?.1));
+                    *rest
+                }
+                (Known::PreludeLayoutEnd, []) => break,
+                _ => return Err(Stop::Core(CoreError::Malformed)),
+            };
+        }
+        let values: Vec<Value<'r>> = values.iter().map(standing).collect();
+        Ok(match record {
+            Record::Ctor(ctor, mut params) => {
+                params.extend(values);
+                crate::make::ctor_value(self.cx, ctor, self.cx.region().run(params))
+            }
+            Record::Tuple(ty) => Value::Tuple(ty, self.cx.region().run(values)),
+        })
+    }
+
+    /// A read of the place `opened` names, a place turned into its bytes,
+    /// at the type `view`.
+    fn read_view(
+        &mut self,
+        id: GlobalId,
+        cell: u32,
+        opened: &Opened<'r>,
+        (view, offset): (Value<'r>, usize),
+        moves: bool,
+    ) -> Result<Value<'r>, Stop> {
+        let Content::Bytes(mut items, was) = self.node(cell, &opened.path)?.clone() else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        // The value the bytes were made from is the one at offset 0 only.
+        let was = was.filter(|_| offset == 0);
+        let tail = items.get(offset..).ok_or(Stop::Stuck(Stuck::Owes(id)))?;
+        let value = self.read_bytes(id, tail, was, (&opened.ty, &view))?;
+        if moves {
+            let size = self.size_of(&view)?;
+            for slot in items.iter_mut().skip(offset).take(size) {
+                *slot = Content::Empty;
+            }
+            self.put(cell, &opened.path, Content::Bytes(items, None))?;
+        }
+        let cells = self.cells_of(&view, &value)?;
+        self.spend(cells.saturating_add(1))?;
+        Ok(value)
+    }
+
+    /// A write of `value` at the type `view` over the bytes of the place
+    /// `opened` names: its bytes take the place of the first ones, and the
+    /// value they were made from is forgotten.
+    fn write_view(
+        &mut self,
+        cell: u32,
+        opened: &Opened<'r>,
+        (view, offset): (Value<'r>, usize),
+        value: Value<'r>,
+    ) -> Result<(), Stop> {
+        let Content::Bytes(mut items, _) = self.node(cell, &opened.path)?.clone() else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let written = match self.byte_element(&view)? {
+            Some(_) => self.list_parts(value)?.1,
+            None => self.bytes_of_value(&view, value)?,
+        };
+        if offset.saturating_add(written.len()) > items.len() {
+            return Err(Stop::Core(CoreError::Malformed));
+        }
+        self.spend(u64::try_from(written.len()).unwrap_or(u64::MAX))?;
+        for (place, byte) in written.into_iter().enumerate() {
+            if let Some(slot) = items.get_mut(offset.saturating_add(place)) {
+                *slot = byte;
+            }
+        }
+        self.put(cell, &opened.path, Content::Bytes(items, None))
     }
 
     /// True when field `field` of a record built as `record` runs: it is
@@ -789,14 +1749,8 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     /// The content at `path` of a cell.
-    fn node(&mut self, cell: u32, path: &[usize]) -> Result<&mut Content<'r>, Stop> {
-        let root = &mut self
-            .memory
-            .cells
-            .get_mut(&cell)
-            .ok_or(Stop::Core(CoreError::Malformed))?
-            .content;
-        node_at(root, path)
+    fn node(&mut self, cell: u32, path: &[usize]) -> Result<&Content<'r>, Stop> {
+        node_in(&self.memory, cell, path)
     }
 
     /// Opens the place `steps` names inside a cell: each whole value on the
@@ -805,7 +1759,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// the fields of its value. An element or a range past the end of its
     /// array is no place of the cell: the call `id` that asked does not meet
     /// the `inside` it owes, and the run stops there (`lang.md` 2.10).
-    fn open(&mut self, id: GlobalId, cell: u32, steps: &[Step]) -> Result<Opened<'r>, Stop> {
+    fn open(&mut self, id: GlobalId, cell: u32, steps: &[Step<'r>]) -> Result<Opened<'r>, Stop> {
         let mut ty = self
             .memory
             .cells
@@ -820,11 +1774,88 @@ impl<'r> Run<'_, '_, 'r> {
             if turns > MAX_DEPTH.saturating_mul(4) {
                 return Err(Stop::CutShort(Limit::Depth));
             }
+            // The place at another type: the same place at its own type, or
+            // its bytes (`lang.md` 2.15).
+            if let Step::View(view) = step {
+                at = at.saturating_add(1);
+                if self.same_type(&ty, &view, 0)? {
+                    continue;
+                }
+                self.as_bytes(id, cell, &path, &ty)?;
+                if at == steps.len() {
+                    return Ok(Opened {
+                        path,
+                        range: None,
+                        ty,
+                        view: Some((view, 0)),
+                    });
+                }
+                // The elements of a byte array are the bytes themselves.
+                if self.byte_element(&view)?.is_some() {
+                    ty = view;
+                    continue;
+                }
+                // A place inside the view is a range of the bytes, where the
+                // layout of the view puts it.
+                let rest = steps.get(at..).unwrap_or_default();
+                let inside = self.inside_view(view, rest)?;
+                return Ok(Opened {
+                    path,
+                    range: None,
+                    ty,
+                    view: Some(inside),
+                });
+            }
+            // Bytes a write changed, at a type that is no byte array, are
+            // read back as a value of it before a step goes into them.
+            if let Content::Bytes(items, None) = node_in(&self.memory, cell, &path)?
+                && self.byte_element(&ty)?.is_none()
+            {
+                let items = items.clone();
+                let layout = self.layout_of(&ty)?;
+                let value = self.decode(id, (&ty, layout), &items, 0, 0)?;
+                self.put(cell, &path, Content::Whole(value))?;
+            }
             // What is taken apart is cloned; what is only walked through is
             // read in place, so a step into a large array costs no copy.
             let split = match (node_in(&self.memory, cell, &path)?, step) {
                 (Content::Whole(value), _) => Some(Some(*value)),
                 (Content::Empty, _) => Some(None),
+                // Bytes at a byte array are its elements; at the type they
+                // were made from they are that value again.
+                (Content::Bytes(items, was), Step::Element(_) | Step::Range(..))
+                    if self.byte_element(&ty)?.is_some() =>
+                {
+                    let elem = self.byte_element(&ty)?.ok_or(CoreError::Malformed)?;
+                    match step {
+                        Step::Element(element) => {
+                            if element >= items.len() {
+                                return Err(Stop::Stuck(Stuck::Owes(id)));
+                            }
+                            ty = elem;
+                            path.push(element);
+                            at = at.saturating_add(1);
+                            None
+                        }
+                        Step::Range(from, count) if at.saturating_add(1) == steps.len() => {
+                            if from.saturating_add(count) > items.len() {
+                                return Err(Stop::Stuck(Stuck::Owes(id)));
+                            }
+                            return Ok(Opened {
+                                path,
+                                range: Some((from, count)),
+                                ty: elem,
+                                view: None,
+                            });
+                        }
+                        _ => {
+                            let _ = was;
+                            return Err(Stop::Core(CoreError::Malformed));
+                        }
+                    }
+                }
+                (Content::Bytes(_, Some(value)), _) => Some(Some(*value)),
+                (Content::Bytes(_, None), _) => return Err(Stop::Core(CoreError::Malformed)),
                 (Content::Fields(record, items), Step::Field(field)) => {
                     let through = match record {
                         Record::Tuple(tuple) => self.some_type(&tuple.get(self.cx, 0)?)?.is_some(),
@@ -864,6 +1895,7 @@ impl<'r> Run<'_, '_, 'r> {
                         path,
                         range: Some((from, count)),
                         ty: *elem,
+                        view: None,
                     });
                 }
                 // The checker proved the place full where its read or write
@@ -891,6 +1923,8 @@ impl<'r> Run<'_, '_, 'r> {
                 // An empty array is as many empty cells as its type says:
                 // the cell of an `alloca`, written cell by cell (`lang.md`
                 // 2.10, 4.2).
+                // A view was read at the top of the loop.
+                (Some(_), Step::View(_)) => return Err(Stop::Core(CoreError::Malformed)),
                 (Some(None), Step::Element(_) | Step::Range(..)) => {
                     let (elem, count) = self.empty_elements(&ty)?;
                     self.put(
@@ -905,6 +1939,7 @@ impl<'r> Run<'_, '_, 'r> {
             path,
             range: None,
             ty,
+            view: None,
         })
     }
 
@@ -913,17 +1948,27 @@ impl<'r> Run<'_, '_, 'r> {
     /// reads it. A place that is not full, a field that runs among them,
     /// does not meet the `full` the read `id` owes, and the run stops there
     /// (`lang.md` 2.10).
-    fn rebuild(&mut self, id: GlobalId, content: Content<'r>, rec: u32) -> Result<Value<'r>, Stop> {
+    fn rebuild(
+        &mut self,
+        id: GlobalId,
+        (content, ty): (Content<'r>, &Value<'r>),
+        rec: u32,
+    ) -> Result<Value<'r>, Stop> {
         if rec >= MAX_DEPTH {
             return Err(Stop::CutShort(Limit::Depth));
         }
         match content {
             Content::Empty => Err(Stop::Stuck(Stuck::Owes(id))),
-            Content::Whole(value) => Ok(value),
+            Content::Whole(value) | Content::Bytes(_, Some(value)) => Ok(value),
+            // Bytes a write changed are read by the layout of the type.
+            Content::Bytes(items, None) => {
+                let layout = self.layout_of(ty)?;
+                self.decode(id, (ty, layout), &items, 0, 0)
+            }
             Content::Cells(elem, items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
-                    values.push(self.rebuild(id, item, rec.saturating_add(1))?);
+                    values.push(self.rebuild(id, (item, &elem), rec.saturating_add(1))?);
                 }
                 self.list_of(elem, values)
             }
@@ -935,7 +1980,10 @@ impl<'r> Run<'_, '_, 'r> {
                             return Err(Stop::Stuck(Stuck::Owes(id)));
                         }
                         Content::Empty => self.symbol()?.1,
-                        other => self.rebuild(id, other.clone(), rec.saturating_add(1))?,
+                        other => {
+                            let field_ty = self.field_type(&record, &items, field)?;
+                            self.rebuild(id, (other.clone(), &field_ty), rec.saturating_add(1))?
+                        }
                     });
                 }
                 Ok(match record {
@@ -960,17 +2008,25 @@ impl<'r> Run<'_, '_, 'r> {
         &mut self,
         id: GlobalId,
         cell: u32,
-        steps: &[Step],
+        steps: &[Step<'r>],
         moves: bool,
     ) -> Result<Value<'r>, Stop> {
         let opened = self.open(id, cell, steps)?;
+        if let Some(view) = opened.view {
+            return self.read_view(id, cell, &opened, view, moves);
+        }
         match opened.range {
             None => {
                 let content = self.node(cell, &opened.path)?.clone();
                 if moves {
                     self.put(cell, &opened.path, Content::Empty)?;
                 }
-                let value = self.rebuild(id, content, 0)?;
+                let value = match content {
+                    Content::Bytes(items, was) => {
+                        self.read_bytes(id, &items, was, (&opened.ty, &opened.ty))?
+                    }
+                    other => self.rebuild(id, (other, &opened.ty), 0)?,
+                };
                 let cells = self.cells_of(&opened.ty, &value)?;
                 self.spend(cells)?;
                 Ok(value)
@@ -984,7 +2040,7 @@ impl<'r> Run<'_, '_, 'r> {
                     if moves {
                         self.put(cell, &path, Content::Empty)?;
                     }
-                    let value = self.rebuild(id, content, 0)?;
+                    let value = self.rebuild(id, (content, &opened.ty), 0)?;
                     let cells = self.cells_of(&opened.ty, &value)?;
                     self.spend(cells.saturating_add(1))?;
                     values.push(value);
@@ -1004,10 +2060,13 @@ impl<'r> Run<'_, '_, 'r> {
         &mut self,
         id: GlobalId,
         cell: u32,
-        steps: &[Step],
+        steps: &[Step<'r>],
         value: Value<'r>,
     ) -> Result<(), Stop> {
         let opened = self.open(id, cell, steps)?;
+        if let Some(view) = opened.view {
+            return self.write_view(cell, &opened, view, value);
+        }
         match opened.range {
             None => {
                 let cells = self.cells_of(&opened.ty, &value)?;
@@ -1072,7 +2131,7 @@ impl<'r> Run<'_, '_, 'r> {
         &mut self,
         id: GlobalId,
         cell: u32,
-        steps: &[Step],
+        steps: &[Step<'r>],
         asked: &Value<'r>,
         value: &Value<'r>,
     ) -> Result<Option<Value<'r>>, Stop> {
@@ -1155,7 +2214,7 @@ impl<'r> Run<'_, '_, 'r> {
         &mut self,
         id: GlobalId,
         cell: u32,
-        steps: &[Step],
+        steps: &[Step<'r>],
         asked: &Value<'r>,
         value: Value<'r>,
     ) -> Result<Value<'r>, Stop> {
@@ -1239,6 +2298,7 @@ impl<'r> Run<'_, '_, 'r> {
             Op::Free => self.free_cell(id, &args, 3)?,
             Op::FreeArray => self.free_cell(id, &args, 4)?,
             Op::MoveArray => self.move_array(id, &args)?,
+            Op::FreezeBytes => self.freeze_bytes(id, &args)?,
             _ => return Err(Stop::Core(CoreError::Malformed)),
         };
         self.result(id, &args, fields)
@@ -1568,6 +2628,53 @@ impl<'r> Run<'_, '_, 'r> {
             self.put(to, &opened.path, content)?;
         }
         Ok(vec![self.symbol()?.1, self.symbol()?.1])
+    }
+
+    /// `freeze_bytes(count, at)` of `bytes.lus`: the numbers of the bytes at
+    /// `at`, which stay. A byte that nothing defined becomes some number,
+    /// and a piece of an address the byte of its number: neither is known
+    /// here, so the run is stuck at the call (`lang.md` 2.15).
+    fn freeze_bytes(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
+        let (cell, steps) = self.place_of(id, &Self::ready(args, 4)?)?;
+        self.step()?;
+        let read = match self.read_place(id, cell, &steps, false) {
+            Err(Stop::Stuck(Stuck::Owes(_))) => return Err(Stop::Stuck(Stuck::Extern(id))),
+            read => read?,
+        };
+        let (_, items) = self.list_parts(read)?;
+        let number = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::BytesNumber)
+            .ok_or(CoreError::BadId)?;
+        let mut digits = Vec::with_capacity(items.len());
+        for item in items {
+            let Content::Whole(byte) = item else {
+                return Err(Stop::Stuck(Stuck::Extern(id)));
+            };
+            let byte = self.whnf(byte)?;
+            match call_of(&byte) {
+                Some((head, found)) if head == number && found.len() == 1 => {
+                    digits.push(self.whnf(found[0])?);
+                }
+                _ => return Err(Stop::Stuck(Stuck::Extern(id))),
+            }
+        }
+        self.spend(u64::try_from(digits.len()).unwrap_or(u64::MAX))?;
+        let list = self.result_field_type(id, args, &[], 0)?;
+        let Value::TypeCon(_, list_args, ..) = force(self.cx, list)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let elem = list_args.first().copied().ok_or(CoreError::Malformed)?;
+        let values = self.list_of(elem, digits)?;
+        Ok(vec![
+            values,
+            self.symbol()?.1,
+            self.symbol()?.1,
+            self.symbol()?.1,
+            self.symbol()?.1,
+        ])
     }
 
     /// Counts `more` contents held against the limit of the memory.

@@ -1,0 +1,73 @@
+// A parameter that goes down structurally is one step of an order of
+// measures, by `nodes(x)`, the number of constructors its value is made of
+// (lang.md 2.14). `measure_after` walks the tree first: the order is
+// `nodes(t)`, then `natural(n)`. `structural_after` lowers `n` first: the
+// order is `natural(n)`, then `nodes(t)`. `flatten` passes a tree that is no
+// piece but has one constructor fewer. In the cycle `walk` and `rest` the
+// order is `natural(n)`, then `nodes(t)`, then the place of each function.
+// The holes: each call owes the decrease, from the refutation of `== 0` and
+// from `nodes` of the tree the `match` took apart (lang.md 3.1), and each
+// first fuel owes `Objective` of its measures.
+
+public Tree = type { Leaf(value: u64), Node(left: Self, right: Self) };
+
+full = function (n: u64) -> Tree { .Node(left = .Leaf(value = n), right = .Leaf(value = n)) };
+
+// The tree first: a child keeps going, a leaf starts a new tree and lowers `n`.
+public measure_after = function (t: Tree, n: u64) -> u64 {
+    match t {
+        .Leaf(value) {
+            .No(refutation = more) = n == 0 else {
+                .Yes { 0 }
+            };
+            self(t = full(n), n = n - 1)
+        }
+        .Node(left, right) { self(t = left, n) }
+    }
+};
+
+// `n` first: it lowers and the tree starts again, or it stays and the tree
+// goes down.
+public structural_after = function (n: u64, t: Tree) -> u64 {
+    .No(refutation = more) = n == 0 else {
+        .Yes { 0 }
+    };
+    match t {
+        .Leaf(value) { self(n = n - 1, t = full(n)) }
+        .Node(left, right) { self(n, t = right) }
+    }
+};
+
+// Rotates the left spine away: the tree passed on is no piece, but has one
+// node fewer.
+public flatten = function (t: Tree) -> u64 {
+    match t {
+        .Leaf(value) { value }
+        .Node(left, right) {
+            match left {
+                .Leaf(value) { self(t = right) }
+                .Node(left = a, right = b) { self(t = .Node(left = a, right)) }
+            }
+        }
+    }
+};
+
+rest: function (t: Tree, n: u64) -> u64;
+
+// A leaf lowers `n` and starts a new tree; a node keeps `n` and walks its
+// left side; `rest` calls back with nothing lowered.
+public walk = function (t: Tree, n: u64) -> u64 {
+    match t {
+        .Leaf(value) {
+            .No(refutation = more) = n == 0 else {
+                .Yes { value }
+            };
+            rest(t = full(n), n = n - 1)
+        }
+        .Node(left, right) { rest(t = left, n) }
+    }
+};
+
+rest = function (t: Tree, n: u64) -> u64 {
+    walk(t, n)
+};

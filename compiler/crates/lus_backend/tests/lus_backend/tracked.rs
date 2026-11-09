@@ -15,16 +15,15 @@ use lus_kernel::Checked;
 use std::collections::BTreeMap;
 
 use lus_backend::layout::{Layouts, Target};
+use lus_backend::lower::judge::{Context, Env as KernelEnv};
 use lus_backend::lower::leaves::{LeafError, Leaves};
 use lus_backend::lower::{Entries, LowerError, NoLayout, lower_entries};
 use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function};
 use lus_backend::rir::{End, FuncId, Function, Op, Program, Ty};
-use lus_core::eval::{eval, force};
 use lus_core::region::Region;
 use lus_core::testing::{Arm, Builder};
-use lus_core::value::Env;
 use lus_term::check::{CheckInfo, Kind};
-use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_term::ids::{Class, CtorId, GlobalId, Name, TermId, TypeConId};
 use lus_term::library::{Found, Known};
 use lus_term::term::{Binder, SortClass, Written};
 use lus_testkit::with_big_stack;
@@ -76,9 +75,12 @@ impl Hand {
         // The checker gives a declared type a size when it knows it by name
         // (`lang.md` 3.3), and the backend's table knows `Integer` by its
         // qualified name (`lang.md` 5).
-        b.signature
-            .builtins_mut()
-            .set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        let builtins = b.signature.builtins_mut();
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersWidthBits64, Found::Ctor(w64));
         let names = BTreeMap::from([(integer, "fixed_integers.FixedInteger".to_string())]);
         Hand {
             b,
@@ -182,8 +184,7 @@ impl Hand {
 
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let region = Region::new();
-        let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx(&region);
+        let cx = self.b.take_cx(&region);
         // A definition no test marked runs, as the checker would find.
         let count = cx.signature().global_count() as usize;
         if self.info.erased.len() < count {
@@ -199,8 +200,8 @@ impl Hand {
         };
         let checked = Checked::assumed(cx.signature());
         let lowered: Result<(Program, _), Vec<LowerError>> = lower_entries(
-            &mut cx,
-            &mut levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &self.info,
             &names,
@@ -948,7 +949,6 @@ fn a_call_that_gives_only_a_token_still_runs_once() {
 
 #[test]
 fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
-    let region = Region::new();
     let mut hand = Hand::new();
     // Natural = type { zero, succ(pred: Natural) }, and count = function () -> Natural
     // { zero }, an action.
@@ -971,13 +971,13 @@ fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
         .b
         .match_on(bound, nat, motive, &[(zero, word), (succ, word)]);
 
-    let mut levels = hand.b.level_graph();
-    let mut cx = hand.b.take_cx(&region);
     let names = |name: Name| hand.b.text(name);
-    let value = eval(&cx, &Env::empty(), chosen).expect("the type evaluates");
-    let value = force(&cx, value).expect("the type is forced");
+    let mut judge = lus_kernel::Kernel::new(&hand.b.store, &hand.b.signature, &hand.info);
+    let value =
+        lus_kernel::eval::eval(&mut judge, &KernelEnv::new(), chosen).expect("the type evaluates");
     let mut table = Leaves::new();
-    let found = table.leaves_of(&mut cx, &mut levels, &names, Lvl(0), &value);
+    table.declare_types(&hand.b.signature);
+    let found = table.leaves_of(&mut judge, &names, &Context::new().erased(), &value);
     assert!(
         matches!(found, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
         "{found:?}"

@@ -1,8 +1,10 @@
 //! What an add in place owes of the rule of its cell (`lang.md` 4.10), from
 //! source: `read_modify_write` asks that the state is `.Open` and that no value of the
 //! rule is `.Held`. A counter, whose rule is `.Open` at every value,
-//! proves the second by a lemma. The flag of a mutex, `.Open` at 0 and
-//! `.Held` elsewhere, has no such lemma, so an add on it is refused.
+//! proves the second by a lemma, and a rule that decides by a `match` needs
+//! none: the checker splits on what it decides (`lang.md` 3.2). The flag of
+//! a mutex, `.Open` at 0 and `.Held` elsewhere, has no such proof, so an add
+//! on it is refused.
 
 use crate::std_lib;
 use lus_testkit::snapshot;
@@ -47,10 +49,23 @@ fn an_add_on_a_counter_is_accepted() {
     );
 }
 
+/// A rule that is `.Open` at 0 and `.Final` elsewhere, by a `match` on
+/// `value == 0`. The call gives nothing for `count_rule_is_never_held`: the
+/// checker splits on the `Decision` the rule waits on, and each case is a
+/// constructor that is not `.Held` (`lang.md` 3.2). The kernel checks the
+/// `match` it writes.
+#[test]
+fn an_add_on_a_count_the_checker_splits_needs_no_lemma() {
+    passes(
+        "an_add_on_a_count_the_checker_splits_needs_no_lemma",
+        &lus_testkit::program!("an_add_on_a_count_the_checker_splits_needs_no_lemma"),
+    );
+}
+
 /// An add on the flag of a mutex, at 0, which is `.Open`. The call proves
-/// `open` and gives nothing for `count_rule_is_never_held`. The checker does not refute
-/// an equation between phases by itself (`lang.md` 3.2): the premise is
-/// left unproved, and the call is refused.
+/// `open` and gives nothing for `count_rule_is_never_held`. The checker
+/// splits on what the flag decides, and the case `.No` is `.Held`: the
+/// premise is left unproved, and the call is refused (`lang.md` 3.2).
 #[test]
 fn an_add_on_the_flag_of_a_mutex_is_refused() {
     fails(

@@ -1,0 +1,11 @@
+// The result of `sum` is a `Natural`, which would erase it, but it may not
+// end, and what may not end runs whatever its result (lang.md 2.8). So its
+// body is code, and `i < n` decides an order of `Natural`s at runtime, an
+// erased definition used there (LUS4002). A note says why the body runs.
+
+sum = function (n: Natural) -> Natural {
+    loop (i: Natural = 0, total: Natural = 0) unbounded {
+        .Yes = i < n else { .No { total } };   //~ ERROR LUS4002
+        self(i = i + 1, total = total + i)
+    }
+};

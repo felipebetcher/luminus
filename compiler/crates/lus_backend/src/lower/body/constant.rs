@@ -21,18 +21,27 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::eval::force;
-use lus_core::value::Value;
-use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_kernel::eval::whnf;
+
+use super::super::judge::{Context, Judged, Value, ValueKind};
+use lus_term::ids::{GlobalId, Origin, TermId};
 use lus_term::signature::{GlobalKind, StaticCell};
 
-use super::super::erase::core_error;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
+use super::Reads;
 use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal, memory};
 use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
 use lus_term::library::Known;
+
+/// What a place of static data holds: a value form written in the body, or
+/// one the kernel computed, with where it stands.
+#[derive(Clone, Copy)]
+pub(super) enum Form<'v> {
+    Term(TermId),
+    Value(&'v Value, Origin),
+}
 
 impl<'r> Lowering<'_, 'r> {
     /// Puts the value of a top-level definition that is a value in the
@@ -41,7 +50,7 @@ impl<'r> Lowering<'_, 'r> {
     /// program, is no constant.
     pub(super) fn constant_of_global(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         global: GlobalId,
     ) -> Result<DataId, LowerError> {
         let global = alias_target(self.cx, global);
@@ -53,8 +62,8 @@ impl<'r> Lowering<'_, 'r> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
         let runs = decl.kind == GlobalKind::Def && self.runs(global, origin)?;
-        let value = match (decl.kind, &ty, decl.body()) {
-            (GlobalKind::Def, Value::Pi(..), _) => None,
+        let value = match (decl.kind, ty.kind(), decl.body()) {
+            (GlobalKind::Def, ValueKind::Pi(..), _) => None,
             (GlobalKind::Def, _, Some(body)) if runs => Some(body),
             _ => None,
         };
@@ -65,25 +74,22 @@ impl<'r> Lowering<'_, 'r> {
             ));
         };
         self.current = global;
+        super::super::judge::reading(self.cx, global);
         self.current_args = Vec::new();
-        let saved = self.cx.save_defs();
-        self.cx.truncate_defs(0);
-        let done = self.constant_job(leaves, value, &ty, 0);
-        self.cx.swap_defs(saved);
-        done
+        self.constant_job(leaves, value, &ty, 0)
     }
 
     /// Puts a closed value form of the type `ty` in static data, in the
     /// scope where the value stands.
     pub(super) fn constant_job(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         value: TermId,
-        ty: &Value<'r>,
+        ty: &Value,
         rec: u32,
     ) -> Result<DataId, LowerError> {
         let origin = self.origin(value);
-        let (lay, data) = self.static_data(leaves, value, ty, rec)?;
+        let (lay, data) = self.static_data(leaves, Form::Term(value), ty, rec)?;
         leaves
             .builder_mut()
             .data(lay, data)
@@ -96,7 +102,7 @@ impl<'r> Lowering<'_, 'r> {
     /// one place at every mention after.
     pub(super) fn static_cell(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         global: GlobalId,
         cell: StaticCell,
         origin: Origin,
@@ -106,7 +112,7 @@ impl<'r> Lowering<'_, 'r> {
             return Ok(*found);
         }
         let ty = self.eval_closed(cell.ty, origin)?;
-        let (lay, data) = self.static_data(leaves, cell.value, &ty, rec)?;
+        let (lay, data) = self.static_data(leaves, Form::Term(cell.value), &ty, rec)?;
         let made = leaves
             .builder_mut()
             .cell(lay, data)
@@ -122,7 +128,7 @@ impl<'r> Lowering<'_, 'r> {
     /// after.
     pub(super) fn constant_data(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         global: GlobalId,
         origin: Origin,
         rec: u32,
@@ -138,13 +144,13 @@ impl<'r> Lowering<'_, 'r> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
         let (lay, data) = match decl.body() {
-            Some(value) => self.static_data(leaves, value, &ty, rec)?,
+            Some(value) => self.static_data(leaves, Form::Term(value), &ty, rec)?,
             // The name of a cell of static memory, and a declared value,
             // is a constant whose value is the address it names: the place
             // is one word that holds that address (`lang.md` 2.15).
             None => {
-                let depth = self.scope.depth();
-                let lay = self.constant_lay(leaves, depth, &ty, origin)?;
+                let cx = self.scope.cx().clone();
+                let lay = self.constant_lay(leaves, &cx, &ty, origin)?;
                 let datum = self.address_named(leaves, global, &ty, origin, rec)?;
                 (lay, vec![datum])
             }
@@ -163,7 +169,7 @@ impl<'r> Lowering<'_, 'r> {
     /// value are one place, as the checker reads them.
     pub(super) fn value_data(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         (ty, value): (TermId, TermId),
         origin: Origin,
         rec: u32,
@@ -171,12 +177,25 @@ impl<'r> Lowering<'_, 'r> {
         // The form carries the type of the constant: the value form of an
         // array is a list, whose own type is no array (`lang.md` 2.15).
         let ty = self.value_here(ty, origin)?;
-        let ty = force(self.cx, ty).map_err(|error| core_error(origin, error))?;
         // A key that is a constant is the list of its full cells, at any
-        // depth (`lang.md` 2.10): its arrays are written as literals.
+        // depth (`lang.md` 2.10): its arrays are lowered as literals.
         let held = self.value_here(value, origin)?;
-        let value = self.literal(&ty, &held, origin, 0)?.unwrap_or(value);
-        let (lay, data) = self.static_data(leaves, value, &ty, rec)?;
+        self.held_data(leaves, &ty, &held, origin, rec)
+    }
+
+    /// The place in read-only static data of the closed value `held` of type
+    /// `ty`, as [`Self::value_data`] makes it for a form written: the
+    /// address a value form `ValueAt` names (`lang.md` 2.15).
+    pub(super) fn held_data(
+        &mut self,
+        leaves: &mut Leaves,
+        ty: &Value,
+        held: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        let ty = whnf(self.cx, ty).at(origin)?;
+        let (lay, data) = self.static_data(leaves, Form::Value(held, origin), &ty, rec)?;
         if let Some((_, _, found)) = self
             .values
             .iter()
@@ -197,9 +216,9 @@ impl<'r> Lowering<'_, 'r> {
     /// type `Pointer(T)` (`lang.md` 2.2 and 5).
     fn address_named(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         global: GlobalId,
-        ty: &Value<'r>,
+        ty: &Value,
         origin: Origin,
         rec: u32,
     ) -> Result<Datum, LowerError> {
@@ -212,14 +231,13 @@ impl<'r> Lowering<'_, 'r> {
             .signature()
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
-        let held = match ty {
-            Value::Rigid(lus_core::value::Head::Global(former, ..), spine)
-                if decl.kind == GlobalKind::Extern
-                    && Some(*former)
-                        == self.cx.signature().builtins().global(Known::MemoryPointer) =>
+        let pointer = self.cx.signature().builtins().global(Known::MemoryPointer);
+        let held = match ty.kind() {
+            ValueKind::Global(former, spine, ..)
+                if decl.kind == GlobalKind::Extern && Some(*former) == pointer =>
             {
                 match spine.as_slice() {
-                    [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0],
+                    [super::super::judge::Elim::App(args)] if args.len() == 1 => args[0].clone(),
                     _ => return Err(internal(origin, "a `Ref` that is not applied to one type")),
                 }
             }
@@ -232,8 +250,8 @@ impl<'r> Lowering<'_, 'r> {
                 "a declared value has a name that is no C symbol",
             ));
         }
-        let depth = self.scope.depth();
-        let lay = self.constant_lay(leaves, depth, &held, origin)?;
+        let cx = self.scope.cx().clone();
+        let lay = self.constant_lay(leaves, &cx, &held, origin)?;
         Ok(Datum::Declared(leaves.builder_mut().declared(&name, lay)))
     }
 
@@ -263,23 +281,26 @@ impl<'r> Lowering<'_, 'r> {
     /// type `ty` is: its layout, and the value of each of its leaves.
     fn static_data(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        value: TermId,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        value: Form<'_>,
+        ty: &Value,
         rec: u32,
     ) -> Result<(Lay, Vec<Datum>), LowerError> {
-        let origin = self.origin(value);
+        let origin = match value {
+            Form::Term(term) => self.origin(term),
+            Form::Value(_, origin) => origin,
+        };
         let len = self.scope.len();
-        let defs = self.cx.def_count();
         let depth = self.scope.depth();
-        let lay = self.constant_lay(leaves, depth, ty, origin)?;
+        let cx = self.scope.cx().clone();
+        let lay = self.constant_lay(leaves, &cx, ty, origin)?;
         // An array held in memory is a slot of a frame as a value. In data
         // it is its leaves, however many: the value form is lowered so, and
         // read back leaf by leaf (`lang.md` 5).
-        let unbounded = self.holds_held(leaves, depth, ty, origin)?;
+        let unbounded = self.holds_held(leaves, &cx, ty, origin)?;
         let results = match unbounded {
             true => memory::every_leaf(leaves, &lay, origin)?,
-            false => self.leaves_of(leaves, depth, ty, origin)?,
+            false => self.leaves_of(leaves, &cx, ty, origin)?,
         };
 
         // The value is written into blocks of no function.
@@ -294,10 +315,12 @@ impl<'r> Lowering<'_, 'r> {
         )?;
         let outside = self.unbounded;
         self.unbounded = unbounded || outside;
-        let lowered = self.lower(&mut w, value, Tail::To(0), rec);
+        let lowered = match value {
+            Form::Term(term) => self.lower(&mut w, term, Tail::To(0), rec),
+            Form::Value(held, _) => self.lower_value(&mut w, held, ty, origin, Tail::To(0), rec),
+        };
         self.unbounded = outside;
         self.scope.truncate(len);
-        self.cx.truncate_defs(defs);
         lowered?;
         let blocks = w
             .body
@@ -312,13 +335,13 @@ impl<'r> Lowering<'_, 'r> {
     /// as the cell of a local has.
     pub(super) fn constant_lay(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Lay, LowerError> {
-        let ty = self.close_erased(depth, ty, origin)?;
-        match self.lay_here(leaves, depth, &ty, origin) {
+        let ty = self.close_erased(cx, ty)?;
+        match self.lay_here(leaves, cx, &ty, origin) {
             Ok(lay) => Ok(lay),
             Err(LowerError::NoLayout {
                 why: NoLayout::NoSize,

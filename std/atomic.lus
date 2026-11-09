@@ -876,8 +876,8 @@ public ReadModifyWriteFits = function (operation: ReadModifyWrite, value: Natura
 // .Held its holder stores, and a store need not sit right after the write
 // before it: the update would read that write, which is not the last. With no
 // .Held value every write that is not the last has a write right after it, so
-// the update read the last. `count_rule_is_never_held` is erased: a caller proves it once
-// for its rule, by a `match` on what the rule decides.
+// the update read the last. `count_rule_is_never_held` is erased, and the checker
+// proves it by a split on what the rule decides (lang.md 3.2).
 public external read_modify_write: function (
     at: Pointer(u64),
     by: u64,
@@ -893,7 +893,7 @@ public external read_modify_write: function (
     before: View = _,
     released: View,
     open: rule(value) == .Open,
-    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held,
+    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held = _,
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: Cell(at, id, rule, value, w) = _,
     seen: Seen(at, id, part) = _,

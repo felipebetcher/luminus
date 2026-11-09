@@ -747,6 +747,34 @@ impl Context {
         }
     }
 
+    /// The same locals, each local of `types` with that type instead: the
+    /// context an instance that gives those binders other types reads.
+    ///
+    /// # Cost
+    ///
+    /// A copy of the list of entries, linear in the depth.
+    ///
+    /// # Called by
+    ///
+    /// `crate::instances::given_ghosts`.
+    pub(crate) fn retyped(&self, types: &BTreeMap<Lvl, Value>) -> Self {
+        let mut entries = Entries::default();
+        for (level, entry) in self.entries.iter().enumerate() {
+            let mut entry = entry.clone();
+            if let Some(ty) = u32::try_from(level)
+                .ok()
+                .and_then(|level| types.get(&Lvl(level)))
+            {
+                entry.local.ty = ty.clone();
+            }
+            entries = entries.pushed(entry);
+        }
+        Context {
+            entries,
+            ..self.clone()
+        }
+    }
+
     /// The first `count` locals of this context, shared with it, at its
     /// position and inside the body of a tracked function when this one is,
     /// with no function about to be typed: what pushing those locals again
@@ -761,7 +789,7 @@ impl Context {
     /// # Called by
     ///
     /// `crate::matching::refine`.
-    pub(crate) fn first_locals(&self, len: Lvl) -> Self {
+    pub fn first_locals(&self, len: Lvl) -> Self {
         Context {
             entries: self.entries.first(len.0 as usize),
             env: self.env.first(len.0),
@@ -907,7 +935,7 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 /// `crate::atomic::Walk::function`, `crate::atomic::Walk::looped`,
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_loop`,
 /// [`crate::typing::checked_type`].
-pub(crate) fn self_type<S: Terms>(
+pub fn self_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
     id: FixId,
@@ -971,8 +999,9 @@ pub(crate) fn self_name_type(
 /// # Called by
 ///
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_match`,
-/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`.
-pub(crate) fn checked_type<S: Terms>(
+/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`,
+/// `lus_backend::lower::judge`.
+pub fn checked_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -1045,6 +1074,45 @@ pub(crate) fn checked_type<S: Terms>(
             };
             let scrutinee = eval(kernel, &env, data.scrutinee)?;
             eval(kernel, &env.push(scrutinee), data.motive)
+        }
+        // A field of a record or a tuple typed already: the type of the
+        // base, read the same way, gives the field's.
+        Term::Proj(base, field, _) => {
+            let base_ty = checked_type(kernel, cx, base)?;
+            let base_ty = whnf(kernel, &base_ty)?;
+            let base_ty = crate::equality::opened(kernel, cx, &base_ty)?;
+            proj_field_type(kernel, cx, base, &base_ty, field, at)
+        }
+        // A tuple writes its type.
+        Term::Tuple(ty, _) => eval(kernel, &env, ty),
+        // A function typed already: its binders as written, and the type of
+        // its body under them, read the same way.
+        Term::Lam(telescope, body) => {
+            let telescope = Telescope::of_term(env.clone(), telescope);
+            let list = binders(kernel, &telescope, at)?;
+            let first = cx.depth();
+            let mut inner = cx.clone();
+            let mut vars = Vec::with_capacity(list.len());
+            for binder in &list {
+                let ty = binder_type(kernel, &telescope, binder, &vars)?;
+                vars.push(Value::var(inner.depth()));
+                inner = inner.push(Local {
+                    ty,
+                    definition: None,
+                });
+            }
+            let result = checked_type(kernel, &inner, body)?;
+            let count = u32::try_from(list.len()).map_err(|_| kernel.refuse(at, Why::Limit))?;
+            let body = Closure::Value {
+                first,
+                count,
+                value: result,
+            };
+            Ok(Value::new(ValueKind::Pi(
+                telescope,
+                body,
+                PiClass::Computed,
+            )))
         }
         _ => type_of(kernel, cx, term),
     }
@@ -3325,6 +3393,9 @@ fn app_type<S: Terms>(
         // and the orders of the instructions it reaches (`lang.md` 2.15,
         // 4.10).
         if counted && let Some(Term::Global(callee, ..)) = store.term(fun) {
+            // A call of an extern or of a definition with sets reads what
+            // an instance may erase (`lang.md` section 5).
+            crate::instances::note_call(kernel, cx, callee, &values, at);
             let keys: Vec<Value> = list
                 .iter()
                 .zip(&values)
@@ -3413,11 +3484,35 @@ fn equation_proof_type<S: Terms>(
     }
 }
 
-/// A `let`: its type is a type that fits what is written at its head, its
-/// value checks against it, and the body is typed with the binder defined to
-/// the value. The type of the body cannot mention the binder, since the
-/// binder always stands for its value. The value stands in an erased
-/// position when the binding is of class `ghost` (`lang.md` 1.2).
+/// The value a binding defines its name to, for the value `term` checked
+/// against `expected` already in `cx`, the context the value stands in. A
+/// call that is no term gives a new value that only its type speaks of
+/// (rule 6 of `lang.md` 1.3). Any other value is named as the types after
+/// it name it: a literal of an array there is the list of the contents of
+/// its cells, at any depth of a value written out (2.10).
+///
+/// # Cost
+///
+/// One [`action::bound_new_value`], then one [`value_at`] when the value
+/// is no such call.
+///
+/// # Called by
+///
+/// [`crate::typing::let_body`], and the backend, which defines each name
+/// it lowers as the kernel's typing did.
+pub fn bound_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<Value, Refusal> {
+    let at = place(kernel, term);
+    match action::bound_new_value(kernel, cx.env(), term, at)? {
+        Some(value) => Ok(value),
+        None => value_at(kernel, cx, term, expected),
+    }
+}
+
 /// The value of `term`, checked against `expected` already in `cx`, as the
 /// types after it name it: a literal of an array there is the list of the
 /// contents of its cells, at any depth of a value written out (`lang.md`
@@ -3432,6 +3527,11 @@ fn value_at<S: Terms>(
     cells::named(kernel, cx, &value, expected)
 }
 
+/// A `let`: its type is a type that fits what is written at its head, its
+/// value checks against it, and the body is typed with the binder defined to
+/// the value. The type of the body cannot mention the binder, since the
+/// binder always stands for its value. The value stands in an erased
+/// position when the binding is of class `ghost` (`lang.md` 1.2).
 fn let_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -3498,11 +3598,7 @@ fn let_body<S: Terms>(
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
         forms::frame_mark_ends(kernel, data.body)?;
     }
-    let at_value = place(kernel, data.value);
-    let value = match action::bound_new_value(kernel, value_cx.env(), data.value, at_value)? {
-        Some(value) => value,
-        None => value_at(kernel, &value_cx, data.value, &ty)?,
-    };
+    let value = bound_value(kernel, &value_cx, data.value, &ty)?;
     // What a call that is no term gave has the type of its binding, which
     // says which of its fields are in the program (`lang.md` 2.10).
     if let ValueKind::Var(lvl, spine) = value.kind()
@@ -3659,7 +3755,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 ///
 /// `crate::marks::Walk::count_term`, `crate::running::erased_binding`,
 /// [`crate::typing::binding_scale_in`].
-pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+pub fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
     let info = kernel.info;
     let mut todo = vec![term];
@@ -4104,7 +4200,7 @@ pub fn is_value_form<S: Terms>(
 /// # Called by
 ///
 /// `crate::running::erased_args`, [`crate::typing::is_value_form`].
-pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
+pub fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {
@@ -4349,6 +4445,14 @@ fn match_type<S: Terms>(
         }
         None => type_of(kernel, cx, data.scrutinee)?,
     };
+    // A `match` of two arms reads a tag an instance may erase (`lang.md`
+    // section 5).
+    let arms = kernel
+        .store
+        .branches(data.branches)
+        .len()
+        .saturating_add(usize::from(data.default.is_some()));
+    crate::instances::note_match(kernel, cx, &scrutinee_ty, arms, at);
     let motive_cx = cx.erased().push(Local {
         ty: scrutinee_ty.clone(),
         definition: None,

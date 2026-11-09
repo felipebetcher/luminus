@@ -528,6 +528,10 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
             (global(id), what.to_string())
         }
         Stuck::MayNotEnd(id) => (global(id), "which may not end".to_string()),
+        Stuck::AsWritten(id) => (
+            global(id),
+            "which the checker reads as it is written and does not run".to_string(),
+        ),
         Stuck::Unbounded(id) => {
             let name = ctx
                 .cx()
@@ -1306,7 +1310,10 @@ pub fn top_level_value<'r>(
     }
     match run(ctx, table, term) {
         Err(Stop::Stuck(
-            stuck @ (Stuck::Extern(_) | Stuck::MayNotEnd(_) | Stuck::Unbounded(_)),
+            stuck @ (Stuck::Extern(_)
+            | Stuck::MayNotEnd(_)
+            | Stuck::AsWritten(_)
+            | Stuck::Unbounded(_)),
         )) => {
             let (head, what) = describe(ctx, loc, stuck);
             Err(ElabError::of(

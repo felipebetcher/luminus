@@ -1014,7 +1014,7 @@ pub(crate) fn called_through<S: Terms>(
 ///
 /// [`value_of`], `crate::typing::let_body`,
 /// [`crate::typing::binding_scale_in`].
-pub(crate) fn is_action_call<S: Terms>(
+pub fn is_action_call<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -1107,10 +1107,7 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
 /// # Called by
 ///
 /// `crate::typing::let_type`, [`crate::typing::binding_scale_in`].
-pub(crate) fn runs_code<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    term: TermId,
-) -> Result<bool, Refusal> {
+pub fn runs_code<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
     let mut todo = vec![term];
     while let Some(at) = todo.pop() {
@@ -1167,7 +1164,7 @@ pub(crate) fn runs_code<S: Terms>(
 ///
 /// `crate::typing::let_body`, `crate::typing::checked_type`,
 /// `crate::marks::Walk::count_term`, `crate::atomic::Walk::walk_term`.
-pub(crate) fn bound_new_value<S: Terms>(
+pub fn bound_new_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     term: TermId,
@@ -1199,7 +1196,7 @@ pub(crate) fn bound_new_value<S: Terms>(
 /// # Called by
 ///
 /// `crate::typing::let_body`, [`typing::binding_scale_in`].
-pub(crate) fn calls_tracked<S: Terms>(
+pub fn calls_tracked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -1217,8 +1214,10 @@ pub(crate) fn calls_tracked<S: Terms>(
             let goal = whnf(kernel, &goal)?;
             class::kind_of_function(kernel, cx, &goal)?
         }
+        // Typing checked the head where the call stands: its type is read,
+        // not checked again, so the lowering asks this at an instance too.
         _ => {
-            let fun_ty = typing::type_of(kernel, cx, fun)?;
+            let fun_ty = typing::checked_type(kernel, cx, fun)?;
             let fun_ty = whnf(kernel, &fun_ty)?;
             class::kind_of_function(kernel, cx, &fun_ty)?
         }

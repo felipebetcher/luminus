@@ -777,7 +777,7 @@ type Fields = (usize, Vec<Value>, Vec<Value>);
 /// the fields before it, and the place of its constructor. Of a type of
 /// `several` constructors, the value must be one; of a record, each field
 /// is its projection.
-fn fields_of<S: Terms>(
+pub(crate) fn fields_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
     value: &Value,
@@ -889,7 +889,7 @@ fn vector_rep<S: Terms>(
 /// # Cost
 ///
 /// One [`whnf`] of `lanes`, then a look at each of the six constructors.
-pub(crate) fn lane_count<S: Terms>(
+pub fn lane_count<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     lanes: &Value,
 ) -> Result<Option<u32>, Refusal> {
@@ -1376,9 +1376,10 @@ fn types_at<S: Terms>(
     Ok(types)
 }
 
-/// Whether `ty` is a type of several constructors of which every one but one
-/// has a field of a type of no constructor: that one is the only value there
-/// is, laid out alone (`lang.md` section 5), and nothing tells it apart.
+/// The one constructor of `ty` that is built, when `ty` is a type of several
+/// constructors of which every one but one has a field of a type of no
+/// constructor: that one is the only value there is, laid out alone
+/// (`lang.md` section 5), and nothing tells it apart.
 ///
 /// # Cost
 ///
@@ -1394,30 +1395,33 @@ fn types_at<S: Terms>(
 ///
 /// # Called by
 ///
-/// `crate::marks::Walk::count_match`.
-pub(crate) fn built_alone<S: Terms>(
+/// `crate::marks::Walk::count_match`, `lus_backend::lower::judge`.
+pub fn built_alone<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
-) -> Result<bool, Refusal> {
+) -> Result<Option<CtorId>, Refusal> {
     let ty = whnf(kernel, ty)?;
     let ValueKind::TypeCon(id, args, ..) = ty.kind() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some((params, ctors)) = constructors(kernel, *id, args)? else {
-        return Ok(false);
+        return Ok(None);
     };
     if ctors.len() < 2 {
-        return Ok(false);
+        return Ok(None);
     }
-    let mut built = 0usize;
+    let mut built = Vec::new();
     for ctor in ctors {
         let (_, types) = ctor_types(kernel, cx, &params, ctor)?;
         if !holds_nothing(kernel, &types)? {
-            built += 1;
+            built.push(ctor);
         }
     }
-    Ok(built == 1)
+    Ok(match built.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    })
 }
 
 /// Whether one of these types has no constructor, so that no value holds a

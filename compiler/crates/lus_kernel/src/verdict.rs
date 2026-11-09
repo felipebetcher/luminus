@@ -47,8 +47,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
 use lus_term::ids::{CtorId, GlobalId, LevelId, Relocate, TypeConId};
-use lus_term::signature::Signature;
 use lus_term::read_set::{self, Packed, Read};
+use lus_term::signature::Signature;
 use lus_term::store::Terms;
 
 use crate::ending::Cycles;

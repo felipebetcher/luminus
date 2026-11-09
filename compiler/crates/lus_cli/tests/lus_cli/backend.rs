@@ -141,10 +141,10 @@ fn lowered_file(file: &Path, target: Target) -> Program {
         exports: &exports,
         ..Entries::default()
     };
-    let (cx, levels) = run.ctx_mut().core_mut();
+    let cx = run.ctx().cx();
     match lower_entries(
-        cx,
-        levels,
+        cx.store(),
+        cx.signature(),
         &checked,
         &info,
         &names,

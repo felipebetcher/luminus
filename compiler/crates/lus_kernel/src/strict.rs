@@ -204,6 +204,7 @@ fn run_strict<S: Terms>(
         given_tokens: BTreeMap::new(),
         memory: Memory::default(),
         places: BTreeMap::new(),
+        views: Vec::new(),
         shells: BTreeMap::new(),
         steps: 0,
         limit,
@@ -280,7 +281,8 @@ pub fn agrees<S: Terms>(
     form: TermId,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    let Outcome::Value(value) = normalize(kernel, cx, term, ty)? else {
+    let outcome = normalize(kernel, cx, term, ty)?;
+    let Outcome::Value(value) = outcome else {
         return Ok(false);
     };
     let written = match eval::eval(kernel, cx.env(), form) {
@@ -843,6 +845,9 @@ struct Machine<'k, 'a, 'c, S: Terms> {
     /// The places inside a cell that `index` and `slice` gave, each by the
     /// symbol that stands for its address: the cell and the path to it.
     places: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>)>,
+    /// The two types of each view `retype` gave of a place, the type of the
+    /// place and the one it is seen at, by the number its step holds.
+    views: Vec<(Value, Value)>,
     /// The shell each cut of a record gave, by its symbol: the cell and
     /// the path of the record, and its type. The mend reads it.
     shells: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>, Value)>,
@@ -1711,6 +1716,9 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         args: Vec<Value>,
         at: Origin,
     ) -> Result<Next, Refusal> {
+        if let Some(next) = self.byte_call(id, &args, at)? {
+            return Ok(next);
+        }
         if let Some(next) = self.memory_call(id, &args, at)? {
             return Ok(next);
         }

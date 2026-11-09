@@ -40,8 +40,8 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
                 lus_term            the data of the core; judges nothing
                /        \
       lus_kernel        lus_core    checks | the checker's logic over the data
-          |            /        \
-          |   lus_decide        lus_backend
+       /  |            /
+lus_backend   lus_decide
           |        |
           +---- lus_elab
                    |
@@ -50,8 +50,9 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 
 A crate depends on the crates above it that a line joins it to, and on
 those the table adds: `lus_term` on `lus_image` and `num-bigint`,
-`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`, `lus_backend` on
-`lus_kernel`, whose yes it takes (section 3.6).
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`. `lus_backend`
+depends on `lus_kernel` and `lus_term` alone: it takes the kernel's yes and
+asks every question of the checked program of the kernel (section 3.6).
 
 | Crate | What it is for | Depends on |
 |---|---|---|
@@ -64,7 +65,7 @@ those the table adds: `lus_term` on `lus_image` and `num-bigint`,
 | `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
-| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term`, `lus_kernel`; `lus_kernel` under the feature `testing` in its tests, whose terms built by hand no kernel checked |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_term`, `lus_kernel`; in its tests `lus_kernel` under the feature `testing`, whose terms built by hand no kernel checked, and `lus_core` under `testing`, whose builder makes them |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
@@ -512,6 +513,14 @@ members call it with `below(y, p)`, and `define` makes the member's `Fix`
 its body (`cycle_order::lifted_body`). A cycle with no order is elaborated
 once more as written, and the structural check reports it (LUS5001).
 
+The cache keeps the orders of a run whose cycles passed, by the cycles the
+text has (`cache::keep_cycle_orders`), and the first run of a later check
+asks for them (`Cycles::from_hints`), so it is the run that gives the fuel.
+A hint the run refutes, a cycle still refused or a member that failed, is
+dropped and the three runs are made. Each run tells the cache what it adds
+to a member's statement (`Ctx::statement_mode`), which the statement's key
+reads, so no run takes the record of another.
+
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
 `Type` and family binders, read with `check::chosen`): an edge at each
@@ -646,7 +655,7 @@ passes, in this order:
 | What may not end | `ends` | Fills the table, with the rank of each yes (2.8). Raises nothing |
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
 | Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
-| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes |
+| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes. The kernel checks that the sets cover each read (`instances`): a set more only refuses more calls, so it needs no rank |
 
 A pass infers; none only checks. The uses of every binder (1.1, 1.3), what
 is chosen at compile time (2.15), what stands while an invariant is open
@@ -801,6 +810,7 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask | `size`, `formation` | 2.2, 4.8 | LUS7001 |
 | What the optimizer is told of each `Pointer` binder | `alias` | 5 | LUS7001 |
 | The table of actions | `action`, `running` | rule 6 of 1.3 | LUS7001 |
+| The sets of `Type` binders an instance may not all make `ghost` cover each read of a body where code runs; no call erases a set of its callee at every instance | `instances` | 5 | LUS7001; the call LUS6008 |
 | The `Mask` of the first thread, each access to static memory and each `Device` are bound at the start of `main` and mentioned nowhere else | `held`, `statics` | 2.2, 4.2 | LUS7001 |
 | The uses of every binder fit the class of its type; the table of kinds | `marks` | 1.1, 1.2, 2.10 | LUS4001; the table LUS7001 |
 | What is erased is not used, nor taken apart, where code runs | `marks` | 1.2, rule 5 of 1.3 | LUS4002, LUS4003 |
@@ -846,7 +856,9 @@ later checks read: what each branch of a `match` learned, which the rules of
 recursion of a cycle read; the calls through a function value that takes or
 gives a value used once, which make a definition an action; and the calls
 of a definition with keys, with the values of the keys, from which the
-orders are judged.
+orders are judged; and, where code runs, the calls of an extern or of a
+definition with sets and the `match`es of two arms, with the locals they
+stand under, which the sets of `held` cover.
 
 **The evidence of an arithmetic hole.** The evidence holds a certificate and
 the problem the checker read. A certificate names unknowns and facts by
@@ -882,7 +894,8 @@ For the whole run it keeps what never changes: what evaluation learned of
 each term it met (the variables it names, whether it makes a closure, and
 the value of a closed term that makes none), the declared type of each
 global and the value of its name, which globals a rule of evaluation
-computes (a machine extern, a literal builtin, a primitive of layout), the
+computes (a machine extern, a literal builtin, a primitive of layout,
+`nodes` on a constructor), the
 class formula of each type former, the kind of each global's type, the
 height of each global, what the body of each loop says of it, what each
 decided hole names of its locals, and which holes had their evidence
@@ -1618,9 +1631,11 @@ or tracked, and which part has no known layout. The walk answers no value
 wherever `whole(layout(T))` is `.No`: a part erased or tracked, the
 address of code, cells of no size, several constructors with no tag.
 
-The backend lays out each type it compiles by its own rule
-(`lus_backend::lower::leaves`, `lus_backend::layout`). `lus_cli::layouts`
-holds that against `layout(T)` as the kernel computes it: the size, the
+The backend lays out each type it compiles from the kernel's answers (no
+size, the one constructor built, the tag, the bounds of a field) and by its
+own rule for what the runtime IR holds (`lus_backend::lower::leaves`,
+`lus_backend::layout`). `lus_cli::layouts` holds that against `layout(T)` as
+the kernel computes it, from the kernel's value of each type: the size, the
 alignment, the offset and the size of each leaf, and of a type of several
 constructors where its fields start and which constructor of one word holds
 the address. A build goes on only where the two agree. A type at which

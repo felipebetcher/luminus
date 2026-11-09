@@ -3,5 +3,5 @@ error[LUS3002]: an equality hole fails: this hole has to refute an equality, and
    |
 34 |     (old, new = after) = atomic.read_modify_write(
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^
-note: a `Not` of an equality between terms that are not `Natural` is proved by a lemma (`lang.md` 3.2)
+note: a `Not` of an equality between terms that are not `Natural` is proved by two constructors, under each case of a `match` it waits on, or by a lemma (`lang.md` 3.2)
   --> main.lus:34:26

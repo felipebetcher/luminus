@@ -1069,8 +1069,10 @@ fn a_definition_that_may_not_end_is_never_erased() {
     assert!(!run.erased(lemma));
 }
 
+/// A `ghost function` that may not end is erased as its mark says, and what
+/// may not end in it stands in an erased position (`lang.md` 1.2, 2.8).
 #[test]
-fn a_zero_function_that_may_not_end_is_never_erased() {
+fn a_zero_function_that_may_not_end_is_erased_and_refused() {
     let mut s = Setup::new();
     let n = s.b.written(Written::None, "n", s.num);
     let ty = s.b.pi_of(&[n], s.num, PiClass::Zero);
@@ -1081,8 +1083,10 @@ fn a_zero_function_that_may_not_end_is_never_erased() {
     let region = Region::new();
     let mut run = Run::of(&region, s);
     run.may_not_end(pick);
-    run.check(&[pick]);
-    assert!(!run.erased(pick));
+    let answer = run.check(&[pick]);
+    assert!(run.erased(pick));
+    let error = only(&answer, pick);
+    assert_eq!(error.code, CheckCode::MayNotEndInErasedPosition);
 }
 
 // ---- a cycle -----------------------------------------------------------------

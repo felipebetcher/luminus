@@ -84,6 +84,10 @@ pub enum Stuck {
     Extern(GlobalId),
     /// A definition that may not end (`lang.md` 2.8).
     MayNotEnd(GlobalId),
+    /// A call of an erased definition the checker reads as it is written
+    /// and never runs, as `to_bytes` of `bytes.lus` (`lang.md` 3.5), where
+    /// a value of it is asked.
+    AsWritten(GlobalId),
     /// An `unbounded` loop.
     Unbounded(FixId),
     /// An unknown the elaborator did not solve.
@@ -1722,6 +1726,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 builtins.global(Known::PreludeNaturalSum),
                 builtins.global(Known::PreludeTruncatedDifference),
                 builtins.global(Known::PreludeHalf),
+                builtins.global(Known::BytesValue),
             ]
             .contains(&Some(id))
     }
@@ -1752,6 +1757,12 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     fn call_global(&mut self, id: GlobalId, args: Vec<Slot<'r>>) -> Result<Next<'r>, Stop> {
         if let Some(op) = self.memory_op(id) {
             return self.run_memory(op, id, args);
+        }
+        if let Some(view) = self.view_of(id, &args)? {
+            return Ok(Next::Done(view));
+        }
+        if let Some(byte) = self.byte_of(id, &args)? {
+            return Ok(Next::Done(byte));
         }
         if let Some(value) = self.checker_heap(id)? {
             return Ok(Next::Done(value));
@@ -2263,6 +2274,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             _ if self.inside_memory(value) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
+            // A call the checker reads as it is written, `to_bytes`, stays a
+            // call, and nothing that runs gets a value of it.
+            Value::Unfold(UnfoldHead::Global(id, ..), ..) => Ok(Stuck::AsWritten(*id)),
             Value::Rigid(Head::Global(id, ..), _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 if decl.has_body() {

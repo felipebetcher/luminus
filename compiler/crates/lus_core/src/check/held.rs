@@ -26,7 +26,9 @@
 //! with no binder of the caller left is refused there, at the call (LUS6008),
 //! naming the callee, the argument, the binder and where the read stands.
 //! The members of a cycle of forward declarations are read again until no
-//! table changes.
+//! table changes. The kernel checks that the sets cover every read
+//! (`lus_kernel::instances`); a set more only refuses more calls, so the
+//! table carries no rank.
 //!
 //! **What is not a set.** A `Type` binder declared with a class that rules
 //! out `ghost`, `T: linear Type`, is never given such a type, and one declared

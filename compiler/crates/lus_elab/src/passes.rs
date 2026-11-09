@@ -212,7 +212,8 @@ pub fn report<'r>(
                     Some(error) => *error,
                     None => CheckError::new(refusal.origin, code),
                 };
-                Refused::Check(why_erased(run, error))
+                let error = why_erased(run, error);
+                Refused::Check(endless(run, refusal.global, error))
             }
             Blame::Checker | Blame::Limit => {
                 Refused::Kernel(Box::new(crate::kernel::fault(run, global_name, &refusal)))
@@ -299,6 +300,17 @@ fn why_erased<'r>(run: &mut Elaboration<'_, 'r>, error: CheckError) -> CheckErro
     levels.rewind(mark);
     match cause {
         Ok(Some((at, what))) => error.at(at, what),
+        _ => error,
+    }
+}
+
+/// The error of the kernel in the body of a definition that runs only
+/// because it may not end, with the note that says so: a reader of its type
+/// does not see why its body is code (`lang.md` 2.8).
+fn endless<'r>(run: &Elaboration<'_, 'r>, global: GlobalId, error: CheckError) -> CheckError {
+    let ctx = run.ctx();
+    match erased::runs_endless(ctx.cx(), run.check_info(), global) {
+        Ok(true) => error.note(erased::RUNS_ENDLESS),
         _ => error,
     }
 }

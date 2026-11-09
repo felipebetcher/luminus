@@ -1,0 +1,15 @@
+// The flag is `.Held` where `value` is not 0, so one case of the split has
+// `.Held == .Held`, which no constructor refutes (lang.md 3.2).
+
+Phase = type { Open, Final, Held };
+
+flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
+    match zero {
+        .Yes { .Open }
+        .No { .Held }
+    }
+};
+
+flag = function (value: u64) -> Phase { flag_of(value == 0) };
+
+never = function (value: u64) -> flag(value) != .Held { _ };   //~ ERROR LUS3002

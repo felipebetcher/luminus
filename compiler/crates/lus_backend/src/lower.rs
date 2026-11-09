@@ -3,20 +3,18 @@
 //!
 //! It is one walk from `main` outwards and no IR in between. Erasure,
 //! monomorphization and layout are not passes that rewrite the core; they are
-//! judgments the walk asks on the way (`lang.md` 5). It reads the core through
-//! `Cx` and evaluation, and a type through its value under the instance.
+//! judgments the walk asks on the way (`lang.md` 5). Every one of them is the
+//! kernel's ([`judge`]): a type is read as the kernel's value of it at the
+//! instance.
 
-use lus_core::eval::Cx;
-use lus_core::level::LevelGraph;
-use lus_core::quote::{QuoteMode, quote};
-use lus_core::region::Region;
-use lus_core::value::Value;
 use lus_kernel::Checked;
 use lus_term::check::CheckInfo;
-use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_term::library::Known;
-use lus_term::signature::GlobalKind;
-use lus_term::term::Term;
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::store::TermStore;
+
+use judge::{Elim, Judge, Value, ValueKind};
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
@@ -30,8 +28,10 @@ pub mod facts;
 pub mod forward;
 pub mod inline;
 pub mod instance;
+pub mod judge;
 pub mod leaves;
 pub mod names;
+pub mod shown;
 pub mod types;
 
 /// What a program is lowered from: where it starts, what else its caller
@@ -82,21 +82,18 @@ pub struct Exported<'a> {
 /// lowered once, and every error found is given rather than the first: one
 /// for each instance that cannot be lowered. `names` gives the text of a
 /// name and `global_name` the qualified name of a global, `module.name`;
-/// conversion writes level equalities into `levels`. The program passes the
-/// verifier and has a layout on `target`.
+/// The program passes the verifier and has a layout on `target`.
 ///
-/// `cx` holds no variable of the program ([`Cx::hold_in_program`]). Only
-/// the judgments of the checker read that set: whether a call is a term,
-/// and what code a value holds (`lang.md` 2.15 and rule 6 of 1.3). The
-/// lowering asks neither, and evaluation unfolds a definition by whether
-/// it is an action alone, not by that set.
+/// `store` and `signature` are the program the kernel checked, and the
+/// lowering reads them through one kernel and adds nothing to them
+/// (`docs/compiler.md` 3.6).
 ///
 /// `checked` is the kernel's yes: the lowering takes no step until it
 /// vouches for every definition of the signature (`docs/compiler.md` 3.5).
 #[allow(clippy::too_many_arguments)]
-pub fn lower_entries<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+pub fn lower_entries(
+    store: &TermStore,
+    signature: &Signature,
     checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -105,8 +102,8 @@ pub fn lower_entries<'r>(
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
     lower_entries_laid(
-        cx,
-        levels,
+        store,
+        signature,
         checked,
         info,
         names,
@@ -117,16 +114,17 @@ pub fn lower_entries<'r>(
     .map(|(program, data, _)| (program, data))
 }
 
-/// Every type the lowering laid out: its term under the one binder of the
-/// placeholder of the keys, and what a place of it holds.
-pub type Laid = Vec<(TermId, Lay)>;
+/// Every type the lowering laid out: the kernel's value of it, the variables
+/// of its scope folded into the one placeholder of the keys
+/// ([`types::PLACEHOLDER`]), and what a place of it holds.
+pub type Laid = Vec<(Value, Lay)>;
 
 /// The same, with every type the lowering laid out. The layout the checker
 /// computes is compared with these (`lang.md` section 5).
 #[allow(clippy::too_many_arguments)]
-pub fn lower_entries_laid<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+pub fn lower_entries_laid(
+    store: &TermStore,
+    signature: &Signature,
     checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -134,24 +132,15 @@ pub fn lower_entries_laid<'r>(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
-    unchecked(cx, checked)?;
-    unkinded(cx, info)?;
-    // The values the lowering makes live in a region of its own, given back
-    // when it ends: the context moves into it and back out.
-    let outer = cx.region();
-    let region = Region::new();
-    let mut inner = std::mem::replace(cx, Cx::empty(outer)).rebrand(&region);
-    let lowered = body::lower_program(
-        &mut inner,
-        levels,
-        info,
-        names,
-        global_name,
-        entries,
-        target,
-    );
-    *cx = inner.rebrand(outer);
-    let lowered = lowered?;
+    // A some-type with no mark of its own is told by the name of its value,
+    // as the kernel that checked the program told it (`lang.md` 2.3).
+    let self_name = signature.some_value();
+    let some_value = move |name: Name| Some(name) == self_name;
+    let mut judge = Judge::new(store, signature, info);
+    judge.some_value = &some_value;
+    unchecked(&judge, checked)?;
+    unkinded(&judge, info)?;
+    let lowered = lower_program(&mut judge, info, names, global_name, entries, target)?;
     let mut program = lowered.program;
     let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
@@ -166,8 +155,8 @@ pub fn lower_entries_laid<'r>(
 /// checker's passes infer, and only the kernel's yes says that what they
 /// wrote holds (`docs/compiler.md` 3.5). A caller that lowers a definition
 /// the kernel refused or never saw is a defect.
-fn unchecked<'r>(cx: &Cx<'r>, checked: &Checked) -> Result<(), Vec<LowerError>> {
-    let signature = cx.signature();
+fn unchecked(judge: &Judge<'_>, checked: &Checked) -> Result<(), Vec<LowerError>> {
+    let signature = judge.signature;
     let missing: Vec<LowerError> = (0..signature.global_count())
         .map(GlobalId::new)
         .filter(|id| {
@@ -179,7 +168,7 @@ fn unchecked<'r>(cx: &Cx<'r>, checked: &Checked) -> Result<(), Vec<LowerError>> 
         .map(|id| LowerError::Internal {
             origin: signature
                 .global(id)
-                .map_or(Origin::CHECKER, |decl| erase::origin_of(cx, decl.ty)),
+                .map_or(Origin::CHECKER, |decl| erase::origin_of(judge, decl.ty)),
             what: "a definition the kernel did not accept",
         })
         .collect();
@@ -195,8 +184,8 @@ fn unchecked<'r>(cx: &Cx<'r>, checked: &Checked) -> Result<(), Vec<LowerError>> 
 /// (`lang.md` 1.2), and the lowering has no other: lowering one it was not
 /// given as code could run a ghost. So the lowering takes no step until every
 /// definition has its kind, whoever calls it.
-fn unkinded<'r>(cx: &Cx<'r>, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
-    let signature = cx.signature();
+fn unkinded(judge: &Judge<'_>, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
+    let signature = judge.signature;
     let missing: Vec<LowerError> = (0..signature.global_count())
         .map(GlobalId::new)
         .filter(|id| {
@@ -208,7 +197,7 @@ fn unkinded<'r>(cx: &Cx<'r>, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
         .map(|id| LowerError::Internal {
             origin: signature
                 .global(id)
-                .map_or(Origin::CHECKER, |decl| erase::origin_of(cx, decl.ty)),
+                .map_or(Origin::CHECKER, |decl| erase::origin_of(judge, decl.ty)),
             what: "a definition the checker gave no kind",
         })
         .collect();
@@ -218,6 +207,8 @@ fn unkinded<'r>(cx: &Cx<'r>, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
         Err(missing)
     }
 }
+
+use body::lower_program;
 
 /// The facts of a whole program settled, then the program held against the
 /// verifier and the layouts of `target`.
@@ -279,16 +270,13 @@ pub enum LowerError {
     NoLayout {
         /// The binder, or the term whose type has no layout.
         origin: Origin,
-        /// Its type, as it stands in the core.
-        ty: TermId,
+        /// Its type, written as it stands at the instance ([`shown`]).
+        ty: String,
         /// Which of the shapes of `lang.md` 5 with no layout it is. The
-        /// term a shape names is the one to show: the erased value the type
-        /// is stuck on, or what runs in the length of the array, `count` of
-        /// `natural(count)`.
+        /// value a shape names is the one to show, written the same way:
+        /// the erased value the type is stuck on, or what runs in the length
+        /// of the array, `count` of `natural(count)`.
         why: NoLayout,
-        /// The names of the variables `ty` and the term of `why` stand
-        /// under, outermost first.
-        scope: Vec<Name>,
     },
     /// LUS6006: one C symbol declared with two C types, by two externs of
     /// one name or by one generic extern at two layouts (`lang.md` 5).
@@ -356,7 +344,7 @@ pub enum LowerError {
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
-        /// The type it has.
+        /// The type it is declared with.
         found: TermId,
         /// The type it should have, in the surface syntax.
         expected: &'static str,
@@ -412,58 +400,55 @@ impl ErasedUse {
     }
 }
 
-/// LUS6002 for `ty`, a type standing under `depth` variables whose names
-/// are `scope`, outermost first, that has no layout for the reason `why`.
-/// The type is written as it stands, not unfolded, so the message shows
-/// `Slot(n)` where the source writes it and not the `match` it unfolds to.
-pub(crate) fn no_layout<'r>(
-    cx: &mut Cx<'r>,
-    (depth, scope): (Lvl, &[Name]),
+/// LUS6002 for `ty`, a type standing under the locals named `scope`,
+/// outermost first, that has no layout for the reason `why`. The type is
+/// written as it stands, not unfolded, so the message shows `Slot(n)` where
+/// the source writes it and not the `match` it unfolds to.
+pub(crate) fn no_layout(
+    judge: &mut Judge<'_>,
+    names: &dyn Fn(Name) -> String,
+    scope: &[Name],
     origin: Origin,
-    ty: &Value<'r>,
-    why: NoLayout,
+    ty: &Value,
+    why: NoLayout<Value>,
 ) -> LowerError {
-    let Ok(term) = quote(cx, depth, ty, QuoteMode::Folded) else {
-        return LowerError::Internal {
-            origin,
-            what: "a type with no layout could not be written",
-        };
-    };
     let why = match why {
-        NoLayout::LengthRuns(length) => NoLayout::LengthRuns(what_runs(cx, length)),
-        NoLayout::SizeRuns(length) => NoLayout::SizeRuns(what_runs(cx, length)),
+        NoLayout::LengthRuns(length) => NoLayout::LengthRuns(what_runs(judge, length)),
+        NoLayout::SizeRuns(length) => NoLayout::SizeRuns(what_runs(judge, length)),
         why => why,
     };
+    let why = why.map(|value| shown::shown(judge, names, scope, &value));
     LowerError::NoLayout {
         origin,
-        ty: term,
+        ty: shown::shown(judge, names, scope, ty),
         why,
-        scope: scope.to_vec(),
     }
 }
 
 /// What runs in the length of an array: the integer inside `natural(count)`, or
 /// the length itself when it is written another way (`lang.md` 2.10).
-fn what_runs<'r>(cx: &Cx<'r>, length: TermId) -> TermId {
-    let store = cx.store();
-    let nat = cx
-        .signature()
+fn what_runs(judge: &Judge<'_>, length: Value) -> Value {
+    let nat = judge
+        .signature
         .builtins()
         .global(Known::FixedIntegersNatural);
-    let Some(Term::App(head, args)) = store.term(length) else {
-        return length;
-    };
-    match (store.term(head), store.terms(args)) {
-        (Some(Term::Global(id, ..)), [_, count]) if Some(id) == nat => *count,
-        _ => length,
+    if let ValueKind::Global(id, spine, ..) = length.kind()
+        && Some(*id) == nat
+        && let [Elim::App(args)] = spine.as_ref()
+        && let [_, count] = args.as_ref()
+    {
+        return count.clone();
     }
+    length
 }
 
-/// Which of the shapes with no layout of `lang.md` 5 a type is.
+/// Which of the shapes with no layout of `lang.md` 5 a type is. `T` is how
+/// a value the shape names is held: the kernel's value while the lowering
+/// walks, and its text in an error.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum NoLayout {
-    /// The type is stuck on an erased value, the term given here.
-    StuckOnErased(TermId),
+pub enum NoLayout<T = String> {
+    /// The type is stuck on an erased value, the one given here.
+    StuckOnErased(T),
     /// A runtime field's type mentions a `Type` or a family that the same
     /// constructor or tuple binds.
     TypeInAField,
@@ -480,17 +465,34 @@ pub enum NoLayout {
     /// An array whose length is not closed where it stands, the length given
     /// here: at a local, a field or a tuple entry its bytes would be known
     /// only at runtime (`lang.md` 2.10).
-    LengthRuns(TermId),
+    LengthRuns(T),
     /// The same array where `size_word` or `align_word` asks its number:
     /// that number is known only at runtime, the length times the size of
     /// an element (`lang.md` 4.2 and 5).
-    SizeRuns(TermId),
+    SizeRuns(T),
     /// `Text` bare: it has no size of its own and is held behind a `Pointer`
     /// (`lang.md` 5).
     BareStr,
     /// The type takes `2^64` bytes or more, so no cell of it ends below
     /// `2^64` (`lang.md` 2.10 and 5).
     TooLarge,
+}
+
+impl<T> NoLayout<T> {
+    /// The same shape, with the value it names made by `f`.
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> NoLayout<U> {
+        match self {
+            NoLayout::StuckOnErased(on) => NoLayout::StuckOnErased(f(on)),
+            NoLayout::LengthRuns(on) => NoLayout::LengthRuns(f(on)),
+            NoLayout::SizeRuns(on) => NoLayout::SizeRuns(f(on)),
+            NoLayout::TypeInAField => NoLayout::TypeInAField,
+            NoLayout::HoldsItself(id) => NoLayout::HoldsItself(id),
+            NoLayout::UnknownExtern(id) => NoLayout::UnknownExtern(id),
+            NoLayout::NoSize => NoLayout::NoSize,
+            NoLayout::BareStr => NoLayout::BareStr,
+            NoLayout::TooLarge => NoLayout::TooLarge,
+        }
+    }
 }
 
 /// One closed instance of a definition: the global and a closed argument for
@@ -540,18 +542,17 @@ mod tests {
 
     #[test]
     fn a_main_the_signature_does_not_hold_is_a_defect() {
-        let region = Region::new();
-        let mut cx = Cx::empty(&region);
-        let mut levels = LevelGraph::new();
+        let store = TermStore::new();
+        let signature = Signature::new();
         let info = CheckInfo::default();
         let entries = Entries {
             main: Some(GlobalId::new(0)),
             ..Entries::default()
         };
-        let checked = Checked::assumed(cx.signature());
+        let checked = Checked::assumed(&signature);
         let result = lower_entries(
-            &mut cx,
-            &mut levels,
+            &store,
+            &signature,
             &checked,
             &info,
             &|_| String::new(),

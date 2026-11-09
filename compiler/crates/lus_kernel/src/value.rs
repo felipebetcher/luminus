@@ -356,6 +356,55 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
     None
 }
 
+impl Value {
+    /// True when the value may name a variable of one of `levels`: a
+    /// closure counts every value of its environment, and a value too large
+    /// to walk counts as naming them.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the value and the environments it holds, each node once
+    /// per path, at most [`MOST_WALKED`] nodes.
+    ///
+    /// # Called by
+    ///
+    /// `crate::instances::check_instances`.
+    pub(crate) fn names_any_of(&self, levels: &std::collections::BTreeSet<u32>) -> bool {
+        if levels.is_empty() {
+            return false;
+        }
+        let mut stack: Vec<Part<'_>> = vec![Part::Value(self)];
+        let mut walked = 0usize;
+        while let Some(part) = stack.pop() {
+            walked = walked.saturating_add(1);
+            if walked > MOST_WALKED {
+                return true;
+            }
+            match part {
+                Part::Value(value) => {
+                    let head = kind_parts(&value.0.kind, &mut |inner| stack.push(inner));
+                    if head.is_some_and(|lvl| levels.contains(&lvl.0)) {
+                        return true;
+                    }
+                }
+                Part::Env(env) => {
+                    if let Some(cell) = &env.0 {
+                        for value in cell.values.as_slice() {
+                            stack.push(Part::Value(value));
+                        }
+                        stack.push(Part::Env(&cell.rest));
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+/// How many nodes [`Value::names_any_of`] walks before it takes the value as
+/// naming every level asked.
+const MOST_WALKED: usize = 1 << 16;
+
 /// Finds and keeps the reach of `part` and of everything it holds. It keeps
 /// its own stack, so a deep value and a long environment cost none of the
 /// program's.

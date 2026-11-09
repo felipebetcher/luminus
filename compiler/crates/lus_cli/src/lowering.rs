@@ -147,16 +147,11 @@ pub(crate) fn diagnostic(
         .with_data("what", Data::str(what))
     };
     match error {
-        LowerError::NoLayout {
-            origin,
-            ty,
-            why,
-            scope,
-        } => {
-            let ty_text = shown_term(run, scope, *ty);
+        LowerError::NoLayout { origin, ty, why } => {
+            let ty_text = ty.clone();
             let on = match why {
                 NoLayout::StuckOnErased(on) | NoLayout::LengthRuns(on) | NoLayout::SizeRuns(on) => {
-                    shown_term(run, scope, *on)
+                    on.clone()
                 }
                 _ => "_".to_string(),
             };
@@ -336,8 +331,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
 /// LUS9003 for a type that the checker's `layout` and the backend lay out
 /// apart (`lang.md` section 5): no proof may speak of another layout than
 /// the one that runs, so nothing is built.
-pub(crate) fn layouts_apart(run: &Elaboration, main: Loc, ty: TermId) -> Diagnostic {
-    let ty = term(run, ty);
+pub(crate) fn layouts_apart(main: Loc, ty: String) -> Diagnostic {
     let what = "the checker and the backend give a type two layouts";
     Diagnostic::new(
         codes::INTERNAL_ERROR,
@@ -355,13 +349,6 @@ fn place(run: &Elaboration, origin: Origin, main: Loc) -> Loc {
         return main;
     }
     run.ctx().loc(origin)
-}
-
-/// A term of the core as the printer writes it. The lowering hands over the
-/// term alone, without the binders it stands under, so a variable is written
-/// by its number.
-fn term(run: &Elaboration, term: TermId) -> String {
-    run.ctx().print(term, &[])
 }
 
 /// What the message of LUS6002 says for each shape of `lang.md` 5 that has no
@@ -659,15 +646,14 @@ public flip = function (b: Bit) -> Bit {
             .map(|decl| decl.ty)
             .unwrap_or_else(|| panic!("no type of `flip`"));
         let main = run.ctx().definition_loc();
-        // The type and what it is stuck on are printed from the core: any
-        // term stands for both here.
+        // The lowering writes the type and what it is stuck on: any text
+        // stands for both here.
         let shown = shown_term(&run, &[], ty);
         assert_eq!(shown, "function (b: Bit) -> Bit");
         let length = LowerError::NoLayout {
             origin: Origin::CHECKER,
-            ty,
-            why: NoLayout::LengthRuns(ty),
-            scope: Vec::new(),
+            ty: shown.clone(),
+            why: NoLayout::LengthRuns(shown.clone()),
         };
         let made = diagnostic(&run, main, &names, &length);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
@@ -684,9 +670,8 @@ public flip = function (b: Bit) -> Bit {
         );
         let stuck = LowerError::NoLayout {
             origin: Origin::CHECKER,
-            ty,
-            why: NoLayout::StuckOnErased(ty),
-            scope: Vec::new(),
+            ty: shown.clone(),
+            why: NoLayout::StuckOnErased(shown.clone()),
         };
         let made = diagnostic(&run, main, &names, &stuck);
         assert_eq!(
@@ -699,9 +684,8 @@ public flip = function (b: Bit) -> Bit {
         );
         let bare = LowerError::NoLayout {
             origin: Origin::CHECKER,
-            ty,
+            ty: shown.clone(),
             why: NoLayout::BareStr,
-            scope: Vec::new(),
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
@@ -767,9 +751,8 @@ public flip = function (b: Bit) -> Bit {
             (
                 LowerError::NoLayout {
                     origin: at,
-                    ty: term,
+                    ty: "T".to_string(),
                     why: NoLayout::TypeInAField,
-                    scope: Vec::new(),
                 },
                 codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
             ),

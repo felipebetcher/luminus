@@ -673,7 +673,8 @@ pub fn cannot_prove_that_it_ends<'r>(
         made = made.with_note(
             loc,
             "the list is empty: the body has no test `a < b` with a side that leaves, \
-             and there is no state or parameter of type `u64`, `Natural` or `List`",
+             and there is no state or parameter of an unsigned type, `Natural`, `List` or \
+             another inductive type",
         );
     }
     for one in tried {

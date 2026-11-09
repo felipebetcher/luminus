@@ -933,3 +933,65 @@ fn some_or_none<S: Terms>(
 pub fn highest(width: Width) -> BigUint {
     BigUint::from(mask(width))
 }
+
+/// The integer type `ty` is, where it is `FixedInteger` of a closed sign and
+/// width (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`, and one [`keys_type`].
+///
+/// # Called by
+///
+/// `crate::strict::cells::Machine::read_bytes`.
+pub(crate) fn closed_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<IntegerType>, Refusal> {
+    let fixed = kernel
+        .signature
+        .builtins()
+        .global(Known::FixedIntegersFixedInteger);
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
+        return Ok(None);
+    };
+    if Some(*id) != fixed {
+        return Ok(None);
+    }
+    match spine.as_slice() {
+        [crate::value::Elim::App(args)] => match args.as_slice() {
+            [sign, width] => keys_type(kernel, sign, width),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// The type `FixedInteger(sign, width)` of an integer type, as a value.
+/// `None` where the library does not name its former and keys.
+///
+/// # Cost
+///
+/// Constant.
+///
+/// # Called by
+///
+/// `crate::strict::cells::Machine::freeze_bytes`.
+pub(crate) fn type_value<S: Terms>(kernel: &Kernel<'_, S>, ty: IntegerType) -> Option<Value> {
+    let builtins = kernel.signature.builtins();
+    let fixed = builtins.global(Known::FixedIntegersFixedInteger)?;
+    let sign = match ty.sign {
+        Sign::Unsigned => builtins.ctor(Known::FixedIntegersSignUnsigned)?,
+        Sign::Signed => builtins.ctor(Known::FixedIntegersSignSigned)?,
+    };
+    let at = Width::ALL.iter().position(|width| *width == ty.width)?;
+    let width = builtins.ctors(Known::WIDTHS).get(at).copied().flatten()?;
+    let sign = Value::new(ValueKind::ctor(sign, crate::value::Few::new()));
+    let width = Value::new(ValueKind::ctor(width, crate::value::Few::new()));
+    Some(Value::new(ValueKind::Global(
+        fixed,
+        crate::value::few![crate::value::Elim::App(crate::value::few![sign, width])],
+        None,
+    )))
+}

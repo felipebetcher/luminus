@@ -1,0 +1,8 @@
+// `size` reads nothing of its `T`, so the checker gives it no set, and
+// `count` gives it `Natural`, of class `ghost`. A set `{T}` written for
+// `size` would make that call erase what `size` reads at every instance of
+// `count` (lang.md 5, LUS6008).
+
+size = function (T: Type, n: u64) -> u64 { n };
+
+count = function (n: u64) -> u64 { size(T = Natural, n) };

@@ -100,24 +100,14 @@
 //! one of the global it names, and it has no function of its own
 //! (`lang.md` 5).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::action::binds_a_new_value;
-use lus_core::check::closed;
-use lus_core::check::erased::is_zero_function;
-use lus_core::check::typing::type_of_at;
-use lus_core::class::{Class4, Locals, class_of};
-use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
-use lus_core::level::LevelGraph;
-use lus_core::quote::{QuoteMode, quote};
-use lus_core::strict::{self, Stop};
-use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
+use lus_kernel::class::Class4;
 use lus_term::check::CheckInfo;
 use lus_term::error::MAX_DEPTH;
 use lus_term::ids::TermId;
 use lus_term::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
-use lus_term::integer::{IntegerType, Width};
+use lus_term::integer::Width;
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
 use lus_term::term::{FixKind, InPlace, PiClass, Range, Term, Written};
@@ -125,12 +115,13 @@ use lus_term::term::{FixKind, InPlace, PiClass, Range, Term, Written};
 use super::elide::{Role, Roles};
 use super::erase::{
     Callee, Held, MatchKind, Presence, Scope, call_presences, core_error, definition_runs,
-    erased_scrutinee, held, let_presence, mark_of, match_kind, open_fields_in, presence,
+    erased_scrutinee, held, let_presence, match_kind, opened_fields, presence,
     runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, power_of_two, total};
 use super::instance::{Instances, main_of};
+use super::judge::{Closure, Context, Elim, Env, Judge, Judged, Telescope, Value, ValueKind};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
@@ -141,8 +132,26 @@ use crate::rir::{
     BlockId, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, MOST_LEAVES, Op, Program,
     SymbolId, Ty, ValueId, VectorTy,
 };
+use lus_kernel::eval::{binder_type, binders, eval, open, whnf};
+
+/// The program a judge reads, as the walk asks for it.
+pub(super) trait Reads {
+    fn store(&self) -> &lus_term::store::TermStore;
+    fn signature(&self) -> &lus_term::signature::Signature;
+}
+
+impl Reads for Judge<'_> {
+    fn store(&self) -> &lus_term::store::TermStore {
+        self.store
+    }
+
+    fn signature(&self) -> &lus_term::signature::Signature {
+        self.signature
+    }
+}
 
 mod constant;
+mod lambda;
 pub(super) mod memory;
 mod vector;
 
@@ -165,8 +174,7 @@ use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 /// the program come the `dereferenceable` facts that wait for the target,
 /// and the constant of each of `constants`, in order.
 pub fn lower_program<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+    cx: &mut Judge<'r>,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
@@ -178,7 +186,7 @@ pub fn lower_program<'r>(
         kin: None,
         cells: None,
     };
-    let (lowered, again) = lower_walk(cx, levels, info, names, global_name, entries, first)?;
+    let (lowered, again) = lower_walk(cx, info, names, global_name, entries, first)?;
     match again {
         None => Ok(lowered),
         // A call in tail position between two instances of a cycle with a
@@ -194,8 +202,7 @@ pub fn lower_program<'r>(
                 kin: Some(kin),
                 cells: Some(cells),
             };
-            lower_walk(cx, levels, info, names, global_name, entries, second)
-                .map(|(lowered, _)| lowered)
+            lower_walk(cx, info, names, global_name, entries, second).map(|(lowered, _)| lowered)
         }
     }
 }
@@ -218,8 +225,7 @@ struct Setting {
 /// found of the instances of the cycles with a `Type` binder or a key, when
 /// a call in tail position between two of them found no slot.
 fn lower_walk<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+    cx: &mut Judge<'r>,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
@@ -234,26 +240,24 @@ fn lower_walk<'r>(
         exports,
     } = entries;
     if let Some(main) = main {
-        main_of(cx, levels, info, main).map_err(|error| vec![error])?;
+        main_of(cx, info, main).map_err(|error| vec![error])?;
     }
     let main = main.map(|main| alias_target(cx, main));
-    let instances = Instances::new(cx).map_err(|error| vec![error])?;
-    let mut externs = Externs::new(cx);
+    let instances = Instances::new(cx.store, cx.signature).map_err(|error| vec![error])?;
+    let mut externs = Externs::new(cx.signature);
     externs.set_target(target);
     let mut leaves = Leaves::new();
-    leaves.declare_types(cx);
+    leaves.declare_types(cx.signature);
     leaves.set_target(target);
     let first = main.or_else(|| roots.first().copied());
-    let region = cx.region();
     let mut lowering = Lowering {
         cx,
-        levels,
         info,
         names,
         global_name,
         instances,
         externs,
-        scope: Scope::new(region),
+        scope: Scope::new(),
         origins: BTreeMap::new(),
         binder_names: BTreeMap::new(),
         refused: BTreeMap::new(),
@@ -261,7 +265,6 @@ fn lower_walk<'r>(
         wrappers: BTreeMap::new(),
         export_entries: BTreeMap::new(),
         recursive: BTreeMap::new(),
-        self_types: BTreeMap::new(),
         lambdas: 0,
         plain_lambdas: BTreeSet::new(),
         local_cycles: 0,
@@ -272,8 +275,8 @@ fn lower_walk<'r>(
         constants: BTreeMap::new(),
         values: Vec::new(),
         consts: BTreeSet::new(),
-        ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
+        lambda_owners: None,
         sized: Vec::new(),
         roles: Roles::new(),
         target,
@@ -314,7 +317,7 @@ fn lower_walk<'r>(
             Ok(None) => {}
             Err(error) => errors.push(error),
         }
-        lowering.scope = Scope::new(lowering.cx.region());
+        lowering.scope = Scope::new();
     }
     // A constant may hold the address of a function, whose instance joins
     // the ones lowered below.
@@ -324,7 +327,7 @@ fn lower_walk<'r>(
             Ok(id) => data.push(id),
             Err(error) => errors.push(error),
         }
-        lowering.scope = Scope::new(lowering.cx.region());
+        lowering.scope = Scope::new();
         lowering.consts.clear();
     }
     while let Some(instance) = lowering.instances.next() {
@@ -423,9 +426,9 @@ pub struct Lowered {
     /// The constant in static data of each definition the caller named, in
     /// order.
     pub data: Vec<DataId>,
-    /// Every type laid out: its term under the one binder of the
-    /// placeholder of the keys, and what a place of it holds.
-    pub laid: Vec<(TermId, Lay)>,
+    /// Every type laid out, as the kernel's value of its key, and what a
+    /// place of it holds.
+    pub laid: super::Laid,
     /// What each parameter of the function of each instance is: the copies
     /// of held values that are dropped read it.
     pub roles: Roles,
@@ -606,6 +609,31 @@ struct Closed {
 }
 
 /// The arms of a switch on a variant.
+/// The binders of a telescope opened in the scope, each with its type, mark
+/// and presence; the context with them; and the variable of each.
+type Opened = (Vec<(Value, Mark, Presence)>, Context, Vec<Value>);
+
+/// How a value made by one constructor is laid out: what each argument is
+/// at runtime, the parameters first, and how the value is made of the
+/// leaves of its fields.
+struct CtorPlan {
+    all: Vec<Presence>,
+    /// The constructor is never built where its type is laid out as
+    /// another one alone: the value is code that never runs.
+    never: bool,
+    /// The fields are written into a block, of a record or a variant held
+    /// whole in memory.
+    whole: bool,
+    /// The leaves of each field.
+    sizes: Vec<usize>,
+    held: Option<HeldParts>,
+    /// The variant the value is made as, of several constructors.
+    make: Option<crate::rir::VariantId>,
+    /// The struct of a record held whole.
+    record: Option<LayoutId>,
+    number: u32,
+}
+
 struct Arms {
     /// The constructor of each branch, and the leaves it takes.
     arms: Vec<(u32, Vec<Ty>)>,
@@ -622,6 +650,14 @@ enum Tail {
     No,
     /// It is sent to this exit of the walk: the term is in tail position.
     To(usize),
+}
+
+/// The arguments of a call: the terms written, or the closed values of a
+/// call a value form holds.
+#[derive(Clone, Copy)]
+enum Args<'v> {
+    Terms(Range<TermId>),
+    Values(&'v [Value]),
 }
 
 /// Where a value in tail position is sent.
@@ -677,8 +713,8 @@ struct LocalSelf {
 
 /// The walk over the body of one function: the blocks being written, and the
 /// table of leaves, which owns the program they are checked against.
-struct Walk<'b, 'r> {
-    leaves: &'b mut Leaves<'r>,
+struct Walk<'b> {
+    leaves: &'b mut Leaves,
     body: Body,
     /// False once the block ends: nothing after it runs, and nothing after
     /// it is walked.
@@ -751,19 +787,19 @@ enum Latch {
     Made(BlockId),
 }
 
-impl<'b, 'r> Walk<'b, 'r> {
+impl<'b> Walk<'b> {
     /// A walk that writes `body`, of a function in the recursion cycle
     /// `cycle`, and the parameters of its entry block, which takes `params`
     /// and is open.
     fn new(
-        leaves: &'b mut Leaves<'r>,
+        leaves: &'b mut Leaves,
         mut body: Body,
         params: &[Ty],
         base: Lvl,
         results: Vec<Ty>,
         cycle: Option<u32>,
         origin: Origin,
-    ) -> Result<(Walk<'b, 'r>, Vec<ValueId>), LowerError> {
+    ) -> Result<(Walk<'b>, Vec<ValueId>), LowerError> {
         if let Some(cycle) = cycle {
             body.set_cycle(cycle);
         }
@@ -1144,14 +1180,13 @@ impl<'b, 'r> Walk<'b, 'r> {
 /// The walk of the whole program: the core, the instances, the externs, and
 /// the scope of the term being lowered.
 struct Lowering<'a, 'r> {
-    cx: &'a mut Cx<'r>,
-    levels: &'a mut LevelGraph,
+    cx: &'a mut Judge<'r>,
     info: &'a CheckInfo,
     names: &'a dyn Fn(Name) -> String,
     global_name: &'a dyn Fn(GlobalId) -> String,
-    instances: Instances<'r>,
+    instances: Instances,
     externs: Externs,
-    scope: Scope<'r>,
+    scope: Scope,
     /// Where the variable at each level was bound, for the errors.
     origins: BTreeMap<u32, Origin>,
     /// The name of the variable at each level, for the errors.
@@ -1167,8 +1202,6 @@ struct Lowering<'a, 'r> {
     export_entries: BTreeMap<FuncId, FuncId>,
     /// Whether each cycle of forward declarations recurses.
     recursive: BTreeMap<u32, bool>,
-    /// The function type of each local function, as a term.
-    self_types: BTreeMap<FixId, TermId>,
     /// How many lambdas were built: the number in the next one's name.
     lambdas: u32,
     /// The function of each lambda built that is no local function.
@@ -1196,13 +1229,14 @@ struct Lowering<'a, 'r> {
     /// compiles to the branch taken (`lang.md` 2.15). The scope defines each
     /// as its value.
     consts: BTreeSet<u32>,
-    /// Which globals may not end, for the strict evaluation of a `const`
-    /// over a key (`lang.md` 2.15).
-    ending: closed::Table,
     /// The functions of lambdas that stand under no variable, as in the
     /// value of a top-level definition: one function for each, whoever
-    /// mentions it.
+    /// mentions it. A lambda written is found by its term, and a lambda a
+    /// value holds closed over nothing by its body.
     closed_lambdas: BTreeMap<TermId, Closed>,
+    /// The definition each lambda is written in, by its body, once a value
+    /// holds a lambda closed over a binder.
+    lambda_owners: Option<lambda::Owners>,
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
@@ -1253,15 +1287,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 args: Vec::new(),
             });
         };
-        let arity = self.cx.store().telescope_len(pi.telescope);
+        let arity = count(binders(self.cx, &pi, origin).at(origin)?.len());
         let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
-        let instance = self.instances.instance_of(
-            self.cx,
-            self.levels,
-            &Scope::new(self.cx.region()),
-            root,
-            &fresh,
-        )?;
+        let instance = self
+            .instances
+            .instance_of(self.cx, &Scope::new(), root, &fresh)?;
         if instance.args.iter().any(|arg| *arg != InstanceArg::Plain) {
             return Err(internal(origin, "a root with a `Type` binder or a key"));
         }
@@ -1280,7 +1310,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// plain convention, which the entry calls it with.
     fn export(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         main: Option<GlobalId>,
         export: &Exported<'_>,
     ) -> Result<Option<Export>, LowerError> {
@@ -1303,28 +1333,22 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let (Some(pi), ty) = self.global_pi(global, origin)? else {
             return Ok(None);
         };
-        if matches!(ty, Value::Pi(_, PiClass::Tracked)) {
+        if matches!(ty.kind(), ValueKind::Pi(_, _, PiClass::Tracked)) {
             return Ok(None);
         }
         if !self.instances.has_one_instance(self.cx, global)? {
             return Ok(None);
         }
-        let arity = self.cx.store().telescope_len(pi.telescope);
+        let arity = count(binders(self.cx, &pi, origin).at(origin)?.len());
         let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
-        let instance = self.instances.instance_of(
-            self.cx,
-            self.levels,
-            &Scope::new(self.cx.region()),
-            global,
-            &fresh,
-        )?;
-        let (scope, result) =
-            Scope::of_instance(self.cx, self.levels, self.instances.keys(), &instance)?;
+        let instance = self
+            .instances
+            .instance_of(self.cx, &Scope::new(), global, &fresh)?;
+        let (scope, result) = Scope::of_instance(self.cx, self.instances.keys(), &instance)?;
         let presences = scope.binder_presences();
         let mut args = Vec::with_capacity(presences.len());
         for (place, presence) in presences.iter().enumerate() {
             let ty = scope
-                .locals()
                 .ty(Lvl(count(place).saturating_add(1)))
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
@@ -1339,14 +1363,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let call = ExternCall {
             extern_id: global,
             origin,
-            depth: scope.depth(),
+            cx: scope.cx(),
             scope: &names,
             args: &args,
             result: &result,
         };
         // A type with no layout has no C type either. A call of the
         // definition is where that is an error.
-        let prototype = match Externs::prototype(self.cx, self.levels, self.names, leaves, &call) {
+        let prototype = match Externs::prototype(self.cx, self.names, leaves, &call) {
             Ok(Some(found)) => found,
             Ok(None) | Err(LowerError::NoLayout { .. }) => return Ok(None),
             Err(error) => return Err(error),
@@ -1377,27 +1401,27 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// Lowers one instance of a definition into its function.
     fn instance_job(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         number: u32,
         instance: &Instance,
     ) -> Result<(), LowerError> {
-        let saved = self.cx.save_defs();
-        self.cx.truncate_defs(0);
         let done = self.instance_body(leaves, number, instance);
-        self.cx.swap_defs(saved);
-        self.scope = Scope::new(self.cx.region());
+        self.scope = Scope::new();
         self.consts.clear();
         done
     }
 
     fn instance_body(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         number: u32,
         instance: &Instance,
     ) -> Result<(), LowerError> {
         let declared = self.declare(leaves, number, instance)?;
         self.current = instance.global;
+        // The kernel reads the body of the instance's global: what a
+        // constructor of its module shows, among the rest.
+        super::judge::reading(self.cx, instance.global);
         self.current_args = instance.args.clone();
         let origin = self.origin_of_global(instance.global);
         let decl = *self
@@ -1418,7 +1442,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             Some(_) if instance.args.is_empty() => (whole, Vec::new()),
             _ => return Err(internal(origin, "a function whose body is no function")),
         };
-        let (scope, _) = Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
+        let (scope, _) = Scope::of_instance(self.cx, self.instances.keys(), instance)?;
 
         let len = scope.len();
         self.scope = scope;
@@ -1531,21 +1555,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// global of a cycle.
     fn closed_job(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         term: TermId,
         rec: u32,
     ) -> Result<Closed, LowerError> {
         let origin = self.origin(term);
-        let len = self.scope.len();
-        let defs = self.cx.def_count();
-        let depth = self.scope.depth();
-        let (telescope, body_term, fix, pi) = match self.cx.store().term(term) {
+        let (telescope, body_term, fix, ty) = match self.cx.store().term(term) {
             Some(Term::Lam(telescope, body)) => {
                 let ty = self.type_here(term, origin)?;
-                let Value::Pi(pi, _) = ty else {
-                    return Err(internal(origin, "a lambda whose type is no function type"));
-                };
-                (telescope, body, None, pi)
+                (telescope, body, None, ty)
             }
             Some(Term::Fix(id)) => {
                 let data =
@@ -1553,24 +1571,40 @@ impl<'a, 'r> Lowering<'a, 'r> {
                         internal(origin, "a local function the store does not hold")
                     })?;
                 let ty = self.fix_type(id, origin)?;
-                let Value::Pi(pi, _) = ty else {
-                    return Err(internal(origin, "a local function of no binder"));
-                };
-                (data.telescope, data.body, Some((ty, data.name)), pi)
+                (data.telescope, data.body, Some((ty.clone(), data.name)), ty)
             }
             _ => return Err(internal(origin, "a closure that is no function")),
         };
+        self.closed_of(leaves, (telescope, body_term), fix, &ty, origin, rec)
+    }
+
+    /// The function of a lambda or of a local function, from the binders
+    /// and the body it is written with and its type, the name and the type
+    /// of `self` given for a local function. The body is lowered at the
+    /// depth of the scope: it mentions only the variables below it, or none
+    /// when it is closed.
+    fn closed_of(
+        &mut self,
+        leaves: &mut Leaves,
+        (telescope, body_term): (lus_term::ids::TelescopeId, TermId),
+        fix: Option<(Value, Name)>,
+        ty: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Closed, LowerError> {
+        let len = self.scope.len();
+        let depth = self.scope.depth();
+        let ValueKind::Pi(pi, closure, _) = ty.kind() else {
+            return Err(internal(
+                origin,
+                "a function whose type is no function type",
+            ));
+        };
         let names = self.telescope_names(telescope, origin)?;
-        let binders = self.open_binders(telescope, &pi.env, origin)?;
-        let arity = count(binders.len());
-        let fresh: Vec<Value> = (0..arity)
-            .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
-            .collect();
-        let result =
-            close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
-        let under = Lvl(depth.0.saturating_add(arity));
-        let whole = self.leaves_of(leaves, under, &result, origin)?;
-        let outs = self.outs_of(leaves, under, &result, origin)?;
+        let (binders, under, fresh) = self.open_binders(pi)?;
+        let result = open(self.cx, closure, &fresh, origin).at(origin)?;
+        let whole = self.leaves_of(leaves, &under, &result, origin)?;
+        let outs = self.outs_of(leaves, &under, &result, origin)?;
         let results = without(&whole, &outs);
         let cycle = match fix {
             Some(_) => {
@@ -1594,13 +1628,13 @@ impl<'a, 'r> Lowering<'a, 'r> {
         for (ty, _, presence) in &binders {
             let runs = *presence == Presence::Leaves;
             own.push(if runs {
-                self.leaves_of(leaves, under, ty, origin)?
+                self.leaves_of(leaves, &under, ty, origin)?
             } else {
                 Vec::new()
             });
             // A local function is a cycle of its own (`lang.md` 5).
             owned.push(if runs && cycle.is_some() {
-                self.outs_of(leaves, under, ty, origin)?
+                self.outs_of(leaves, &under, ty, origin)?
             } else {
                 Vec::new()
             });
@@ -1634,7 +1668,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         };
         let own_self = fix.as_ref().map(|(ty, name)| {
             (
-                *ty,
+                ty.clone(),
                 *name,
                 SelfCall::Function {
                     func,
@@ -1688,7 +1722,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let lowered = self.lower(&mut w, body_term, Tail::To(0), rec);
         self.local_selves.truncate(selves);
         self.scope.truncate(len);
-        self.cx.truncate_defs(defs);
         lowered?;
         w.finish(origin)?;
         Ok(Closed {
@@ -1701,8 +1734,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
 
     /// Brings the name of a local function into scope inside its body. Its
     /// value is its address, one code leaf.
-    fn bind_self(&mut self, ty: &Value<'r>, origin: Origin) -> Lvl {
-        let level = self.scope.bind(*ty, Mark::Many, Presence::Leaves);
+    fn bind_self(&mut self, ty: &Value, origin: Origin) -> Lvl {
+        let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
         self.origins.insert(level.0, origin);
         level
     }
@@ -1711,12 +1744,12 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// no leaves bound yet.
     fn bind_binders(
         &mut self,
-        binders: &[(Value<'r>, Mark, Presence)],
+        binders: &[(Value, Mark, Presence)],
         names: &[Name],
         origin: Origin,
     ) {
         for (place, (ty, mark, presence)) in binders.iter().enumerate() {
-            let level = self.scope.bind(*ty, *mark, *presence);
+            let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
@@ -1753,7 +1786,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// of its binders and of its result read under the instance.
     fn declare(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         number: u32,
         instance: &Instance,
     ) -> Result<Declared, LowerError> {
@@ -1765,17 +1798,16 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if let Some(error) = self.refused.get(&number) {
             return Err(error.clone());
         }
-        // The instance's scope has levels of its own; what a branch of the
-        // caller taught about its levels is not in force there.
-        let saved = self.cx.save_defs();
-        self.cx.truncate_defs(0);
         // A type of the instance's scope is written with the names of the
         // binders of its signature, not those of the caller being walked.
         let (names, _, _) = self.signature_places(instance.global);
         let outer = std::mem::replace(&mut self.binder_names, names);
+        // Its types are read as the instance's global reads them.
+        let reader = self.cx.global;
+        super::judge::reading(self.cx, instance.global);
         let made = self.declare_new(leaves, instance);
+        super::judge::reading(self.cx, reader);
         self.binder_names = outer;
-        self.cx.swap_defs(saved);
         let made = made.inspect_err(|error| {
             self.refused.insert(number, error.clone());
         })?;
@@ -1818,15 +1850,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
 
     fn declare_new(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         instance: &Instance,
     ) -> Result<Declared, LowerError> {
         let origin = self.origin_of_global(instance.global);
         let (_, binder_origins, result_origin) = self.signature_places(instance.global);
-        let (scope, result) =
-            Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
+        let (scope, result) = Scope::of_instance(self.cx, self.instances.keys(), instance)?;
         let presences = scope.binder_presences();
-        let depth = scope.depth();
+        let scx = scope.cx().clone();
         let mut params = Vec::with_capacity(presences.len());
         let mut kinds = Vec::with_capacity(presences.len());
         let mut owned = Vec::with_capacity(presences.len());
@@ -1839,29 +1870,28 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 continue;
             }
             let ty = scope
-                .locals()
                 .ty(level)
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
             // A binder whose type has no layout is refused where it is
             // written (`lang.md` section 8, LUS6002).
             let at = binder_origins.get(place).copied().unwrap_or(origin);
-            params.push(self.leaves_raw(leaves, depth, &ty, at)?);
-            owned.push(self.outs_raw(leaves, depth, &ty, at)?);
+            params.push(self.leaves_raw(leaves, &scx, &ty, at)?);
+            owned.push(self.outs_raw(leaves, &scx, &ty, at)?);
             kinds.push(
                 leaves
-                    .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
-                    .map_err(|error| self.leaf_error(error, at, depth, &ty))?,
+                    .leaf_facts(self.cx, self.names, &scx, &ty)
+                    .map_err(|error| self.leaf_error(error, at, &scx, &ty))?,
             );
         }
         // A binder that is one word, which another binder says is a power
         // of two.
         for place in 0..presences.len() {
             let level = Lvl(count(place).saturating_add(1));
-            let Some(ty) = scope.locals().ty(level) else {
+            let Some(ty) = scope.ty(level) else {
                 continue;
             };
-            let forced = force(self.cx, *ty)
+            let forced = whnf(self.cx, ty)
                 .map_err(|_| internal(origin, "a binder whose type does not evaluate"))?;
             let Some(word) = power_of_two(self.cx, &forced) else {
                 continue;
@@ -1887,12 +1917,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 }
                 let cell = if told.held {
                     scope
-                        .locals()
                         .ty(Lvl(count(place).saturating_add(1)))
                         .cloned()
-                        .and_then(|ty| {
-                            leaves.cell_lay(self.cx, self.levels, self.names, depth, &ty)
-                        })
+                        .and_then(|ty| leaves.cell_lay(self.cx, self.names, &scx, &ty))
                 } else {
                     None
                 };
@@ -1904,11 +1931,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 }
             }
         }
-        let whole = self.leaves_raw(leaves, depth, &result, result_origin)?;
+        let whole = self.leaves_raw(leaves, &scx, &result, result_origin)?;
         // A result whose kinds do not match its leaves gets no fact, which
         // is always sound.
         let mut result_kinds = leaves
-            .leaf_facts(self.cx, self.levels, self.names, depth, &result)
+            .leaf_facts(self.cx, self.names, &scx, &result)
             .ok()
             .filter(|kinds| kinds.len() == whole.len())
             .unwrap_or_default();
@@ -1948,7 +1975,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // return ends: it goes back in a slot of the caller, and one in the
         // cell of a binder given back in place is there already
         // (`lang.md` 5).
-        let plain_outs = self.outs_raw(leaves, depth, &result, result_origin)?;
+        let plain_outs = self.outs_raw(leaves, &scx, &result, result_origin)?;
         let outs = outs_after_backs(&plain_outs, given.iter().flatten().chain(&cells));
         let results = without(&results, &outs);
         if !result_kinds.is_empty() {
@@ -2056,7 +2083,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// has a `Type` binder or a key.
     fn cycle_slots(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         group: u32,
     ) -> Result<Option<Hidden>, LowerError> {
         if let Some(found) = self.cycle_slots.get(&group) {
@@ -2100,7 +2127,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// takes none.
     fn hidden_of(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         group: u32,
         instance: &Instance,
         origin: Origin,
@@ -2146,7 +2173,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// with a slot of its own frame, which nothing runs, and is done again.
     fn uncollected(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         lay: &Lay,
         origin: Origin,
     ) -> Result<ValueId, LowerError> {
@@ -2165,24 +2192,23 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// only where one is held.
     fn held_binders(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         instance: &Instance,
         origin: Origin,
     ) -> Result<Vec<Outs>, LowerError> {
-        let (scope, result) =
-            Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
+        let (scope, result) = Scope::of_instance(self.cx, self.instances.keys(), instance)?;
         let presences = scope.binder_presences();
-        let depth = scope.depth();
+        let scx = scope.cx().clone();
         let mut types = Vec::with_capacity(presences.len());
         let mut any = false;
         for (place, presence) in presences.iter().enumerate() {
             let level = Lvl(count(place).saturating_add(1));
             let ty = match presence {
-                Presence::Leaves => scope.locals().ty(level).cloned(),
+                Presence::Leaves => scope.ty(level).cloned(),
                 _ => None,
             };
             if let Some(ty) = &ty {
-                any = any || self.held_raw(leaves, depth, ty, origin)?.contains(&true);
+                any = any || self.held_raw(leaves, &scx, ty, origin)?.contains(&true);
             }
             types.push(ty);
         }
@@ -2194,8 +2220,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
         for ty in &types {
             match ty {
                 Some(ty) => {
-                    plain.push(self.leaves_raw(leaves, depth, ty, origin)?);
-                    owned.push(self.outs_raw(leaves, depth, ty, origin)?);
+                    plain.push(self.leaves_raw(leaves, &scx, ty, origin)?);
+                    owned.push(self.outs_raw(leaves, &scx, ty, origin)?);
                 }
                 None => {
                     plain.push(Vec::new());
@@ -2203,7 +2229,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 }
             }
         }
-        let whole = self.leaves_raw(leaves, depth, &result, origin)?;
+        let whole = self.leaves_raw(leaves, &scx, &result, origin)?;
         let given = self.given_back(leaves, instance.global, &scope, &result, &plain, &whole)?;
         for (place, slots) in owned.iter_mut().enumerate() {
             if given.get(place).is_some_and(Option::is_some) {
@@ -2226,37 +2252,26 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// name stands for, and a field names one binder at most.
     fn given_back(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         global: GlobalId,
-        scope: &Scope<'r>,
-        result: &Value<'r>,
+        scope: &Scope,
+        result: &Value,
         plain: &[Vec<Ty>],
         whole: &[Ty],
     ) -> Result<Vec<Option<Given>>, LowerError> {
         let origin = self.origin_of_global(global);
         let mut given = vec![None; plain.len()];
-        let fail = |error| core_error(origin, error);
-        let forced = force(self.cx, *result).map_err(fail)?;
-        let Value::TupleTy(closure, _) = forced else {
+        let forced = whnf(self.cx, result).at(origin)?;
+        let ValueKind::TupleTy(closure, _) = forced.kind() else {
             return Ok(given);
         };
         let (Some(pi), _) = self.global_pi(global, origin)? else {
             return Ok(given);
         };
-        let binders = self.telescope_names(pi.telescope, origin)?;
-        let names = self.telescope_names(closure.telescope, origin)?;
-        let fields = open_fields_in(
-            self.cx,
-            self.levels,
-            scope.locals(),
-            closure.telescope,
-            closure.env,
-        )
-        .map_err(fail)?;
-        let depth = scope.depth();
-        let above = fields
-            .last()
-            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let binders = self.telescope_names(pi.id, origin)?;
+        let names = self.telescope_names(closure.id, origin)?;
+        let scx = scope.cx().clone();
+        let (fields, above) = opened_fields(self.cx, &scx, closure)?;
         // Where the leaves of each field start. The leaves of a tuple are
         // those of its fields in order; a result that is not laid out so
         // gives nothing back in place.
@@ -2265,7 +2280,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         for field in &fields {
             starts.push(at);
             if field.presence == Presence::Leaves {
-                let own = self.leaves_of(leaves, above, &field.ty, origin)?;
+                let own = self.leaves_of(leaves, &above, &field.ty, origin)?;
                 if whole.get(at..at.saturating_add(own.len())) != Some(own.as_slice()) {
                     return Ok(given);
                 }
@@ -2291,18 +2306,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
             if taken || scope.binder_presences().get(place) != Some(&Presence::Leaves) {
                 continue;
             }
-            let Some(ty) = scope
-                .locals()
-                .ty(Lvl(count(place).saturating_add(1)))
-                .cloned()
-            else {
+            let Some(ty) = scope.ty(Lvl(count(place).saturating_add(1))).cloned() else {
                 continue;
             };
             // A type with leaves and no closed layout is an error where a
             // value of it is made, and not here.
             let (Ok(of_binder), Ok(of_field)) = (
-                leaves.lay_of(self.cx, self.levels, self.names, depth, &ty),
-                leaves.lay_of(self.cx, self.levels, self.names, above, &field.ty),
+                leaves.lay_of(self.cx, self.names, &scx, &ty),
+                leaves.lay_of(self.cx, self.names, &above, &field.ty),
             ) else {
                 continue;
             };
@@ -2335,7 +2346,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// True when a value of this layout takes more than two words on the
     /// target: it is then given back through its address, and in registers
     /// otherwise (`lang.md` 5).
-    fn over_two_words(&self, leaves: &Leaves<'r>, lay: &Lay) -> bool {
+    fn over_two_words(&self, leaves: &Leaves, lay: &Lay) -> bool {
         let two = self.target.word().size.saturating_mul(2);
         Layouts::new(leaves.builder().program(), self.target)
             .ok()
@@ -2400,7 +2411,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// it.
     fn address_of(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         declared: &Declared,
         origin: Origin,
     ) -> Result<FuncId, LowerError> {
@@ -2427,7 +2438,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// does (`lang.md` 5).
     fn wrapper(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         func: FuncId,
         convention: &Plain<'_>,
         origin: Origin,
@@ -2557,7 +2568,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// tail position.
     fn lower(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         tail: Tail,
         rec: u32,
@@ -2579,7 +2590,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
             && matches!(node, Term::Var(_) | Term::Proj(..) | Term::App(..))
             && let Some(form) = self.closed_form(term, origin)?
         {
-            return self.lower(w, form, tail, rec);
+            let ty = self.type_here(term, origin)?;
+            return self.lower_value(w, &form, &ty, origin, tail, rec);
         }
         runtime_position_check(self.cx, &self.scope, term)?;
         match node {
@@ -2610,7 +2622,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 let leaves = w.one(Op::ConstString(string), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
-            Term::Global(global, ..) => self.mention_global(w, term, global, tail, rec),
+            Term::Global(global, ..) => self.mention_global(w, origin, global, tail, rec),
             Term::Ctor(ctor, ..) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
             Term::App(head, args) => match self.vector_constant(w.leaves, term, origin)? {
                 Some((ty, lanes)) => self.vector_value(w, ty, lanes, tail, origin),
@@ -2654,7 +2666,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// with (`lang.md` 2.15).
     fn vector_value(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         ty: VectorTy,
         lanes: Vec<u64>,
         tail: Tail,
@@ -2671,251 +2683,37 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// mention, and so does a path on one. A call closed over the keys is a
     /// `const` the checker could not compute, since the keys had no value
     /// there: it is computed here, once the keys are known, by the strict
-    /// evaluator (`lang.md` 2.15). One that stops at a head that nothing
-    /// computes, an `extern` or a definition that may not end, runs as
-    /// written. A term closed without a key is left as it stands: the
-    /// checker computed every `const` of it already.
-    fn closed_form(&mut self, term: TermId, origin: Origin) -> Result<Option<TermId>, LowerError> {
+    /// evaluator of the kernel (`lang.md` 2.15). One that stops at a head
+    /// that nothing computes, an `extern` or a definition that may not end,
+    /// runs as written. A term closed without a key is left as it stands:
+    /// the checker computed every `const` of it already.
+    fn closed_form(&mut self, term: TermId, origin: Origin) -> Result<Option<Value>, LowerError> {
         if !self.closed_over_keys(term, origin)? {
             return Ok(None);
         }
-        let fail = |error| core_error(origin, error);
-        let depth = self.scope.depth();
         let call = matches!(self.cx.store().term(term), Some(Term::App(..)));
         // A call that is no term never reduces: it runs where it stands,
         // whatever it is closed over (rule 6 of `lang.md` 1.3).
-        if call && binds_a_new_value(self.cx, self.scope.locals(), term, 0).map_err(fail)? {
-            return Ok(None);
-        }
-        if !call {
-            let value = self.value_here(term, origin)?;
-            let value = force_at_with(self.cx, value, 0, Unfolding::No).map_err(fail)?;
-            let form = quote(self.cx, depth, &value, QuoteMode::Folded).map_err(fail)?;
-            return self.as_array_literal(term, form, origin).map(Some);
-        }
-        let types: Vec<Value> = (0..depth.0)
-            .map(|level| {
-                self.scope
-                    .locals()
-                    .ty(Lvl(level))
-                    .cloned()
-                    .unwrap_or(Value::integer(IntegerType::U64, 0))
-            })
-            .collect();
-        let env = *self.scope.env();
-        let table = RefCell::new(std::mem::take(&mut self.ending));
-        let outcome = {
-            let cx: &Cx = self.cx;
-            let may_not_end = |id| table.borrow_mut().may_not_end(cx, id).unwrap_or(true);
-            let scope = strict::Scope {
-                env: &env,
-                types: &types,
-                may_not_end: &may_not_end,
-                limit: strict::STEP_LIMIT,
-            };
-            strict::evaluate(cx, &scope, term)
-        };
-        self.ending = table.into_inner();
-        match outcome {
-            Ok((value, _)) => match strict::write_back(self.cx, depth, &value) {
-                Ok(form) => self.as_array_literal(term, form, origin).map(Some),
-                Err(Stop::Core(error)) => Err(fail(error)),
-                Err(_) => Err(LowerError::TooDeep { origin }),
-            },
-            // Nothing could compute it, so it runs as written (`lang.md`
-            // 2.15); and what runs computes the same value.
-            Err(Stop::Stuck(_) | Stop::CutShort(_)) => Ok(None),
-            Err(Stop::Core(error)) => Err(fail(error)),
-        }
-    }
-
-    /// The value form of a closed term, as the lowering takes it: every
-    /// array in it a literal, `[a, b]` or `[e; n]`, at any depth of a record,
-    /// a tuple or another array. The value of an array is the list of its
-    /// elements, and a constant unfolds to the list of its full cells, each
-    /// `.Initialized` of its element (`lang.md` 2.10): either reads back as a
-    /// `Prepend` for each element and `Nil`, which is written as the literal it
-    /// is. A list is a type of class `ghost`, so in a value that runs a list is
-    /// an array. Anything else is written back as it stands.
-    fn as_array_literal(
-        &mut self,
-        term: TermId,
-        form: TermId,
-        origin: Origin,
-    ) -> Result<TermId, LowerError> {
-        let ty = self.type_here(term, origin)?;
-        let value = self.value_here(form, origin)?;
-        Ok(self.literal(&ty, &value, origin, 0)?.unwrap_or(form))
-    }
-
-    /// The value form of the closed value `value` of the type `ty`, or
-    /// `None` where it holds no array to write as a literal.
-    fn literal(
-        &mut self,
-        ty: &Value<'r>,
-        value: &Value<'r>,
-        origin: Origin,
-        rec: u32,
-    ) -> Result<Option<TermId>, LowerError> {
-        if rec >= MAX_DEPTH {
-            return Err(LowerError::TooDeep { origin });
-        }
-        let next = rec.saturating_add(1);
-        let fail = |error| core_error(origin, error);
-        let depth = self.scope.depth();
-        match force(self.cx, *ty).map_err(fail)? {
-            Value::Array(pair) => self.array_literal(&pair.0, value, origin, next),
-            Value::TypeCon(id, args, ..) => {
-                let Value::Ctor(ctor, values, ..) = force(self.cx, *value).map_err(fail)? else {
-                    return Ok(None);
-                };
-                let decl =
-                    *self.cx.signature().ctor(ctor).ok_or_else(|| {
-                        internal(origin, "a constructor the signature does not hold")
-                    })?;
-                if decl.type_con != id {
-                    return Ok(None);
-                }
-                let arity = values
-                    .len()
-                    .saturating_sub(self.cx.store().telescope_len(decl.own_fields) as usize);
-                let params = values.get(..arity).unwrap_or(&[]).to_vec();
-                let fields = open_fields_in(
-                    self.cx,
-                    self.levels,
-                    self.scope.locals(),
-                    decl.own_fields,
-                    Env::empty().extend(self.cx.region(), args.iter().take(arity).cloned()),
-                )
-                .map_err(fail)?;
-                let mut terms = Vec::with_capacity(values.len());
-                for param in &params {
-                    terms.push(quote(self.cx, depth, param, QuoteMode::Folded).map_err(fail)?);
-                }
-                for (field, held) in fields.iter().zip(values.iter().skip(arity)) {
-                    let term = match self.literal(&field.ty, held, origin, next)? {
-                        Some(term) => term,
-                        None => quote(self.cx, depth, held, QuoteMode::Folded).map_err(fail)?,
-                    };
-                    terms.push(term);
-                }
-                let store = self.cx.store_mut();
-                let head = store.add(Term::own_ctor(ctor), origin);
-                if terms.is_empty() {
-                    return Ok(Some(head));
-                }
-                let range = store.add_terms(&terms);
-                Ok(Some(store.add(Term::App(head, range), origin)))
-            }
-            Value::TupleTy(closure, _) => {
-                let Value::Tuple(own, values) = force(self.cx, *value).map_err(fail)? else {
-                    return Ok(None);
-                };
-                let fields = open_fields_in(
-                    self.cx,
-                    self.levels,
-                    self.scope.locals(),
-                    closure.telescope,
-                    closure.env,
-                )
-                .map_err(fail)?;
-                let mut terms = Vec::with_capacity(values.len());
-                for (field, held) in fields.iter().zip(values.iter()) {
-                    let term = match self.literal(&field.ty, held, origin, next)? {
-                        Some(term) => term,
-                        None => quote(self.cx, depth, held, QuoteMode::Folded).map_err(fail)?,
-                    };
-                    terms.push(term);
-                }
-                let own = own.get(self.cx, 0).map_err(fail)?;
-                let ty = quote(self.cx, depth, &own, QuoteMode::Folded).map_err(fail)?;
-                let store = self.cx.store_mut();
-                let range = store.add_terms(&terms);
-                Ok(Some(store.add(Term::Tuple(ty, range), origin)))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// The literal of a closed array of elements of the type `elem`: a list
-    /// of its elements or of their full cells, or `[e; n]` as written.
-    fn array_literal(
-        &mut self,
-        elem: &Value<'r>,
-        value: &Value<'r>,
-        origin: Origin,
-        rec: u32,
-    ) -> Result<Option<TermId>, LowerError> {
-        let fail = |error| core_error(origin, error);
-        let builtins = *self.cx.signature().builtins();
-        let (Some(cons), Some(nil), Some(init)) = (
-            builtins.ctor(Known::PreludeListPrepend),
-            builtins.ctor(Known::PreludeListNil),
-            builtins.ctor(Known::PreludeContentInitialized),
-        ) else {
-            return Ok(None);
-        };
-        let depth = self.scope.depth();
-        let elem_term = quote(self.cx, depth, elem, QuoteMode::Folded).map_err(fail)?;
-        // A repeat is read as it is written, before it unfolds, so that
-        // `[e; n]` stays one element and a count (`lang.md` 2.10).
-        let seen = force_at_with(self.cx, *value, 0, Unfolding::No).map_err(fail)?;
-        if let Value::Rigid(Head::Global(id, ..), spine)
-        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &seen
-            && builtins.global(Known::PreludeReplicate) == Some(*id)
-            && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-            && let [_, count, item] = args.as_ref()
-        {
-            let item = match self.literal(elem, item, origin, rec)? {
-                Some(term) => term,
-                None => quote(self.cx, depth, item, QuoteMode::Folded).map_err(fail)?,
-            };
-            let count = quote(self.cx, depth, count, QuoteMode::Folded).map_err(fail)?;
-            return Ok(Some(
-                self.cx
-                    .store_mut()
-                    .add(Term::Repeat(elem_term, item, count), origin),
-            ));
-        }
-        let mut items = Vec::new();
-        let mut at = *value;
-        for _ in 0..MAX_DEPTH {
-            let (ctor, args) = match force(self.cx, at).map_err(fail)? {
-                Value::Ctor(ctor, args, ..) => (ctor, args),
-                _ => return Ok(None),
-            };
-            if ctor == nil {
-                let store = self.cx.store_mut();
-                let items = store.add_terms(&items);
-                return Ok(Some(store.add(Term::List(elem_term, items), origin)));
-            }
-            if ctor != cons {
+        if call {
+            let env = self.scope.env().clone();
+            if lus_kernel::action::bound_new_value(self.cx, &env, term, origin)
+                .at(origin)?
+                .is_some()
+            {
                 return Ok(None);
             }
-            // `Prepend` takes the type of its elements, the element and the
-            // rest; a value the evaluator of a closed term wrote back takes
-            // the element and the rest alone. A full cell is `.Initialized` of what
-            // it holds (`lang.md` 2.10), at any depth of a constant, which no
-            // element that runs is, whatever type the list names.
-            let (item, rest) = match args.as_ref() {
-                [_, item, rest] | [item, rest] => (item, rest),
-                _ => return Ok(None),
-            };
-            let item = match force(self.cx, *item).map_err(fail)? {
-                Value::Ctor(found, held, ..) if found == init => match held.as_ref() {
-                    [_, element] => *element,
-                    _ => return Ok(None),
-                },
-                _ => *item,
-            };
-            let item = match self.literal(elem, &item, origin, rec)? {
-                Some(term) => term,
-                None => quote(self.cx, depth, &item, QuoteMode::Folded).map_err(fail)?,
-            };
-            items.push(item);
-            at = *rest;
         }
-        Err(LowerError::TooDeep { origin })
+        if !call {
+            return self.value_here(term, origin).map(Some);
+        }
+        let cx = self.scope.cx().clone();
+        let ty = self.type_here(term, origin)?;
+        match lus_kernel::strict::normalize(self.cx, &cx, term, &ty).at(origin)? {
+            lus_kernel::strict::Outcome::Value(value) => Ok(Some(value)),
+            // Nothing could compute it, so it runs as written (`lang.md`
+            // 2.15); and what runs computes the same value.
+            _ => Ok(None),
+        }
     }
 
     /// Whether a term is closed over the keys of the instance: it names a
@@ -2938,8 +2736,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return Ok(false);
         }
         let value = self.value_here(term, origin)?;
-        let value = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-        Ok(matches!(value, Value::Ctor(..)))
+        let value = whnf(self.cx, &value).at(origin)?;
+        Ok(matches!(value.kind(), ValueKind::Ctor(..)))
     }
 
     fn closed_over_keys(&self, term: TermId, origin: Origin) -> Result<bool, LowerError> {
@@ -2959,7 +2757,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// Hands a value back, or sends it to the exit in tail position.
     fn finish_value(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         tail: Tail,
         leaves: Vec<ValueId>,
         origin: Origin,
@@ -2976,7 +2774,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// A variable: the leaves its binder holds.
     fn var(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         ix: Ix,
         origin: Origin,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -3012,18 +2810,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
     }
 
-    /// A mention of a global that is not applied (`lang.md` 5): the address
-    /// of a named function, the value form of any other definition, as
-    /// operands and never a call, or nothing for what has no runtime form.
     fn mention_global(
         &mut self,
-        w: &mut Walk<'_, 'r>,
-        term: TermId,
+        w: &mut Walk<'_>,
+        origin: Origin,
         global: GlobalId,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let origin = self.origin(term);
         let global = alias_target(self.cx, global);
         let decl = *self
             .cx
@@ -3046,8 +2840,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // (`lang.md` 4.2 and 4.8).
         let nothing = decl.kind == GlobalKind::Extern
             && matches!(
-                class_of(self.cx, Locals::closed(), &ty)
-                    .map_err(|error| core_error(origin, error))?,
+                lus_kernel::class::class_of(self.cx, &Context::new(), &ty).at(origin)?,
                 Class4::Zero | Class4::Tracked
             );
         if nothing || (decl.kind == GlobalKind::Def && !self.runs(global, origin)?) {
@@ -3056,31 +2849,32 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let body = decl
             .body()
             .and_then(|body| self.cx.store().term(body).map(|node| (body, node)));
-        match (decl.kind, &ty, body) {
+        let pointer = self.cx.signature().builtins().global(Known::MemoryPointer);
+        match (decl.kind, ty.kind(), body) {
             // The address of a C function has C's convention, and a function
             // value the program's (`lang.md` 5).
-            (GlobalKind::Extern, Value::Pi(..), _) if self.externs.is_symbol(global) => {
+            (GlobalKind::Extern, ValueKind::Pi(..), _) if self.externs.is_symbol(global) => {
                 Err(LowerError::DeclaredAsValue {
                     origin,
                     declared: global,
                 })
             }
-            (GlobalKind::Extern, Value::Pi(..), _) => {
+            (GlobalKind::Extern, ValueKind::Pi(..), _) => {
                 Err(internal(origin, "an external used as a function value"))
             }
             // A declared value whose type is a `Pointer(T)` is the address the
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
-            (GlobalKind::Extern, Value::Rigid(Head::Global(former, ..), spine), _)
-                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryPointer) =>
+            (GlobalKind::Extern, ValueKind::Global(former, spine, ..), _)
+                if Some(*former) == pointer =>
             {
-                let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
+                let [Elim::App(args)] = spine.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
                 };
-                let [held] = args.as_ref() else {
+                let [held] = args.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
                 };
-                let held = *held;
+                let held = held.clone();
                 let symbol = self.cx.signature().c_symbol(global);
                 let name = (self.names)(symbol.unwrap_or(decl.name));
                 if !crate::rir::build::is_name(&name) {
@@ -3089,8 +2883,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
                         "a declared value has a name that is no C symbol",
                     ));
                 }
-                let depth = self.scope.depth();
-                let lay = self.constant_lay(w.leaves, depth, &held, origin)?;
+                let cx = self.scope.cx().clone();
+                let lay = self.constant_lay(w.leaves, &cx, &held, origin)?;
                 let declared = w.leaves.builder_mut().declared(&name, lay);
                 let leaves = w.one(Op::ConstDeclared(declared), origin)?;
                 self.finish_value(w, tail, leaves, origin)
@@ -3107,29 +2901,28 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 origin,
                 "a definition that names itself through its aliases",
             )),
-            (GlobalKind::Def, Value::Pi(pi, _), Some((_, Term::Lam(..)))) => {
-                let pi = *pi;
+            (GlobalKind::Def, ValueKind::Pi(pi, _, _), Some((_, Term::Lam(..)))) => {
+                let pi = pi.clone();
                 self.function_address(w, global, &pi, origin, tail)
-            }
-            // A value form that holds an array held in memory is in
-            // read-only static data, which nothing writes: such an array is
-            // its place there, and every other leaf a load (`lang.md` 5).
-            (GlobalKind::Def, _, Some(_))
-                if !self.unbounded
-                    && self.holds_held(w.leaves, self.scope.depth(), &ty, origin)? =>
-            {
-                let depth = self.scope.depth();
-                let data = self.constant_data(w.leaves, global, origin, rec)?;
-                let lay = self.constant_lay(w.leaves, depth, &ty, origin)?;
-                let paths = memory::leaf_paths(w.leaves, &lay, origin)?;
-                let base = memory::one_of(w.one(Op::ConstData(data), origin)?, origin)?;
-                let leaves = memory::read_in_place(w, base, &paths, origin)?;
-                self.finish_value(w, tail, leaves, origin)
             }
             // Any other definition is a value form, or a `const` the checker
             // computed to one (`lang.md` 2.15). It is closed, so it stands
-            // in any scope as it is.
-            (GlobalKind::Def, _, Some((body, _))) => self.lower(w, body, tail, rec),
+            // in any scope as it is. One that holds an array held in memory
+            // is in read-only static data, which nothing writes: such an
+            // array is its place there, and every other leaf a load
+            // (`lang.md` 5).
+            (GlobalKind::Def, _, Some((body, _))) => {
+                let cx = self.scope.cx().clone();
+                if !self.unbounded && self.holds_held(w.leaves, &cx, &ty, origin)? {
+                    let data = self.constant_data(w.leaves, global, origin, rec)?;
+                    let lay = self.constant_lay(w.leaves, &cx, &ty, origin)?;
+                    let paths = memory::leaf_paths(w.leaves, &lay, origin)?;
+                    let base = memory::one_of(w.one(Op::ConstData(data), origin)?, origin)?;
+                    let leaves = memory::read_in_place(w, base, &paths, origin)?;
+                    return self.finish_value(w, tail, leaves, origin);
+                }
+                self.lower(w, body, tail, rec)
+            }
             (GlobalKind::Def, _, None) => Err(internal(origin, "a definition with no body")),
         }
     }
@@ -3137,20 +2930,20 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// The address of a named function, one code leaf (`lang.md` 5).
     fn function_address(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         global: GlobalId,
-        pi: &Closure<'r>,
+        pi: &Telescope,
         origin: Origin,
         tail: Tail,
     ) -> Result<Vec<ValueId>, LowerError> {
         let depth = self.scope.depth();
-        let arity = self.cx.store().telescope_len(pi.telescope);
+        let arity = count(binders(self.cx, pi, origin).at(origin)?.len());
         let fresh: Vec<Value> = (0..arity)
             .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
             .collect();
-        let instance =
-            self.instances
-                .instance_of(self.cx, self.levels, &self.scope, global, &fresh)?;
+        let instance = self
+            .instances
+            .instance_of(self.cx, &self.scope, global, &fresh)?;
         let number = self.instances.enter(instance.clone(), origin)?;
         let declared = self.declare(w.leaves, number, &instance)?;
         let func = self.address_of(w.leaves, &declared, origin)?;
@@ -3162,7 +2955,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// function, of the name of one, or through a function value.
     fn app(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3181,7 +2974,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // (`lang.md` 2.15 and 5).
             Term::Global(global, ..)
                 if Some(global) == self.cx.signature().builtins().global(Known::MemoryAtCell)
-                    && lus_core::check::closed::is_static_address(self.cx, term) =>
+                    && lus_kernel::statics::is_address_form(self.cx, term).at(origin)? =>
             {
                 self.static_element(w, args, origin, tail, rec)
             }
@@ -3209,7 +3002,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// it is an indirect call of the value's address.
     fn call_value(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3235,14 +3028,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if !self.closed_over_keys(head, origin)? {
             return Ok(None);
         }
+        // The value as the scope holds it, before any unfolding: the name
+        // of a definition, not its body.
         let value = self.value_here(head, origin)?;
-        let value = force_at_with(self.cx, value, 0, Unfolding::No)
-            .map_err(|error| core_error(origin, error))?;
-        Ok(match value {
-            Value::Unfold(UnfoldHead::Global(global, ..), spine, _) if spine.is_empty() => {
-                Some(global)
-            }
-            Value::Rigid(Head::Global(global, ..), spine) if spine.is_empty() => Some(global),
+        Ok(match value.kind() {
+            ValueKind::Global(global, spine, ..) if spine.is_empty() => Some(*global),
             _ => None,
         })
     }
@@ -3252,7 +3042,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// produce nothing.
     fn call_global(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         global: GlobalId,
         args: Range<TermId>,
@@ -3267,8 +3057,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .global(global)
             .map(|decl| decl.kind)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
-        let no_code = kind == GlobalKind::Extern
-            && is_zero_function(self.cx, global).map_err(|error| core_error(origin, error))?;
+        let no_code = kind == GlobalKind::Extern && self.zero_function(global, origin)?;
         // A definition of function type whose value is not a lambda, a
         // field of a record of functions, is a value form: the call goes
         // through it (`lang.md` 2.15).
@@ -3293,7 +3082,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
             (GlobalKind::Extern, _) if no_code => {
                 self.call_nothing(w, global, args, origin, tail, rec)
             }
-            (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
+            (GlobalKind::Extern, _) => {
+                self.call_extern(w, global, Args::Terms(args), origin, tail, rec)
+            }
             (GlobalKind::Def, _) if !runs => self.finish_value(w, tail, Vec::new(), origin),
             (GlobalKind::Def, Some(head)) if !lambda => {
                 self.call_code(w, term, head, args, tail, rec)
@@ -3302,11 +3093,30 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
     }
 
+    /// True when a global is an extern.
+    fn is_extern(&self, global: GlobalId) -> bool {
+        self.cx
+            .signature()
+            .global(global)
+            .is_some_and(|decl| decl.kind == GlobalKind::Extern)
+    }
+
+    /// True when the type of a global is a function type of class `ghost`:
+    /// a call of it produces nothing (`lang.md` 5).
+    fn zero_function(&mut self, global: GlobalId, origin: Origin) -> Result<bool, LowerError> {
+        let (pi, ty) = self.global_pi(global, origin)?;
+        if pi.is_none() {
+            return Ok(false);
+        }
+        let class = lus_kernel::class::class_of(self.cx, &Context::new(), &ty).at(origin)?;
+        Ok(class == Class4::Zero)
+    }
+
     /// A call of a `ghost function`: it produces nothing (`lang.md` 5), and its
     /// arguments are lowered for what they do.
     fn call_nothing(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         global: GlobalId,
         args: Range<TermId>,
         origin: Origin,
@@ -3314,15 +3124,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let (pi, _) = self.global_pi(global, origin)?;
+        let cx = self.scope.cx().clone();
         let presences = match &pi {
-            Some(pi) => call_presences(
-                self.cx,
-                self.levels,
-                &Callee::Function {
-                    pi,
-                    locals: self.scope.locals(),
-                },
-            )?,
+            Some(telescope) => call_presences(self.cx, &Callee::Function { telescope, cx: &cx })?,
             None => Vec::new(),
         };
         self.lower_args(w, args, &presences, origin, rec)?;
@@ -3336,7 +3140,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// tail position when the callee is of the caller's cycle (`lang.md` 5).
     fn call_instance(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         global: GlobalId,
         args: Range<TermId>,
         origin: Origin,
@@ -3345,9 +3149,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let terms = self.cx.store().terms(args).to_vec();
         let values = self.values_here(&terms, origin)?;
-        let instance =
-            self.instances
-                .instance_of(self.cx, self.levels, &self.scope, global, &values)?;
+        let instance = self
+            .instances
+            .instance_of(self.cx, &self.scope, global, &values)?;
         let number = self.instances.enter(instance.clone(), origin)?;
         let Declared {
             func,
@@ -3668,7 +3472,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// first time it is asked for.
     fn build_closed(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         rec: u32,
     ) -> Result<Closed, LowerError> {
@@ -3696,7 +3500,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// (`lang.md` 5).
     fn closure_value(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -3705,70 +3509,91 @@ impl<'a, 'r> Lowering<'a, 'r> {
         w.one(Op::ConstCode(closed.address), origin)
     }
 
-    /// A call of an extern: an instruction of the table, or a C symbol.
+    /// A call of an extern: an instruction of the table, or a C symbol. Its
+    /// arguments are terms written, or the closed values of a call that a
+    /// value form holds.
     fn call_extern(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         global: GlobalId,
-        args: Range<TermId>,
+        args: Args<'_>,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let terms = self.cx.store().terms(args).to_vec();
-        let values = self.values_here(&terms, origin)?;
-        let (pi, ty) = self.global_pi(global, origin)?;
-        let depth = self.scope.depth();
-        let (presences, extern_args, result) = match &pi {
-            Some(pi) => {
-                let locals = self.scope.locals();
+        let values = match args {
+            Args::Terms(terms) => {
+                let terms = self.cx.store().terms(terms).to_vec();
+                self.values_here(&terms, origin)?
+            }
+            Args::Values(values) => values.to_vec(),
+        };
+        let (_, ty) = self.global_pi(global, origin)?;
+        let cx = self.scope.cx().clone();
+        let (presences, extern_args, result) = match ty.kind() {
+            ValueKind::Pi(telescope, closure, _) => {
                 let mut presences =
-                    call_presences(self.cx, self.levels, &Callee::Function { pi, locals })?;
-                let opened = lus_core::eval::open_telescope(self.cx, pi, &values, 0)
-                    .map_err(|error| core_error(origin, error))?;
-                // A key is erased at the call: the extern reads its value
-                // form, and nothing is passed (`lang.md` 2.15).
-                for (binder, presence) in opened.iter().zip(presences.iter_mut()) {
+                    call_presences(self.cx, &Callee::Function { telescope, cx: &cx })?;
+                let list = binders(self.cx, telescope, origin).at(origin)?;
+                let mut extern_args: Vec<ExternArg> = Vec::with_capacity(list.len());
+                for (place, (binder, presence)) in list.iter().zip(presences.iter_mut()).enumerate()
+                {
+                    // A key is erased at the call: the extern reads its
+                    // value form, and nothing is passed (`lang.md` 2.15).
                     if binder.key {
                         *presence = Presence::Erased;
                     }
-                }
-                let extern_args: Vec<ExternArg> = opened
-                    .into_iter()
-                    .zip(presences.iter())
-                    .zip(values.iter())
-                    .map(|((binder, presence), value)| ExternArg {
+                    let earlier = values.get(..place).unwrap_or(&[]);
+                    let ty = binder_type(self.cx, telescope, binder, earlier).at(origin)?;
+                    extern_args.push(ExternArg {
                         presence: *presence,
-                        ty: binder.ty,
-                        value: Some(*value),
-                    })
-                    .collect();
-                let result = close_body(self.cx, pi, &values, 0)
-                    .map_err(|error| core_error(origin, error))?;
+                        ty,
+                        value: values.get(place).cloned(),
+                    });
+                }
+                let result = open(self.cx, closure, &values, origin).at(origin)?;
                 (presences, extern_args, result)
             }
-            None => (Vec::new(), Vec::new(), ty),
+            _ => (Vec::new(), Vec::new(), ty.clone()),
         };
-        let names = self.scope_names(depth);
+        let names = self.scope_names(cx.depth());
         let call = ExternCall {
             extern_id: global,
             origin,
-            depth,
+            cx: &cx,
             scope: &names,
             args: &extern_args,
             result: &result,
         };
         if self.externs.is_write(global)
-            && let Some(done) = self.write_repeat(w, &call, args, &presences, origin, tail, rec)?
+            && let Args::Terms(terms) = args
+            && let Some(done) = self.write_repeat(w, &call, terms, &presences, origin, tail, rec)?
         {
             return Ok(done);
         }
         // What the call asks of the program is made before its arguments
         // are lowered, and its instructions are written after them.
-        let plan = self
-            .externs
-            .plan(self.cx, self.levels, self.names, w.leaves, &call)?;
-        let lowered = self.lower_args(w, args, &presences, origin, rec)?;
+        let plan = self.externs.plan(self.cx, self.names, w.leaves, &call)?;
+        let lowered = match args {
+            Args::Terms(terms) => self.lower_args(w, terms, &presences, origin, rec)?,
+            // A closed value runs nothing: only what is in the program is
+            // made, as the value form it is.
+            Args::Values(values) => {
+                let mut out = Vec::with_capacity(values.len());
+                for ((value, arg), presence) in values.iter().zip(&extern_args).zip(&presences) {
+                    if !w.live {
+                        break;
+                    }
+                    out.push(match presence {
+                        Presence::Leaves => {
+                            self.lower_value(w, value, &arg.ty, origin, Tail::No, rec)?
+                        }
+                        Presence::Erased | Presence::Empty => Vec::new(),
+                    });
+                }
+                out
+            }
+        };
         if !w.live {
             return Ok(Vec::new());
         }
@@ -3791,8 +3616,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn write_repeat(
         &mut self,
-        w: &mut Walk<'_, 'r>,
-        call: &ExternCall<'_, 'r>,
+        w: &mut Walk<'_>,
+        call: &ExternCall<'_>,
         args: Range<TermId>,
         presences: &[Presence],
         origin: Origin,
@@ -3851,7 +3676,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// no leaf.
     fn lower_args(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         args: Range<TermId>,
         presences: &[Presence],
         origin: Origin,
@@ -3877,7 +3702,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// One argument of a call, by what its binder is.
     fn lower_arg(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         presence: Presence,
         rec: u32,
@@ -3899,7 +3724,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// 5).
     fn lower_parts(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         args: Range<TermId>,
         presences: &[Presence],
         whole: bool,
@@ -3939,7 +3764,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// value is anywhere.
     fn repeat_part(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         origin: Origin,
         rec: u32,
@@ -3964,7 +3789,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// the arguments (`lang.md` 5).
     fn call_code(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3973,42 +3798,29 @@ impl<'a, 'r> Lowering<'a, 'r> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
         let ty = self.type_here(head, origin)?;
-        let Value::Pi(pi, class) = ty else {
+        let ValueKind::Pi(telescope, closure, class) = ty.kind() else {
             return Err(internal(origin, "a call of a value that is no function"));
         };
         // A call of a tracked function is nothing, and neither its callee
         // nor its arguments are in the program (`lang.md` 2.5 and 5).
-        if class == PiClass::Tracked {
+        if *class == PiClass::Tracked {
             return self.finish_value(w, tail, Vec::new(), origin);
         }
-        let depth = self.scope.depth();
-        let locals = self.scope.locals();
-        let presences =
-            call_presences(self.cx, self.levels, &Callee::Function { pi: &pi, locals })?;
+        let cx = self.scope.cx().clone();
+        let presences = call_presences(self.cx, &Callee::Function { telescope, cx: &cx })?;
         let mut params: Vec<Ty> = Vec::new();
-        let fields = open_fields_in(
-            self.cx,
-            self.levels,
-            self.scope.locals(),
-            pi.telescope,
-            pi.env,
-        )
-        .map_err(|error| core_error(origin, error))?;
-        let above = fields
-            .last()
-            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let (fields, above) = opened_fields(self.cx, &cx, telescope)?;
         let fresh: Vec<Value> = fields.iter().map(|field| Value::var(field.level)).collect();
         for field in &fields {
             if field.presence == Presence::Leaves {
-                params.extend(self.leaves_of(w.leaves, above, &field.ty, origin)?);
+                params.extend(self.leaves_of(w.leaves, &above, &field.ty, origin)?);
             }
         }
-        let result =
-            close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
-        let whole = self.leaves_of(w.leaves, above, &result, origin)?;
+        let result = open(self.cx, closure, &fresh, origin).at(origin)?;
+        let whole = self.leaves_of(w.leaves, &above, &result, origin)?;
         // A function value has the plain convention: every held array of
         // its result goes back in a slot of the caller (`lang.md` 5).
-        let outs = self.outs_of(w.leaves, above, &result, origin)?;
+        let outs = self.outs_of(w.leaves, &above, &result, origin)?;
         let results = without(&whole, &outs);
         params.extend(outs.iter().map(|_| Ty::Ptr));
         let callee = self.lower(w, head, Tail::No, rec)?;
@@ -4042,7 +3854,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// body: a jump to the loop's header, or a call of the function.
     fn call_self(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         call: SelfCall,
         args: Range<TermId>,
         origin: Origin,
@@ -4120,11 +3932,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
     }
 
-    /// A constructor applied to the parameters of its type and its fields:
-    /// the leaves of the fields that exist, or a `Make` of its variant.
     fn ctor(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         ctor: lus_term::ids::CtorId,
         args: Range<TermId>,
@@ -4132,94 +3942,141 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
-        let decl = *self
-            .cx
-            .signature()
-            .ctor(ctor)
-            .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?;
-        let (arity, several) = {
-            let type_decl = self
-                .cx
-                .signature()
-                .type_con(decl.type_con)
-                .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
-            (
-                self.cx.store().telescope_len(type_decl.own_params) as usize,
-                type_decl.ctors.len() >= 2,
-            )
-        };
-        // A type whose other constructors are never built is laid out as the
-        // one that is, alone: that one is a record, and any other is code
-        // that never runs (`lang.md` 5).
         let ty = self.type_here(term, origin)?;
-        let alone = match (several, force(self.cx, ty)) {
-            (true, Ok(Value::TypeCon(id, type_args, ..))) => {
-                lus_core::layout::built_alone(self.cx, id, &type_args, self.scope.depth().0)
-                    .map_err(|error| core_error(origin, error))?
-            }
-            _ => None,
-        };
-        let several = several && alone.is_none();
         let terms = self.cx.store().terms(args).to_vec();
-        let fields = self.cx.store().telescope_len(decl.own_fields) as usize;
-        if terms.len() != arity.saturating_add(fields) {
+        let arity = self.ctor_arity(ctor, origin)?;
+        let params = self.values_here(terms.get(..arity).unwrap_or(&[]), origin)?;
+        let plan = self.ctor_plan(w.leaves, &ty, ctor, &params, origin)?;
+        if terms.len() != plan.all.len() {
             return Err(internal(origin, "a constructor not given every argument"));
         }
-        let params_terms = terms.get(..arity).unwrap_or(&[]);
-        let params = self.values_here(params_terms, origin)?;
-        let depth = self.scope.depth();
-        let fields = open_fields_in(
-            self.cx,
-            self.levels,
-            self.scope.locals(),
-            decl.own_fields,
-            Env::empty().extend(self.cx.region(), params),
-        )
-        .map_err(|error| core_error(origin, error))?;
-        let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
-        if alone.is_some_and(|alone| alone != ctor) {
-            let mut all = vec![Presence::Erased; arity];
-            all.extend(presences);
-            self.lower_parts(w, args, &all, false, origin, rec)?;
+        let lowered = self.lower_parts(w, args, &plan.all, plan.whole, origin, rec)?;
+        if plan.never {
             if w.live {
                 w.end(End::Unreachable, origin)?;
             }
             return Ok(Vec::new());
         }
-        let tys = self.leaves_of(w.leaves, depth, &ty, origin)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        self.ctor_made(w, &plan, lowered, origin, tail)
+    }
+
+    /// How many parameters of its type a constructor is given before its
+    /// fields.
+    fn ctor_arity(&self, ctor: lus_term::ids::CtorId, origin: Origin) -> Result<usize, LowerError> {
+        let decl = *self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?;
+        let type_decl = self
+            .cx
+            .signature()
+            .type_con(decl.type_con)
+            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
+        Ok(self.cx.store().telescope_len(type_decl.own_params) as usize)
+    }
+
+    /// How a value of `ty` made by `ctor` at the parameters `params` is laid
+    /// out, and what each of its arguments is at runtime.
+    fn ctor_plan(
+        &mut self,
+        leaves: &mut Leaves,
+        ty: &Value,
+        ctor: lus_term::ids::CtorId,
+        params: &[Value],
+        origin: Origin,
+    ) -> Result<CtorPlan, LowerError> {
+        let decl = *self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?;
+        let several = self
+            .cx
+            .signature()
+            .type_con(decl.type_con)
+            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?
+            .ctors
+            .len()
+            >= 2;
+        let cx = self.scope.cx().clone();
+        // A type whose other constructors are never built is laid out as the
+        // one that is, alone: that one is a record, and any other is code
+        // that never runs (`lang.md` 5).
+        let alone = match several {
+            true => lus_kernel::size::built_alone(self.cx, &cx, ty).at(origin)?,
+            false => None,
+        };
+        let several = several && alone.is_none();
+        let (fields, inner) = super::erase::opened_ctor_fields(self.cx, &cx, ctor, params)?;
+        let mut all = vec![Presence::Erased; params.len()];
+        all.extend(fields.iter().map(|field| field.presence));
+        if alone.is_some_and(|alone| alone != ctor) {
+            return Ok(CtorPlan {
+                all,
+                never: true,
+                whole: false,
+                sizes: Vec::new(),
+                held: None,
+                make: None,
+                record: None,
+                number: decl.number,
+            });
+        }
+        let tys = self.leaves_of(leaves, &cx, ty, origin)?;
         // A variant is made from its fields; a record is its fields.
         let make = match tys.as_slice() {
-            [Ty::Variant(id)] if several => Some((*id, decl.number)),
+            [Ty::Variant(id)] if several => Some(*id),
             _ => None,
         };
         // A type held whole in memory is made in a new slot (`lang.md` 5).
         let held = match (tys.as_slice(), several) {
-            ([Ty::Ptr], true) => self.held_parts(w.leaves, depth, &ty, origin)?,
+            ([Ty::Ptr], true) => self.held_parts(leaves, &cx, ty, origin)?,
             _ => None,
         };
         let record = match (&held, make) {
-            (None, None) => self.whole_record(w.leaves, &ty, origin)?,
+            (None, None) => self.whole_record(leaves, ty, origin)?,
             _ => None,
         };
         let whole = record.is_some() || (held.is_some() && !self.unbounded);
-        let sizes = self.field_sizes(w.leaves, &fields, depth, origin)?;
-        let mut all = vec![Presence::Erased; arity];
-        all.extend(presences);
-        let lowered = self.lower_parts(w, args, &all, whole, origin, rec)?;
-        if !w.live {
-            return Ok(Vec::new());
-        }
+        let sizes = self.field_sizes(leaves, &fields, &inner, origin)?;
+        Ok(CtorPlan {
+            all,
+            never: false,
+            whole,
+            sizes,
+            held,
+            make,
+            record,
+            number: decl.number,
+        })
+    }
+
+    /// The value a constructor makes of its lowered arguments, the
+    /// parameters among them, as `plan` lays it out.
+    fn ctor_made(
+        &mut self,
+        w: &mut Walk<'_>,
+        plan: &CtorPlan,
+        lowered: Vec<Part>,
+        origin: Origin,
+        tail: Tail,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let arity = plan.all.len().saturating_sub(plan.sizes.len());
         let own = lowered.get(arity..).unwrap_or(&[]);
-        check_sizes(own.iter().map(Part::len), &sizes, origin)?;
-        if let Some(parts) = held {
-            let leaves = self.held_make(w, &parts, decl.number, lowered, origin)?;
+        check_sizes(own.iter().map(Part::len), &plan.sizes, origin)?;
+        if let Some(parts) = &plan.held {
+            let leaves = self.held_make(w, parts, plan.number, lowered, origin)?;
             return self.finish_value(w, tail, leaves, origin);
         }
-        let leaves = match (make, record) {
-            (Some((variant, number)), _) => w.one(
+        let leaves = match (plan.make, plan.record) {
+            (Some(variant), _) => w.one(
                 Op::Make {
                     variant,
-                    ctor: number,
+                    ctor: plan.number,
                     fields: memory::flat(lowered, origin)?,
                 },
                 origin,
@@ -4234,19 +4091,19 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// type: its fields have more leaves than a value lists (`lang.md` 5).
     fn held_record(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Option<LayoutId>, LowerError> {
-        let depth = self.scope.depth();
+        let cx = self.scope.cx().clone();
         let whole = leaves
-            .held_whole(self.cx, self.levels, self.names, depth, ty)
-            .map_err(|error| self.leaf_error(error, origin, depth, ty))?;
+            .held_whole(self.cx, self.names, &cx, ty)
+            .map_err(|error| self.leaf_error(error, origin, &cx, ty))?;
         if !whole {
             return Ok(None);
         }
-        let closed = self.close_erased(depth, ty, origin)?;
-        match self.lay_here(leaves, depth, &closed, origin)? {
+        let closed = self.close_erased(&cx, ty)?;
+        match self.lay_here(leaves, &cx, &closed, origin)? {
             Lay::Struct(id) => Ok(Some(id)),
             _ => Err(internal(
                 origin,
@@ -4260,8 +4117,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// into static data, where it is its leaves however many.
     fn whole_record(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Option<LayoutId>, LowerError> {
         match self.unbounded {
@@ -4275,7 +4132,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// its address the value (`lang.md` 5).
     fn fold_record(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         id: LayoutId,
         fields: &[Part],
         origin: Origin,
@@ -4292,8 +4149,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// lies in its block, or `None` for any other type (`lang.md` 5).
     fn record_paths(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Option<(LayoutId, LeafPaths)>, LowerError> {
         let Some(id) = self.held_record(leaves, ty, origin)? else {
@@ -4309,7 +4166,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// data, it is the constructor of its variant in memory over every leaf.
     fn held_make(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         parts: &HeldParts,
         number: u32,
         fields: Vec<Part>,
@@ -4368,20 +4225,20 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// other type ([`memory::held_parts`]).
     fn held_parts(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Option<HeldParts>, LowerError> {
-        let closed = self.close_erased(depth, ty, origin)?;
-        let lay = self.lay_here(leaves, depth, &closed, origin)?;
+        let closed = self.close_erased(cx, ty)?;
+        let lay = self.lay_here(leaves, cx, &closed, origin)?;
         memory::held_parts(leaves, lay, self.target, origin)
     }
 
     /// A tuple: the leaves of its fields that exist.
     fn tuple(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         ty: TermId,
         fields: Range<TermId>,
         origin: Origin,
@@ -4389,22 +4246,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let value = self.value_here(ty, origin)?;
-        let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-        let value_of_tuple = forced;
-        let Value::TupleTy(closure, _) = forced else {
+        let forced = whnf(self.cx, &value).at(origin)?;
+        let ValueKind::TupleTy(telescope, _) = forced.kind() else {
             return Err(internal(origin, "a tuple whose type is no tuple type"));
         };
-        let depth = self.scope.depth();
-        let opened = open_fields_in(
-            self.cx,
-            self.levels,
-            self.scope.locals(),
-            closure.telescope,
-            closure.env,
-        )
-        .map_err(|error| core_error(origin, error))?;
+        let cx = self.scope.cx().clone();
+        let (opened, above) = opened_fields(self.cx, &cx, telescope)?;
         let mut presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
-        let mut sizes = self.field_sizes(w.leaves, &opened, depth, origin)?;
+        let mut sizes = self.field_sizes(w.leaves, &opened, &above, origin)?;
         // The value a function returns: a field that is the very binder
         // it gives back in place is in its cell already, so it is neither
         // read nor written (`lang.md` 5).
@@ -4431,7 +4280,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 }
             }
         }
-        let record = self.whole_record(w.leaves, &value_of_tuple, origin)?;
+        let record = self.whole_record(w.leaves, &forced, origin)?;
         let lowered = self.lower_parts(w, fields, &presences, record.is_some(), origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -4450,10 +4299,295 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
     }
 
+    // ---- value forms ---------------------------------------------------------------
+
+    /// A closed value of type `ty`, as the strict evaluator or an instance
+    /// gives it: a value form (`lang.md` 2.15), lowered as the term written
+    /// so would be. An integer is its constant; a constructor, a tuple and a
+    /// list given for an array are made of their fields as written ones are;
+    /// a definition is its mention.
+    fn lower_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        value: &Value,
+        ty: &Value,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        if rec >= MAX_DEPTH {
+            return Err(LowerError::TooDeep { origin });
+        }
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let rec = rec.saturating_add(1);
+        let value = whnf(self.cx, value).at(origin)?;
+        let ty = whnf(self.cx, ty).at(origin)?;
+        if let ValueKind::Array(elem, _) = ty.kind() {
+            let elem = elem.clone();
+            return self.array_of_value(w, &value, &elem, origin, tail, rec);
+        }
+        match value.kind() {
+            ValueKind::Integer(integer, bits) => {
+                let bits = *bits;
+                let op = match integer.width {
+                    Width::W8 => Op::Const { ty: Ty::I8, bits },
+                    Width::W16 => Op::Const { ty: Ty::I16, bits },
+                    Width::W32 => Op::Const { ty: Ty::I32, bits },
+                    Width::W64 => Op::ConstI64(bits),
+                };
+                let leaves = w.one(op, origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::Str(id) | ValueKind::FrozenStr(id) => {
+                let bytes = self
+                    .cx
+                    .store()
+                    .str_bytes(*id)
+                    .ok_or_else(|| internal(origin, "a string the store does not hold"))?
+                    .to_vec();
+                let string = w.leaves.builder_mut().string(&bytes);
+                let leaves = w.one(Op::ConstString(string), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::Global(global, spine, ..) if spine.is_empty() => {
+                let global = *global;
+                self.mention_global(w, origin, global, tail, rec)
+            }
+            ValueKind::Ctor(ctor, args, ..) => {
+                let (ctor, args) = (*ctor, args.as_slice().to_vec());
+                self.ctor_of_value(w, &ty, ctor, &args, origin, tail, rec)
+            }
+            ValueKind::Tuple(values) => {
+                let values = values.as_slice().to_vec();
+                self.tuple_of_value(w, &ty, &values, origin, tail, rec)
+            }
+            // An address inside static data is a symbol and a constant
+            // offset (`lang.md` 2.15): the place of a constant or of a
+            // closed value, and an element of an array there at a number.
+            ValueKind::ConstantAt(global) => {
+                let data = self.constant_data(w.leaves, *global, origin, rec)?;
+                let leaves = w.one(Op::ConstData(data), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::FieldAt(record, field) => {
+                let (record, field) = (record.clone(), *field);
+                self.static_field(w, &record, field, origin, tail, rec)
+            }
+            ValueKind::ValueAt(held_ty, held) => {
+                let (held_ty, held) = (held_ty.clone(), held.clone());
+                let data = self.held_data(w.leaves, &held_ty, &held, origin, rec)?;
+                let leaves = w.one(Op::ConstData(data), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::Global(global, spine, ..)
+                if Some(*global)
+                    == self.cx.signature().builtins().global(Known::MemoryAtOffset)
+                    && let [Elim::App(args)] = spine.as_slice() =>
+            {
+                let (global, args) = (*global, args.as_slice().to_vec());
+                self.static_offset(w, global, &args, origin, tail, rec)
+            }
+            // A vector literal of closed items is a constant (`lang.md` 2.15).
+            ValueKind::Global(..)
+                if let Some((vector, lanes)) =
+                    self.vector_of_value(w.leaves, &value, Some(&ty), origin)? =>
+            {
+                self.vector_value(w, vector, lanes, tail, origin)
+            }
+            // A call of an extern on closed values that nothing computed, an
+            // address inside static data under `retype` or `at_offset`: it is
+            // the extern's instructions on those values (`lang.md` 2.15).
+            ValueKind::Global(global, spine, ..)
+                if let [Elim::App(args)] = spine.as_slice()
+                    && self.is_extern(alias_target(self.cx, *global)) =>
+            {
+                let global = alias_target(self.cx, *global);
+                let args = args.as_slice().to_vec();
+                if self.zero_function(global, origin)? {
+                    return self.finish_value(w, tail, Vec::new(), origin);
+                }
+                self.call_extern(w, global, Args::Values(&args), origin, tail, rec)
+            }
+            // A lambda is a function: its address, one code leaf (`lang.md`
+            // 5), lowered under the binders around it where it is written.
+            ValueKind::Lam(telescope, Closure::Term { env, term: body })
+                if telescope.rest.is_none() && telescope.made.is_none() =>
+            {
+                let (binders, body, env) = (telescope.id, *body, env.clone());
+                let closed =
+                    self.lambda_of_value(w.leaves, (binders, body), &env, &ty, origin, rec)?;
+                let leaves = w.one(Op::ConstCode(closed.address), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            _ => Err(internal(origin, "a closed value that is no value form")),
+        }
+    }
+
+    /// A constructor applied to closed values, the fields last, of type
+    /// `ty`: laid out as [`Self::ctor`] lays out one written so.
+    #[allow(clippy::too_many_arguments)]
+    fn ctor_of_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: &Value,
+        ctor: lus_term::ids::CtorId,
+        args: &[Value],
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let arity = self.ctor_arity(ctor, origin)?;
+        let params: Vec<Value> = match ty.kind() {
+            ValueKind::TypeCon(_, type_args, ..) => {
+                type_args.as_slice().iter().take(arity).cloned().collect()
+            }
+            _ => return Err(internal(origin, "a constructor of no type")),
+        };
+        let plan = self.ctor_plan(w.leaves, ty, ctor, &params, origin)?;
+        let count = plan.sizes.len();
+        let fields = args
+            .get(args.len().saturating_sub(count)..)
+            .unwrap_or(&[])
+            .to_vec();
+        if fields.len() != count {
+            return Err(internal(origin, "a constructor not given every field"));
+        }
+        let telescope = lus_kernel::typing::ctor_telescope(self.cx, ctor)
+            .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?;
+        let list = binders(self.cx, &telescope, origin).at(origin)?;
+        let mut earlier = params.clone();
+        let mut lowered: Vec<Part> = vec![Part::Leaves(Vec::new()); arity];
+        for (place, field) in fields.iter().enumerate() {
+            let binder = list
+                .get(arity.saturating_add(place))
+                .ok_or_else(|| internal(origin, "a field past its constructor"))?;
+            let field_ty = binder_type(self.cx, &telescope, binder, &earlier).at(origin)?;
+            let presence = plan.all.get(arity.saturating_add(place)).copied();
+            let leaves = match presence {
+                Some(Presence::Leaves) => {
+                    self.lower_value(w, field, &field_ty, origin, Tail::No, rec)?
+                }
+                _ => Vec::new(),
+            };
+            if !w.live {
+                return Ok(Vec::new());
+            }
+            lowered.push(Part::Leaves(leaves));
+            earlier.push(field.clone());
+        }
+        if plan.never {
+            w.end(End::Unreachable, origin)?;
+            return Ok(Vec::new());
+        }
+        self.ctor_made(w, &plan, lowered, origin, tail)
+    }
+
+    /// A tuple of closed values of the tuple type `ty`.
+    fn tuple_of_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: &Value,
+        values: &[Value],
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+            return Err(internal(origin, "a tuple of no tuple type"));
+        };
+        let telescope = telescope.clone();
+        let list = binders(self.cx, &telescope, origin).at(origin)?;
+        if list.len() != values.len() {
+            return Err(internal(origin, "a tuple not given every field"));
+        }
+        let cx = self.scope.cx().clone();
+        let mut lowered = Vec::with_capacity(values.len());
+        for (place, (binder, field)) in list.iter().zip(values).enumerate() {
+            let earlier = values.get(..place).unwrap_or(&[]);
+            let field_ty = binder_type(self.cx, &telescope, binder, earlier).at(origin)?;
+            let (_, presence) = presence(self.cx, &cx, binder.written, &field_ty)?;
+            let leaves = match presence {
+                Presence::Leaves => self.lower_value(w, field, &field_ty, origin, Tail::No, rec)?,
+                _ => Vec::new(),
+            };
+            if !w.live {
+                return Ok(Vec::new());
+            }
+            lowered.push(Part::Leaves(leaves));
+        }
+        let flat = match self.whole_record(w.leaves, ty, origin)? {
+            Some(id) => self.fold_record(w, id, &lowered, origin)?,
+            None => memory::flat(lowered, origin)?,
+        };
+        self.finish_value(w, tail, flat, origin)
+    }
+
+    /// A closed array of elements of type `elem`: a list of its elements or
+    /// of their full cells, each `.Initialized` of its element (`lang.md`
+    /// 2.10), at any depth of a constant.
+    fn array_of_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        value: &Value,
+        elem: &Value,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let builtins = *self.cx.signature().builtins();
+        let (Some(cons), Some(nil), Some(init)) = (
+            builtins.ctor(Known::PreludeListPrepend),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeContentInitialized),
+        ) else {
+            return Err(internal(
+                origin,
+                "an array value with no list in the library",
+            ));
+        };
+        let mut each = Vec::new();
+        let mut at = whnf(self.cx, value).at(origin)?;
+        for _ in 0..MAX_DEPTH {
+            let ValueKind::Ctor(ctor, args, ..) = at.kind() else {
+                return Err(internal(origin, "an array value that is no list"));
+            };
+            if *ctor == nil {
+                let leaves = self.list_leaves(w, elem, each, origin)?;
+                return self.finish_value(w, tail, leaves, origin);
+            }
+            if *ctor != cons {
+                return Err(internal(origin, "an array value that is no list"));
+            }
+            // `Prepend` takes the type of its elements, the element and the
+            // rest. A full cell is `.Initialized` of what it holds (`lang.md`
+            // 2.10), which no element that runs is.
+            let (item, rest) = match args.as_slice() {
+                [_, item, rest] | [item, rest] => (item.clone(), rest.clone()),
+                _ => return Err(internal(origin, "a list cell of other fields")),
+            };
+            let item = whnf(self.cx, &item).at(origin)?;
+            let item = match item.kind() {
+                ValueKind::Ctor(found, held, ..) if *found == init => match held.as_slice() {
+                    [_, element] => element.clone(),
+                    _ => return Err(internal(origin, "a full cell of other fields")),
+                },
+                _ => item.clone(),
+            };
+            each.push(self.lower_value(w, &item, elem, origin, Tail::No, rec)?);
+            if !w.live {
+                return Ok(Vec::new());
+            }
+            at = whnf(self.cx, &rest).at(origin)?;
+        }
+        Err(LowerError::TooDeep { origin })
+    }
+
     /// A field: its leaves among the record's (`lang.md` 5).
     fn proj(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         base: TermId,
         field: u32,
         origin: Origin,
@@ -4509,28 +4643,23 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// many it has.
     fn field_place(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         base: TermId,
         field: u32,
         origin: Origin,
     ) -> Result<(usize, usize), LowerError> {
         let ty = self.type_here(base, origin)?;
-        let depth = self.scope.depth();
         // A record that is not in the program has no leaf, so neither has a
         // field of it, whatever its type (`lang.md` 2.4).
-        let holder = held(self.cx, self.levels, &mut self.scope, base)
-            .map_err(|error| core_error(origin, error))?;
+        let holder = held(self.cx, &self.scope, base)?;
         if holder != Held::Program {
             return Ok((0, 0));
         }
-        let fields = self.record_fields(&ty, origin)?;
-        let above = fields
-            .last()
-            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let (fields, above) = self.record_fields(&ty, origin)?;
         let mut start = 0usize;
         for (place, one) in fields.iter().enumerate() {
             let size = if one.presence == Presence::Leaves {
-                self.leaves_of(leaves, above, &one.ty, origin)?.len()
+                self.leaves_of(leaves, &above, &one.ty, origin)?.len()
             } else {
                 0
             };
@@ -4546,14 +4675,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// type: none for a field that does not exist.
     fn field_sizes(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        fields: &[super::erase::Field<'r>],
-        depth: Lvl,
+        leaves: &mut Leaves,
+        fields: &[super::erase::Field],
+        above: &Context,
         origin: Origin,
     ) -> Result<Vec<usize>, LowerError> {
-        let above = fields
-            .last()
-            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
         let mut sizes = Vec::with_capacity(fields.len());
         for field in fields {
             if field.presence != Presence::Leaves {
@@ -4562,7 +4688,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
             // In static data a held array is its leaves, however many.
             if self.unbounded && self.holds_held(leaves, above, &field.ty, origin)? {
-                let ty = self.close_erased(above, &field.ty, origin)?;
+                let ty = self.close_erased(above, &field.ty)?;
                 let lay = self.lay_here(leaves, above, &ty, origin)?;
                 sizes.push(memory::every_leaf(leaves, &lay, origin)?.len());
                 continue;
@@ -4573,23 +4699,17 @@ impl<'a, 'r> Lowering<'a, 'r> {
     }
 
     /// The fields of a record type, a tuple type or a type of one
-    /// constructor, opened over fresh variables above the scope.
+    /// constructor, opened over fresh variables above the scope, and the
+    /// context with them.
     fn record_fields(
         &mut self,
-        ty: &Value<'r>,
+        ty: &Value,
         origin: Origin,
-    ) -> Result<Vec<super::erase::Field<'r>>, LowerError> {
-        let fail = |error| core_error(origin, error);
-        match ty {
-            Value::TupleTy(closure, _) => open_fields_in(
-                self.cx,
-                self.levels,
-                self.scope.locals(),
-                closure.telescope,
-                closure.env,
-            )
-            .map_err(fail),
-            Value::TypeCon(id, args, ..) => {
+    ) -> Result<(Vec<super::erase::Field>, Context), LowerError> {
+        let cx = self.scope.cx().clone();
+        match ty.kind() {
+            ValueKind::TupleTy(telescope, _) => opened_fields(self.cx, &cx, telescope),
+            ValueKind::TypeCon(id, args, ..) => {
                 let decl = self
                     .cx
                     .signature()
@@ -4601,22 +4721,10 @@ impl<'a, 'r> Lowering<'a, 'r> {
                         "a field of a type of several constructors",
                     ));
                 };
+                let only = *only;
                 let arity = self.cx.store().telescope_len(decl.own_params) as usize;
-                let fields = self
-                    .cx
-                    .signature()
-                    .ctor(*only)
-                    .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?
-                    .own_fields;
-                let params = args.get(..arity).unwrap_or(&[]).to_vec();
-                open_fields_in(
-                    self.cx,
-                    self.levels,
-                    self.scope.locals(),
-                    fields,
-                    Env::empty().extend(self.cx.region(), params),
-                )
-                .map_err(fail)
+                let params: Vec<Value> = args.as_slice().iter().take(arity).cloned().collect();
+                super::erase::opened_ctor_fields(self.cx, &cx, only, &params)
             }
             _ => Err(internal(origin, "a field of a value that is no record")),
         }
@@ -4629,7 +4737,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// of `lang.md` 1.3).
     fn lower_let(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         id: LetId,
         origin: Origin,
         tail: Tail,
@@ -4641,8 +4749,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .let_data(id)
             .ok_or_else(|| internal(origin, "a binding the store does not hold"))?;
         let ty = self.value_here(data.ty, origin)?;
-        let (class, presence) =
-            let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
+        let (class, presence) = let_presence(self.cx, &self.scope, id, &ty)?;
         // A binding whose body gives back what it bound, and nothing else,
         // is its value where it stands: a call in tail position stays one,
         // and inside a recursion cycle a jump (`lang.md` 5).
@@ -4652,8 +4759,12 @@ impl<'a, 'r> Lowering<'a, 'r> {
         {
             return self.lower(w, data.value, tail, rec);
         }
-        let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
-            .map_err(|error| core_error(origin, error))?;
+        // The name is defined to the value the kernel's typing gave it, so
+        // the types after it read the same: a call that is no term is a new
+        // value, and a literal of an array is the list of its contents.
+        let value_cx = self.scope.cx().under(class);
+        let value =
+            lus_kernel::typing::bound_value(self.cx, &value_cx, data.value, &ty).at(origin)?;
         // `[e; n]` bound to a name is kept as its element, so that a write
         // of the name into a cell is a loop of stores; its leaves stand too
         // where a value holds them.
@@ -4677,19 +4788,10 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return Ok(Vec::new());
         }
         let len = self.scope.len();
-        let level = if new {
-            // What such a call gives is a new value that only its type
-            // speaks of: the name has no definition, so nothing unfolds it
-            // into a second call.
-            self.scope.bind(ty, mark_of(class), presence)
-        } else {
-            let value = self.value_here(data.value, origin)?;
-            let level = self.scope.define(ty, value, presence);
-            if class == Class::Tracked {
-                self.scope.track(level);
-            }
-            level
-        };
+        let level = self.scope.define(ty, value, presence);
+        if class == Class::Tracked {
+            self.scope.track(level);
+        }
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
         w.bind(level, leaves);
@@ -4704,7 +4806,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// A `match`, by its kind (`lang.md` 5 and 1.3 rule 5).
     fn lower_match(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         id: MatchId,
         origin: Origin,
         tail: Tail,
@@ -4724,7 +4826,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if self.names_a_constructor(data.scrutinee, origin)? {
             return self.decided_match(w, &data, origin, tail, rec);
         }
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)?;
+        let kind = match_kind(self.cx, &self.scope, &data)?;
         match kind {
             MatchKind::Switch => self.switch(w, &data, origin, tail, rec),
             MatchKind::Refuted => {
@@ -4818,27 +4920,27 @@ impl<'a, 'r> Lowering<'a, 'r> {
         data: &lus_term::term::MatchData,
         ctor: lus_term::ids::CtorId,
         leaves: Vec<ValueId>,
-        table: &mut Leaves<'r>,
+        table: &mut Leaves,
         origin: Origin,
     ) -> Result<Option<(ValueId, HeldParts, u32)>, LowerError> {
         if leaves.is_empty() {
             return Ok(None);
         }
         let ty = self.type_here(data.scrutinee, origin)?;
-        let depth = self.scope.depth();
-        let Some(parts) = self.held_parts(table, depth, &ty, origin)? else {
+        let cx = self.scope.cx().clone();
+        let Some(parts) = self.held_parts(table, &cx, &ty, origin)? else {
             return Err(internal(
                 origin,
                 "a value with leaves taken apart with no tag that is not held whole",
             ));
         };
-        let Value::TypeCon(type_con, ..) = ty else {
+        let ValueKind::TypeCon(type_con, ..) = ty.kind() else {
             return Err(internal(origin, "a match on a type that is no inductive"));
         };
         let number = self
             .cx
             .signature()
-            .type_con(type_con)
+            .type_con(*type_con)
             .and_then(|decl| decl.ctors.iter().position(|one| *one == ctor))
             .ok_or_else(|| internal(origin, "a constructor of another type"))?;
         let block = memory::one_of(leaves, origin)?;
@@ -4851,18 +4953,17 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// scrutinee is read at runtime.
     fn decided_match(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let fail = |error| core_error(origin, error);
         let value = self.value_here(data.scrutinee, origin)?;
-        let value = force(self.cx, value).map_err(fail)?;
+        let value = whnf(self.cx, &value).at(origin)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
-        let (branch, fields, types) = match &value {
-            Value::Ctor(ctor, args, ..) => {
+        let (branch, fields, types) = match value.kind() {
+            ValueKind::Ctor(ctor, args, ..) => {
                 let Some(branch) = branches.iter().find(|branch| branch.ctor == Some(*ctor)) else {
                     return match data.default {
                         Some(default) => self.lower(w, default, tail, rec),
@@ -4879,39 +4980,37 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     .type_con(decl.type_con)
                     .map(|found| self.cx.store().telescope_len(found.own_params) as usize)
                     .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
-                let fields: Vec<Value> = args.iter().skip(params).cloned().collect();
-                let binders = self
-                    .cx
-                    .store()
-                    .telescope(decl.own_fields)
-                    .map(<[lus_term::term::Binder]>::to_vec)
-                    .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?;
-                if binders.len() != fields.len() {
+                let fields: Vec<Value> = args.as_slice().iter().skip(params).cloned().collect();
+                let telescope = lus_kernel::typing::ctor_telescope(self.cx, *ctor)
+                    .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?;
+                let list = binders(self.cx, &telescope, origin).at(origin)?;
+                if list.len() != params.saturating_add(fields.len()) {
                     return Err(internal(origin, "a constructor short of its fields"));
                 }
-                let mut env =
-                    Env::empty().extend(self.cx.region(), args.iter().take(params).cloned());
-                let mut types = Vec::with_capacity(binders.len());
-                for (binder, field) in binders.iter().zip(fields.iter()) {
-                    types.push(eval(self.cx, &env, binder.ty).map_err(fail)?);
-                    env = env.push(self.cx.region(), *field);
+                let mut earlier: Vec<Value> =
+                    args.as_slice().iter().take(params).cloned().collect();
+                let mut types = Vec::with_capacity(fields.len());
+                for (binder, field) in list.iter().skip(params).zip(fields.iter()) {
+                    types.push(binder_type(self.cx, &telescope, binder, &earlier).at(origin)?);
+                    earlier.push(field.clone());
                 }
                 (*branch, fields, types)
             }
-            Value::Tuple(_, fields) => {
+            ValueKind::Tuple(fields) => {
                 let Some(branch) = branches.first() else {
                     return Err(internal(origin, "a match on a tuple with no branch"));
                 };
                 let ty = self.type_here(data.scrutinee, origin)?;
-                let Value::TupleTy(closure, _) = ty else {
+                let ValueKind::TupleTy(telescope, _) = ty.kind() else {
                     return Err(internal(origin, "a tuple whose type is no tuple type"));
                 };
-                let fields: Vec<Value> = fields.iter().cloned().collect();
-                let types = open_telescope(self.cx, &closure, &fields, 0)
-                    .map_err(fail)?
-                    .into_iter()
-                    .map(|binder| binder.ty)
-                    .collect();
+                let fields: Vec<Value> = fields.as_slice().to_vec();
+                let list = binders(self.cx, telescope, origin).at(origin)?;
+                let mut types = Vec::with_capacity(fields.len());
+                for (place, binder) in list.iter().enumerate() {
+                    let earlier = fields.get(..place).unwrap_or(&[]);
+                    types.push(binder_type(self.cx, telescope, binder, earlier).at(origin)?);
+                }
                 (*branch, fields, types)
             }
             _ => return Err(internal(origin, "a key whose value is no constructor")),
@@ -4937,14 +5036,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .unwrap_or_default();
         let mut bound = Ok(());
         for hypothesis in &hypotheses {
-            match eval(self.cx, self.scope.env(), hypothesis.ty) {
+            let env = self.scope.env().clone();
+            match eval(self.cx, &env, hypothesis.ty).at(origin) {
                 Ok(ty) => {
                     let level = self.scope.bind(ty, Mark::Erased, Presence::Erased);
                     self.binder_names.insert(level.0, hypothesis.name);
                     w.bind(level, None);
                 }
                 Err(error) => {
-                    bound = Err(fail(error));
+                    bound = Err(error);
                     break;
                 }
             }
@@ -4963,7 +5063,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// (`lang.md` 1.3 rule 5).
     fn scrutinee(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -4978,7 +5078,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
         branch: &lus_term::term::BranchData,
         given: Fields<'_>,
@@ -4988,18 +5088,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
     ) -> Result<Vec<ValueId>, LowerError> {
         // The value of a key may rule the branch out where the checker could
         // not: it is never taken.
-        let Some(entered) = self
-            .scope
-            .enter_branch(self.cx, self.levels, data, branch)?
-        else {
+        let Some(entered) = self.scope.enter_branch(self.cx, data, branch)? else {
             if w.live {
                 w.end(End::Unreachable, origin)?;
             }
             return Ok(Vec::new());
         };
-        let fields = entered.fields.clone();
+        let fields: Vec<Lvl> = entered.fields().collect();
         let names = self.branch_names(branch, fields.len());
-        for ((level, _), name) in fields.iter().zip(names) {
+        for (level, name) in fields.iter().zip(names) {
             match name {
                 Some(name) => self.binder_names.insert(level.0, name),
                 None => self.binder_names.remove(&level.0),
@@ -5013,12 +5110,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .telescope(branch.hypotheses)
             .map(|binders| binders.iter().map(|binder| binder.name).collect())
             .unwrap_or_default();
-        for (level, name) in entered.hypotheses.iter().zip(hypotheses) {
+        let first = self.scope.len().saturating_sub(hypotheses.len());
+        for (at, name) in (first..self.scope.len()).zip(hypotheses) {
+            let level = Lvl(count(at));
             self.binder_names.insert(level.0, name);
-            w.bind(*level, None);
+            w.bind(level, None);
         }
         let result = self.branch_body(w, &fields, given, branch.body, origin, tail, rec);
-        self.scope.leave_branch(self.cx, entered);
+        self.scope.leave_branch(entered);
         result
     }
 
@@ -5044,8 +5143,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn branch_body(
         &mut self,
-        w: &mut Walk<'_, 'r>,
-        fields: &[(Lvl, Class)],
+        w: &mut Walk<'_>,
+        fields: &[Lvl],
         given: Fields<'_>,
         body: TermId,
         origin: Origin,
@@ -5053,7 +5152,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let sizes = self.field_leaves(w.leaves, fields, origin)?;
-        for (level, _) in fields {
+        for level in fields {
             self.origins.insert(level.0, origin);
         }
         let total: usize = sizes.iter().map(Vec::len).sum();
@@ -5066,7 +5165,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         match given {
             Fields::Leaves(leaves) => {
                 let mut rest = leaves.as_slice();
-                for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
+                for (level, tys) in fields.iter().zip(sizes.iter()) {
                     let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
                     let leaves = split(&mut rest, tys.len(), presence, origin)?;
                     w.bind(*level, leaves);
@@ -5076,7 +5175,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 let named = free_levels(self.cx, body, self.scope.depth())
                     .map_err(|error| core_error(origin, error))?;
                 let mut start = 0usize;
-                for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
+                for (level, tys) in fields.iter().zip(sizes.iter()) {
                     let leaves = match self.scope.presence(*level) {
                         Some(Presence::Leaves) if named.contains(level) => Some(
                             memory::read_leaves(w, base, block, start, tys.len(), origin)?,
@@ -5095,18 +5194,18 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// The leaves of each field of the branch the scope is in.
     fn field_leaves(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        fields: &[(Lvl, Class)],
+        leaves: &mut Leaves,
+        fields: &[Lvl],
         origin: Origin,
     ) -> Result<Vec<Vec<Ty>>, LowerError> {
-        let depth = self.scope.depth();
+        let cx = self.scope.cx().clone();
         let mut sizes = Vec::with_capacity(fields.len());
-        for (level, _) in fields {
+        for level in fields {
             if self.scope.presence(*level) != Some(Presence::Leaves) {
                 sizes.push(Vec::new());
                 continue;
             }
-            sizes.push(self.level_leaves(leaves, *level, depth, origin)?);
+            sizes.push(self.level_leaves(leaves, *level, &cx, origin)?);
         }
         Ok(sizes)
     }
@@ -5116,16 +5215,16 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// tail position.
     fn switch(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
-        let depth = self.scope.depth();
-        if self.leaves_of(w.leaves, depth, &ty, origin)? == [Ty::Ptr]
-            && let Some(parts) = self.held_parts(w.leaves, depth, &ty, origin)?
+        let cx = self.scope.cx().clone();
+        if self.leaves_of(w.leaves, &cx, &ty, origin)? == [Ty::Ptr]
+            && let Some(parts) = self.held_parts(w.leaves, &cx, &ty, origin)?
         {
             return self.held_switch(w, data, &ty, &parts, origin, tail, rec);
         }
@@ -5225,15 +5324,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn held_switch(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
-        ty: &Value<'r>,
+        ty: &Value,
         parts: &HeldParts,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let Value::TypeCon(type_con, ..) = ty else {
+        let ValueKind::TypeCon(type_con, ..) = ty.kind() else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self
@@ -5254,13 +5353,12 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 .ok_or_else(|| internal(origin, "a branch of a constructor of another type"))?;
             numbers.push(count(number));
         }
-        let depth = self.scope.depth();
+        let cx = self.scope.cx().clone();
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(self.cx.region(), scrutinee);
-            let motive =
-                eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?;
-            Some(self.leaves_of(w.leaves, depth, &motive, origin)?)
+            let env = self.scope.env().push(scrutinee);
+            let motive = eval(self.cx, &env, data.motive).at(origin)?;
+            Some(self.leaves_of(w.leaves, &cx, &motive, origin)?)
         } else {
             None
         };
@@ -5348,14 +5446,14 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// in its body, so no field is read here.
     fn place_match(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
         place: InPlace,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)?;
+        let kind = match_kind(self.cx, &self.scope, data)?;
         if kind == MatchKind::Switch {
             return self.place_switch(w, data, place, origin, tail, rec);
         }
@@ -5393,7 +5491,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// alone ([`Leaves::tag_variant`]), so no field of the cell is read.
     fn place_switch(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         data: &lus_term::term::MatchData,
         place: InPlace,
         origin: Origin,
@@ -5401,19 +5499,19 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
-        let Value::TypeCon(type_con, ..) = &ty else {
+        let ValueKind::TypeCon(type_con, ..) = ty.kind() else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let type_con = *type_con;
-        let depth = self.scope.depth();
-        let cell = self.close_erased(depth, &ty, origin)?;
-        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(w.leaves, depth, &cell, origin)? else {
+        let cx = self.scope.cx().clone();
+        let cell = self.close_erased(&cx, &ty)?;
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(w.leaves, &cx, &cell, origin)? else {
             return Err(internal(origin, "a switch on a cell that holds no variant"));
         };
         let tag = w
             .leaves
             .tag_variant(variant)
-            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?
+            .map_err(|error| self.leaf_error(error, origin, &cx, &cell))?
             .ok_or_else(|| internal(origin, "a switch on a cell of a type with no tag"))?;
         let def = w
             .leaves
@@ -5425,19 +5523,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // A type of the niche shape is told by its niche, not by a tag
         // (`lang.md` 5). A niche in registers, the one address, is loaded as
         // it is.
-        let lookup = |_: Lvl| None;
-        let locals = lus_core::class::Locals::Lookup(depth, &lookup);
-        let niche = match lus_core::layout::laid(self.cx, locals, &cell)
-            .map_err(|error| core_error(origin, error))?
-        {
-            Some(lus_core::layout::Laid::Niche(records, held, free, _, _))
-                if def.niche().is_none() =>
-            {
-                Some(
-                    memory::NicheAt::of_free(records.len(), held, &free)
-                        .ok_or_else(|| internal(origin, "a niche past a word"))?,
-                )
-            }
+        let niche = match lus_kernel::size::laid(self.cx, &cx, &cell).at(origin)? {
+            Some(laid @ lus_kernel::size::Laid::Niche { .. }) if def.niche().is_none() => Some(
+                memory::NicheAt::of_laid(&laid)
+                    .ok_or_else(|| internal(origin, "a niche past a word"))?,
+            ),
             _ => None,
         };
         // What the arm of each constructor takes: nothing, but the one
@@ -5468,10 +5558,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(self.cx.region(), scrutinee);
-            let motive =
-                eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?;
-            Some(self.leaves_of(w.leaves, depth, &motive, origin)?)
+            let env = self.scope.env().push(scrutinee);
+            let motive = eval(self.cx, &env, data.motive).at(origin)?;
+            Some(self.leaves_of(w.leaves, &cx, &motive, origin)?)
         } else {
             None
         };
@@ -5575,7 +5664,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// constructors, the one held and the niche.
     fn niche_switch(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         at: ValueId,
         niche: memory::NicheAt,
         table: &[(u32, BlockId)],
@@ -5659,31 +5748,31 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// the result when the branches meet in a block.
     fn arms(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
     ) -> Result<Arms, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
-        let depth = self.scope.depth();
+        let cx = self.scope.cx().clone();
         let motive = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(self.cx.region(), scrutinee);
-            Some(eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?)
+            let env = self.scope.env().push(scrutinee);
+            Some(eval(self.cx, &env, data.motive).at(origin)?)
         } else {
             None
         };
-        let tys = self.leaves_of(leaves, depth, &ty, origin)?;
+        let tys = self.leaves_of(leaves, &cx, &ty, origin)?;
         let [Ty::Variant(variant)] = tys.as_slice() else {
             return Err(internal(origin, "a switch on a type that is no variant"));
         };
-        let Value::TypeCon(type_con, ..) = ty else {
+        let ValueKind::TypeCon(type_con, ..) = ty.kind() else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self
             .cx
             .signature()
-            .type_con(type_con)
+            .type_con(*type_con)
             .map(|decl| decl.ctors.clone())
             .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
         let def = leaves
@@ -5722,7 +5811,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
         }
         let join = match motive {
-            Some(motive) => Some(self.leaves_of(leaves, depth, &motive, origin)?),
+            Some(motive) => Some(self.leaves_of(leaves, &cx, &motive, origin)?),
             None => None,
         };
         Ok(Arms {
@@ -5736,7 +5825,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// is a function of its own, called directly or taken as a value.
     fn fix(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         term: TermId,
         id: FixId,
         args: Option<Range<TermId>>,
@@ -5788,8 +5877,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .store()
             .fix_data(id)
             .ok_or_else(|| internal(origin, "a local function the store does not hold"))?;
-        let env = *self.scope.env();
-        let binders = self.open_binders(data.telescope, &env, origin)?;
+        let telescope = Telescope::of_term(self.scope.env().clone(), data.telescope);
+        let (binders, _, _) = self.open_binders(&telescope)?;
         Ok(binders
             .into_iter()
             .map(|(_, _, presence)| presence)
@@ -5801,7 +5890,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// and a value in tail position leaves the loop.
     fn lower_loop(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         id: FixId,
         args: Range<TermId>,
         origin: Origin,
@@ -5813,16 +5902,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .store()
             .fix_data(id)
             .ok_or_else(|| internal(origin, "a loop the store does not hold"))?;
-        let env = *self.scope.env();
-        let binders = self.open_binders(data.telescope, &env, origin)?;
+        let env = self.scope.env().clone();
+        let telescope = Telescope::of_term(env.clone(), data.telescope);
+        let (binders, above, _) = self.open_binders(&telescope)?;
         let presences: Vec<Presence> = binders.iter().map(|(_, _, presence)| *presence).collect();
-        let depth = self.scope.depth();
-        let above = Lvl(depth.0.saturating_add(count(binders.len())));
+        let here = self.scope.cx().clone();
         let result = if tail == Tail::No {
             let terms = self.cx.store().terms(args).to_vec();
             let values = self.values_here(&terms, origin)?;
-            let result = eval(self.cx, &env.extend(self.cx.region(), values), data.result)
-                .map_err(|error| core_error(origin, error))?;
+            let result = eval(self.cx, &env.extend(&values), data.result).at(origin)?;
             Some(result)
         } else {
             None
@@ -5834,17 +5922,17 @@ impl<'a, 'r> Lowering<'a, 'r> {
         for (ty, _, presence) in &binders {
             let before: usize = states.iter().map(Vec::len).sum();
             if *presence == Presence::Leaves {
-                let found = self.outs_of(w.leaves, above, ty, origin)?;
+                let found = self.outs_of(w.leaves, &above, ty, origin)?;
                 held.extend(found.into_iter().map(|(place, lay)| (before + place, lay)));
             }
             states.push(if *presence == Presence::Leaves {
-                self.leaves_of(w.leaves, above, ty, origin)?
+                self.leaves_of(w.leaves, &above, ty, origin)?
             } else {
                 Vec::new()
             });
         }
         let join = match result {
-            Some(result) => Some(self.leaves_of(w.leaves, depth, &result, origin)?),
+            Some(result) => Some(self.leaves_of(w.leaves, &here, &result, origin)?),
             None => None,
         };
         let first = self.lower_args(w, args, &presences, origin, rec)?;
@@ -5882,7 +5970,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
         for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
-            let level = self.scope.bind(*ty, *mark, *presence);
+            let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
@@ -5918,147 +6006,96 @@ impl<'a, 'r> Lowering<'a, 'r> {
 
     // ---- helpers -------------------------------------------------------------------
 
-    /// The binders of a telescope written in `env`, opened over the levels
-    /// they take next in the scope, each with what it is at runtime by the
-    /// class of its type, asked above them all: the parameters of a lambda or
-    /// a local function, and the states of a loop (`lang.md` 2.14).
-    fn open_binders(
-        &mut self,
-        telescope: lus_term::ids::TelescopeId,
-        env: &Env<'r>,
-        origin: Origin,
-    ) -> Result<Vec<(Value<'r>, Mark, Presence)>, LowerError> {
-        let binders = self
-            .cx
-            .store()
-            .telescope(telescope)
-            .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
-            .to_vec();
-        let depth = self.scope.depth();
-        let mut env = *env;
-        let mut types = Vec::with_capacity(binders.len());
-        for (place, binder) in binders.iter().enumerate() {
-            let ty = eval(self.cx, &env, binder.ty).map_err(|error| core_error(origin, error))?;
-            let ty = force(self.cx, ty).map_err(|error| core_error(origin, error))?;
-            types.push(ty);
-            env = env.push(
-                self.cx.region(),
-                Value::var(Lvl(depth.0.saturating_add(count(place)))),
-            );
-        }
-        let mut out = Vec::with_capacity(binders.len());
-        for (binder, ty) in binders.iter().zip(types.iter()) {
-            // The class is asked above every binder, so the variables of the
-            // later ones are read as the types they have.
-            let (class, found) = presence(
-                self.cx,
-                self.levels,
-                self.scope.locals(),
-                &types,
-                binder.written,
-                ty,
-            )?;
-            out.push((*ty, mark_of(class), found));
-        }
-        Ok(out)
+    /// The binders of a telescope, opened over the levels they take next in
+    /// the scope, each with what it is at runtime by the class of its type,
+    /// asked above them all: the parameters of a lambda or a local function,
+    /// and the states of a loop (`lang.md` 2.14). Beside them, the context
+    /// of the scope with the binders, and the variable of each.
+    fn open_binders(&mut self, telescope: &Telescope) -> Result<Opened, LowerError> {
+        let cx = self.scope.cx().clone();
+        let (fields, inner) = opened_fields(self.cx, &cx, telescope)?;
+        let fresh = fields.iter().map(|field| Value::var(field.level)).collect();
+        let binders = fields
+            .into_iter()
+            .map(|field| (field.ty, field.mark, field.presence))
+            .collect();
+        Ok((binders, inner, fresh))
     }
 
     /// The function type of a local function, in the scope where it is
     /// written: what its name has in its own body.
-    fn fix_type(&mut self, id: FixId, origin: Origin) -> Result<Value<'r>, LowerError> {
-        let term = match self.self_types.get(&id) {
-            Some(term) => *term,
-            None => {
-                let data =
-                    self.cx.store().fix_data(id).ok_or_else(|| {
-                        internal(origin, "a local function the store does not hold")
-                    })?;
-                let term = self.cx.store_mut().add(
-                    Term::Pi(data.telescope, data.result, PiClass::Computed),
-                    Origin::CHECKER,
-                );
-                self.self_types.insert(id, term);
-                term
-            }
-        };
-        let value = self.value_here(term, origin)?;
-        force(self.cx, value).map_err(|error| core_error(origin, error))
+    fn fix_type(&mut self, id: FixId, origin: Origin) -> Result<Value, LowerError> {
+        let cx = self.scope.cx().clone();
+        let ty = lus_kernel::typing::self_type(self.cx, &cx, id, origin).at(origin)?;
+        whnf(self.cx, &ty).at(origin)
     }
 
-    /// The leaves of the variable at a level: those of its type.
+    /// The leaves of the variable at a level: those of its type, which
+    /// stands in `cx`.
     fn level_leaves(
         &mut self,
-        leaves: &mut Leaves<'r>,
+        leaves: &mut Leaves,
         level: Lvl,
-        depth: Lvl,
+        cx: &Context,
         origin: Origin,
     ) -> Result<Vec<Ty>, LowerError> {
-        let ty = self
-            .scope
-            .locals()
-            .ty(level)
-            .cloned()
+        let ty = cx
+            .at_level(level)
+            .map(|local| local.ty.clone())
             .ok_or_else(|| internal(origin, "a variable past its scope"))?;
-        self.leaves_of(leaves, depth, &ty, origin)
+        self.leaves_of(leaves, cx, &ty, origin)
     }
 
-    /// The leaves of a type standing in the scope and then under variables
-    /// up to `depth`, each variable of class `ghost` of the scope read as the
-    /// closed type of that class (`types.rs`).
+    /// The leaves of a type standing in `cx`, a context of the scope or past
+    /// it, each variable of class `ghost` of the scope read as the closed
+    /// type of that class (`types.rs`).
     fn leaves_of(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Vec<Ty>, LowerError> {
-        let ty = self.close_erased(depth, ty, origin)?;
-        self.leaves_raw(leaves, depth, &ty, origin)
+        let ty = self.close_erased(cx, ty)?;
+        self.leaves_raw(leaves, cx, &ty, origin)
     }
 
-    /// A type of the scope with each of its variables of class `ghost` replaced
-    /// by the closed type of that class, which is what a layout reads.
-    fn close_erased(
-        &mut self,
-        depth: Lvl,
-        ty: &Value<'r>,
-        origin: Origin,
-    ) -> Result<Value<'r>, LowerError> {
-        self.instances
-            .keys_mut()
-            .close_erased(self.cx, self.levels, self.scope.locals(), depth, ty)
-            .map_err(|error| core_error(origin, error))
+    /// A type standing in `cx` with each of its variables of class `ghost`
+    /// replaced by the closed type of that class, which is what a layout
+    /// reads.
+    fn close_erased(&mut self, cx: &Context, ty: &Value) -> Result<Value, LowerError> {
+        self.instances.keys_mut().close_erased(self.cx, cx, ty)
     }
 
-    /// The leaves of a type standing under `depth` variables, as it is: one
-    /// of a scope other than the walk's.
+    /// The leaves of a type standing in `cx`, as it is: one of a scope other
+    /// than the walk's.
     fn leaves_raw(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Vec<Ty>, LowerError> {
         leaves
-            .leaves_of(self.cx, self.levels, self.names, depth, ty)
-            .map_err(|error| self.leaf_error(error, origin, depth, ty))
+            .leaves_of(self.cx, self.names, cx, ty)
+            .map_err(|error| self.leaf_error(error, origin, cx, ty))
     }
 
-    /// The leaves of a value of a type standing under `depth` variables, as
-    /// it is, that are the address of an array held in memory, each with the
-    /// layout of the array (`lang.md` 5).
+    /// The leaves of a value of a type standing in `cx`, as it is, that are
+    /// the address of an array held in memory, each with the layout of the
+    /// array (`lang.md` 5).
     fn outs_raw(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Outs, LowerError> {
-        let held = self.held_raw(leaves, depth, ty, origin)?;
+        let held = self.held_raw(leaves, cx, ty, origin)?;
         if !held.contains(&true) {
             return Ok(Vec::new());
         }
-        let lay = self.lay_here(leaves, depth, ty, origin)?;
+        let lay = self.lay_here(leaves, cx, ty, origin)?;
         let paths = memory::leaf_paths(leaves, &lay, origin)?;
         if paths.len() != held.len() {
             return Err(internal(
@@ -6073,16 +6110,16 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .collect())
     }
 
-    /// The same of a type of the scope, under variables up to `depth`.
+    /// The same of a type of the scope, standing in `cx`.
     fn outs_of(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Outs, LowerError> {
-        let ty = self.close_erased(depth, ty, origin)?;
-        self.outs_raw(leaves, depth, &ty, origin)
+        let ty = self.close_erased(cx, ty)?;
+        self.outs_raw(leaves, cx, &ty, origin)
     }
 
     /// Binds the slots the caller passed for the held arrays of the result,
@@ -6090,7 +6127,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// writes them.
     fn take_outs(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         outs: &Outs,
         values: &[ValueId],
         origin: Origin,
@@ -6117,7 +6154,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// slot of this frame: the callee may write that slot (`lang.md` 5).
     fn owned_slots(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         leaves: &[ValueId],
         slots: &[(usize, Lay)],
         origin: Origin,
@@ -6141,7 +6178,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// the states written into their slots and left out.
     fn write_states(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         flat: &[ValueId],
         slots: &[(usize, ValueId, Lay)],
         origin: Origin,
@@ -6162,7 +6199,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     }
 
     /// Declares `memcpy` for the function.
-    fn ready_memcpy(&mut self, w: &mut Walk<'_, 'r>, origin: Origin) -> Result<(), LowerError> {
+    fn ready_memcpy(&mut self, w: &mut Walk<'_>, origin: Origin) -> Result<(), LowerError> {
         if w.copy.is_none() {
             w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
         }
@@ -6174,7 +6211,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// tail call the slot this function was given for the same place.
     fn out_slots(
         &mut self,
-        w: &mut Walk<'_, 'r>,
+        w: &mut Walk<'_>,
         outs: &Outs,
         tail_call: bool,
         origin: Origin,
@@ -6196,46 +6233,47 @@ impl<'a, 'r> Lowering<'a, 'r> {
         Ok(passed)
     }
 
-    /// Which leaves of a type standing under `depth` variables, as it is, are
-    /// the address of an array held in memory (`lang.md` 5).
+    /// Which leaves of a type standing in `cx`, as it is, are the address of
+    /// an array held in memory (`lang.md` 5).
     fn held_raw(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<Vec<bool>, LowerError> {
         leaves
-            .held_leaves(self.cx, self.levels, self.names, depth, ty)
-            .map_err(|error| self.leaf_error(error, origin, depth, ty))
+            .held_leaves(self.cx, self.names, cx, ty)
+            .map_err(|error| self.leaf_error(error, origin, cx, ty))
     }
 
-    /// Whether a value of a type of the scope, under variables up to
-    /// `depth`, holds an array held in memory (`lang.md` 5).
+    /// Whether a value of a type standing in `cx` holds an array held in
+    /// memory (`lang.md` 5).
     fn holds_held(
         &mut self,
-        leaves: &mut Leaves<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        leaves: &mut Leaves,
+        cx: &Context,
+        ty: &Value,
         origin: Origin,
     ) -> Result<bool, LowerError> {
-        let ty = self.close_erased(depth, ty, origin)?;
-        Ok(self.held_raw(leaves, depth, &ty, origin)?.contains(&true))
+        let ty = self.close_erased(cx, ty)?;
+        Ok(self.held_raw(leaves, cx, &ty, origin)?.contains(&true))
     }
 
-    /// The error of the table of leaves about a type: LUS6002 when the type
-    /// has no layout, LUS9002 at the limit, and a defect otherwise.
+    /// The error of the table of leaves about a type standing in `cx`:
+    /// LUS6002 when the type has no layout, LUS9002 at the limit, and a
+    /// defect otherwise.
     fn leaf_error(
         &mut self,
         error: LeafError,
         origin: Origin,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> LowerError {
         match error {
             LeafError::NoLayout(why) => {
-                let scope = self.scope_names(depth);
-                no_layout(self.cx, (depth, &scope), origin, ty, why)
+                let scope = self.scope_names(cx.depth());
+                no_layout(self.cx, self.names, &scope, origin, ty, why)
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
             // An array or a record past the leaves a value lists is held in
@@ -6244,6 +6282,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 origin,
                 "a value of more leaves than a value lists that is not held in memory",
             ),
+            LeafError::Refused(refusal) => super::judge::refused(origin, &refusal),
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
@@ -6257,38 +6296,38 @@ impl<'a, 'r> Lowering<'a, 'r> {
         by_level(&self.binder_names, depth)
     }
 
-    /// The type of a term in the scope, forced.
-    fn type_here(&mut self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
-        let mut locals = self.scope.locals().clone();
-        let ty = type_of_at(self.cx, self.levels, &mut locals, term, 0)
-            .map_err(|error| core_error(origin, error))?;
-        force(self.cx, ty).map_err(|error| core_error(origin, error))
+    /// The type of a term in the scope, in weak head normal form.
+    fn type_here(&mut self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+        let cx = self.scope.cx().clone();
+        let ty = lus_kernel::typing::checked_type(self.cx, &cx, term).at(origin)?;
+        whnf(self.cx, &ty).at(origin)
     }
 
     /// The value of a term in the scope.
-    fn value_here(&self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
-        eval(self.cx, self.scope.env(), term).map_err(|error| core_error(origin, error))
+    fn value_here(&mut self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+        let env = self.scope.env().clone();
+        eval(self.cx, &env, term).at(origin)
     }
 
-    fn values_here(&self, terms: &[TermId], origin: Origin) -> Result<Vec<Value<'r>>, LowerError> {
+    fn values_here(&mut self, terms: &[TermId], origin: Origin) -> Result<Vec<Value>, LowerError> {
         terms
             .iter()
             .map(|term| self.value_here(*term, origin))
             .collect()
     }
 
-    fn eval_closed(&self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
-        let value =
-            eval(self.cx, &Env::empty(), term).map_err(|error| core_error(origin, error))?;
-        force(self.cx, value).map_err(|error| core_error(origin, error))
+    fn eval_closed(&mut self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+        let value = eval(self.cx, &Env::new(), term).at(origin)?;
+        whnf(self.cx, &value).at(origin)
     }
 
-    /// The function type of a global, when it has one, and its type.
+    /// The binders of the function type of a global, when it has one, and
+    /// its type.
     fn global_pi(
-        &self,
+        &mut self,
         global: GlobalId,
         origin: Origin,
-    ) -> Result<(Option<Closure<'r>>, Value<'r>), LowerError> {
+    ) -> Result<(Option<Telescope>, Value), LowerError> {
         let ty = self
             .cx
             .signature()
@@ -6296,8 +6335,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .map(|decl| decl.ty)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let value = self.eval_closed(ty, origin)?;
-        match &value {
-            Value::Pi(pi, _) => Ok((Some(*pi), value)),
+        match value.kind() {
+            ValueKind::Pi(telescope, _, _) => Ok((Some(telescope.clone()), value.clone())),
             _ => Ok((None, value)),
         }
     }
@@ -6310,9 +6349,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
 
     /// True when the type of a global is written `tracked function`
     /// (`lang.md` 2.5).
-    fn tracked_function(&self, global: GlobalId, origin: Origin) -> Result<bool, LowerError> {
+    fn tracked_function(&mut self, global: GlobalId, origin: Origin) -> Result<bool, LowerError> {
         let (_, ty) = self.global_pi(global, origin)?;
-        Ok(matches!(ty, Value::Pi(_, PiClass::Tracked)))
+        Ok(matches!(ty.kind(), ValueKind::Pi(_, _, PiClass::Tracked)))
     }
 
     fn origin(&self, term: TermId) -> Origin {
@@ -6341,7 +6380,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
 /// (`lang.md` 5). A mention of a re-export is a mention of what it names, so
 /// it gets no function of its own and no call. A chain longer than the walk
 /// goes is left where it stops, which only a malformed signature can make.
-fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
+fn alias_target<'r>(cx: &Judge<'r>, global: GlobalId) -> GlobalId {
     let mut at = global;
     for _ in 0..MAX_DEPTH {
         let Some(decl) = cx.signature().global(at) else {
@@ -6360,7 +6399,7 @@ fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
 
 /// The definition one step along the aliases of `global`: the global its
 /// value names, or `global` itself when its value is anything else.
-fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
+fn alias_target_once<'r>(cx: &Judge<'r>, global: GlobalId) -> GlobalId {
     let Some(decl) = cx.signature().global(global) else {
         return global;
     };
@@ -6384,7 +6423,7 @@ fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
 /// # Cost
 ///
 /// One read of each field of the two tuples.
-fn gives_back<'r>(cx: &Cx<'r>, bound: TermId, body: TermId) -> bool {
+fn gives_back<'r>(cx: &Judge<'r>, bound: TermId, body: TermId) -> bool {
     let store = cx.store();
     let (asked, fields) = match store.term(body) {
         Some(Term::Var(Ix(0))) => return true,
@@ -6424,7 +6463,7 @@ fn gives_back<'r>(cx: &Cx<'r>, bound: TermId, body: TermId) -> bool {
 /// The number of the field of the innermost binding a term gives: that
 /// field, or a cast of it (`cast` of the prelude, whose fifth argument is
 /// the value).
-fn field_of_bound<'r>(cx: &Cx<'r>, cast: Option<GlobalId>, term: TermId) -> Option<usize> {
+fn field_of_bound<'r>(cx: &Judge<'r>, cast: Option<GlobalId>, term: TermId) -> Option<usize> {
     let store = cx.store();
     match store.term(term)? {
         Term::Proj(base, number, _) if store.term(base) == Some(Term::Var(Ix(0))) => {
@@ -6681,8 +6720,8 @@ fn cells_of(
 
 /// Binds the slot the caller owns of each held array of each binder, from
 /// the leaves each binder was bound to.
-fn take_owned<'r>(
-    w: &mut Walk<'_, 'r>,
+fn take_owned(
+    w: &mut Walk<'_>,
     owned: &[Outs],
     bound: &[Option<Vec<ValueId>>],
     origin: Origin,

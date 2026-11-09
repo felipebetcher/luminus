@@ -322,7 +322,10 @@ declared `ghost`. A function is erased, is tracked, or runs:
   is.
 
 A definition that may not end runs, whatever its result, and so does a
-binding whose value may not end, whatever its class (section 2.8).
+binding whose value may not end, whatever its class (section 2.8). Its
+result does not erase it, so `ghost function` on it says something: it is
+erased, and what may not end in its body stands in an erased position, an
+error (LUS5003).
 
 An erased function is mentioned in erased positions only. A mention in a
 position that runs or is tracked is reported at the mention (LUS4002).
@@ -6635,11 +6638,17 @@ the first of these that holds:
    order, and takes the first one that goes down at every self call:
    `truncated_difference(natural(b), natural(a))` for each test `a < b` in the body with a side that
    leaves; `natural(x)` for each state or parameter of an unsigned type; `x`
-   for each `Natural` one; `length(x)` for each `List` one. When none does,
-   it finds an order of them, the first counting most: at each self call
-   one measure of the order goes down, and each one before it stays, the
-   same value at the call by computation. Such an order exists, or this step
-   fails; which one the checker finds changes nothing. The fuel is then
+   for each `Natural` one; `length(x)` for each `List` one; `nodes(x)` for
+   each one of another inductive type. When none does, it finds an order
+   of them, the first counting most: at each self call one measure of the
+   order goes down, and each one before it stays, the same value at the
+   call by computation. Such an order exists, or this step fails; which one
+   the checker finds changes nothing. `nodes` of the prelude is the number
+   of constructors a value is made of: one for its constructor and the
+   nodes of each of its fields, and `n + 1` for a closed number `n`, which
+   the checker computes on a constructor. A piece of a value has fewer
+   nodes than the value, so a parameter that goes down structurally goes
+   down in `nodes`, and stands at any place of an order. The fuel is then
    made by the translation below. The list is finite and each check is
    decided, so this is a hole like any other. A candidate whose decrease a
    limit of the checker kept from being decided is not ruled out (section
@@ -7155,9 +7164,32 @@ checker's memory, and a read or a write through it reaches that place. An
 allocation there never fails: one past the bound of the memory cuts the
 evaluation short (LUS9005). A cell ends where the program ends it, the cell of
 a local at the `}` of its scope and an allocation at its `deallocate`, and what it
-held no longer counts against the bound. A cell there holds a value, not
-bytes: `retype`, and every view of a cell as its bytes, which is one, have no
-equation there, and a `constant` that reaches one is stuck at it.
+held no longer counts against the bound. A cell there holds a value until
+a view at another type reads it. `retype` there is an address: the same
+place at the other type. A view at a byte array, `bytes_of`, turns the place
+into its bytes, those `to_bytes` of `bytes.lus` gives of its value (section
+3.5), and the value is kept beside them while no byte is written. An
+address there is its eight pieces, `piece(at, k)`. A read through a view
+reads the bytes back: at the type of the place, the value they were made
+from while no byte was written; at a byte array, the bytes; and at any
+other type by its layout (section 5): an integer from its bytes, the lowest
+first, where each is a `number`; a `Byte`; an address from the eight pieces
+of one address, in order; an array element by element; a record field by
+field at its offsets, a field with no bytes as a name; and a type of
+several constructors by the number of its tag, or by its niche, where a
+number in the niche is the constructor it stands for and the pieces of an
+address are the one held. A field or an element of a view is the range of
+the bytes its layout gives, so `value_at(T = Halves, raw).low` reads the
+bytes of `low`. A step into bytes a write changed, other than a view, reads
+them back the same way first. A byte that holds nothing where one is read,
+and a piece where a number is read, are stuck there, and so is a function's
+code address or a type with no layout. A write through a view puts the bytes
+of the value written in place of those of the place it names, and a write
+at the type of the place puts a value there again. `number(n)` of a literal is a value form there, and
+`value(number(n))` is `n`. `freeze_bytes` gives the numbers of bytes that
+are numbers: a byte that nothing defined becomes some number the checker
+does not know, and the number of a piece is the number of an address, so
+either is stuck there.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
 the checker's `malloc`, and `memory.close_checker_heap` takes it back
 (section 4.2). Tokens
@@ -8324,6 +8356,18 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - A call of `bitwise` is read as it is written, and is not computed: it is
   the atom that 3.1 reads it as. Two of them are equal when their arguments
   are.
+- A refutation, a goal `Not(Equal(a, b))` or `Empty`, that the above does
+  not decide and that waits on a `match` stuck on a value `s` of a `type`
+  with no index is decided by cases: the checker writes `match s` with one
+  branch for each constructor, each with the fields of its constructor and
+  `Equal(s, .C(fields))`. In each branch the goal and the hypotheses that
+  wait on `s` are stated with `s` that constructor, so the `match` reduces,
+  and the branch is decided by the constructors as above, or by another
+  such split. So `rule(any) != .Held` of a rule that is a `match` on
+  `any == 0` holds where no branch of it is `.Held`. The compiler splits at
+  most 8 times for one goal, a limit of the compiler and not of the
+  language. An equality waits on a `match` as an atom does, and is not
+  split.
 
 A contradiction decides goals and nothing else. A branch whose hypotheses
 are contradictory still gives a value of its type, and the program writes
@@ -12730,7 +12774,7 @@ public external read_modify_write: function (
     before: View = _,
     released: View,
     open: rule(value) == .Open,
-    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held,
+    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held = _,
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: Cell(at, id, rule, value, w) = _,
     seen: Seen(at, id, part) = _,
@@ -12784,13 +12828,13 @@ public external read_modify_write: function (
   `.Sum` that the sum fits, as `+` does (section 2.12), and at `.Difference` that
   the state is at least `by`, as `-` does; an or and an and always fit. `read_modify_write_value` and `ReadModifyWriteFits` are
   each a `match` on `operation`, so at a call each is its branch.
-- `count_rule_is_never_held` is a fact of the rule, and it is erased. The checker does not
-  refute an equation between phases (section 3.2), so a call gives it by
-  name: a lemma of the module of the rule, proved by a `match` on what the
-  rule decides, with no case where the phase is not `.Held`. `count_rule_is_never_held` of
-  `arc.lus` is one. A rule with a `.Held` value has no such lemma, so an add
-  on the flag of a mutex is refused: LUS3002 at a call that leaves
-  `count_rule_is_never_held` out.
+- `count_rule_is_never_held` is a fact of the rule, and it is erased. A call leaves it
+  out: the checker refutes the equation by a split on what the rule
+  decides, and each case is a phase that is not `.Held` (section 3.2). The
+  count of `arc.lus` is one. A rule that decides through a call 3.2 does not
+  unfold to a `match` takes a lemma by name. A rule with a `.Held` value
+  has no proof, so an add on the flag of a mutex is refused: LUS3002 at
+  the call.
 - The view of the write of a compare and exchange, of an add and of a
   subtract is above the view of the write that it read, at every order:
   `above`. A store does not read, and gives no such fact.
@@ -15184,7 +15228,7 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the form of `congruence` that the checker writes, `congruence_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`, `natural_first_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the form of `congruence` that the checker writes, `congruence_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `nodes`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`, `natural_first_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
 | `fixed_integers.lus` | `Sign`, `Width`, `bits`, and `FixedInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `FixedIntegerLess`, `FixedIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externals that the operators stand for, `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.fixed_integers`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer` and `remainder_of_fixed_integer` (section 4.7) |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
@@ -15679,7 +15723,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2026 | a catch-all that covers one constructor | A warning, and the branch is taken as written. The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `constant` | A warning; unfixed, the computation runs where it stands. The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
-| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
+| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `to_bytes`, which the checker reads as it is written and does not run", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
 | LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `constant T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `linear` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `free` whose type is no `Pointer(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mutable x = e`". There is no shadowing (section 2.7). |

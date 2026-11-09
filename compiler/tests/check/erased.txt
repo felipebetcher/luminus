@@ -148,6 +148,7 @@ std/prelude.lus
   remainder: not erased
   depth: erased
   Accessible: erased
+  nodes: erased
   every_natural_below_is_accessible: erased
   every_natural_is_accessible: erased
   Lexicographic: erased

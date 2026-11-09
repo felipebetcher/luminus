@@ -4322,6 +4322,9 @@ enum Rule {
     Below,
     Half,
     Pow2,
+    /// The number of constructors a value is made of, a measure of any
+    /// inductive value (`lang.md` 2.14).
+    Nodes,
     /// The length and the contents of an array.
     Length,
     ContentAt,
@@ -4335,6 +4338,8 @@ enum Rule {
     BitsOf,
     /// A lane of a vector of `simd.lus`.
     Lane,
+    /// `value(number(n))` of `bytes.lus` is `n`.
+    ByteValue,
     /// Any other extern the checker computes on literals.
     Machine(Computed),
 }
@@ -4367,9 +4372,11 @@ impl Rule {
             Known::PreludeHalf => Rule::Half,
             Known::PreludePowerOfTwo => Rule::Pow2,
             Known::PreludeLength => Rule::Length,
+            Known::PreludeNodes => Rule::Nodes,
             Known::PreludeContentAt => Rule::ContentAt,
             Known::PreludeContents => Rule::Contents,
             Known::BytesLowByte => Rule::LowByte,
+            Known::BytesValue => Rule::ByteValue,
             Known::FixedIntegersNatural => Rule::MachineNat,
             Known::FixedIntegersInteger => Rule::MachineInt,
             Known::FloatsBitsOf => Rule::BitsOf,
@@ -4463,6 +4470,94 @@ fn common_offset<'r>(
     };
     let args = cx.region().run(vec![left, right]);
     apply_at(cx, order, args, depth.saturating_add(1)).map(Some)
+}
+
+/// `nodes(T, value)` where the value is a constructor or a closed number:
+/// one for the constructor, and the nodes of each of its fields, each read at
+/// the type the constructor gives it; a closed number `n` is `n + 1`, as
+/// many `.Successor` over a `.Zero` (`lang.md` 2.14). What is closed is
+/// added in binary, and what is not is left as calls, so a piece `y` of `x`
+/// reads `nodes(x)` as `k + nodes(y) + ...`, which 3.1 reads as a sum.
+/// `None` for a value that is neither: the call stays.
+///
+/// # Cost
+///
+/// One force of the value, and for a constructor one evaluation of the
+/// type of each field and one force of the nodes of each, down to what is
+/// not a constructor: linear in the constructors the value is made of.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::nodes_rule` checks this again: the nodes of a
+/// constructor (`lang.md` 2.14).
+fn nodes_of<'r>(
+    cx: &Cx<'r>,
+    (id, levels): (GlobalId, Levels<'r>),
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    let (ctor, args, ctor_levels) = match force_at(cx, value, depth)? {
+        Value::Nat(number) => {
+            return Ok(Some(Value::Nat(
+                cx.region()
+                    .nat(nat::add(number.get(), &BigUint::from(1u32))),
+            )));
+        }
+        Value::Ctor(ctor, args, ctor_levels) => (ctor, args, ctor_levels),
+        _ => return Ok(None),
+    };
+    let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
+    let owner = cx
+        .signature
+        .type_con(decl.type_con)
+        .ok_or(CoreError::BadId)?;
+    let params = cx.store.telescope_len(owner.own_params) as usize;
+    let binders = cx
+        .store
+        .telescope(decl.own_fields)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if args.len() != params.saturating_add(binders.len()) {
+        return Ok(None);
+    }
+    let fields = &args[params..];
+    let at_params = former_env(cx, decl.type_con, ctor_levels)
+        .extend(cx.region(), args[..params].iter().cloned());
+    let nodes = match levels.is_empty() {
+        true => crate::make::global_value(cx, id)?,
+        false => global_value(cx, id, levels)?,
+    };
+    let mut closed = BigUint::from(1u32);
+    let mut open: Vec<Value<'r>> = Vec::new();
+    for (place, field) in fields.iter().enumerate() {
+        let ty = eval_at(
+            cx,
+            &at_params.extend(cx.region(), fields[..place].iter().cloned()),
+            binders[place].ty,
+            next,
+        )?;
+        let call = apply_at(cx, nodes, cx.region().run(vec![ty, *field]), next)?;
+        match force_at(cx, call, next)? {
+            Value::Nat(number) => closed = nat::add(&closed, number.get()),
+            _ => open.push(call),
+        }
+    }
+    let Some(add) = cx.signature.builtins().global(Known::PreludeNaturalSum) else {
+        return Err(CoreError::BadId);
+    };
+    let sum = crate::make::global_value(cx, add)?;
+    let mut rest: Option<Value<'r>> = None;
+    for part in open.into_iter().rev() {
+        rest = Some(match rest {
+            None => part,
+            Some(after) => apply_at(cx, sum, cx.region().run(vec![part, after]), next)?,
+        });
+    }
+    with_offset(cx, rest, &closed, next).map(Some)
 }
 
 /// What a number is past its closed offset, and the offset: `x` and `k` for
@@ -4638,6 +4733,22 @@ fn rule_call<'r>(
             };
             crate::layout::rep(cx, of, value, depth)
         }
+        // The number of a byte that is a number (`lang.md` 3.5): a piece of
+        // an address has no number the checker knows.
+        Rule::ByteValue => {
+            let [byte] = args else {
+                return Ok(None);
+            };
+            let number = cx.signature().builtins().global(Known::BytesNumber);
+            let forced = force_at(cx, *byte, depth)?;
+            match forced.global_spine() {
+                Some((head, [Elim::App(inner)])) if Some(head) == number && inner.len() == 1 => {
+                    let digit = force_at(cx, inner[0], depth)?;
+                    Ok(digit.as_integer().map(|_| digit))
+                }
+                _ => Ok(None),
+            }
+        }
         Rule::Add => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right)))))
         }
@@ -4717,6 +4828,12 @@ fn rule_call<'r>(
         // A repeat of a closed count, and writes at closed indices over one,
         // are kept as the calls, and `length`, `content_at` and `contents` read
         // them as their bodies would, without one cell (`lang.md` 2.11).
+        Rule::Nodes => {
+            let [_, value] = args else {
+                return Ok(None);
+            };
+            nodes_of(cx, (id, levels), *value, depth)
+        }
         Rule::Length => {
             let [_, items] = args else {
                 return Ok(None);

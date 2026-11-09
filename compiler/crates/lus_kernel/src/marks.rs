@@ -2126,7 +2126,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // that is, so there is nothing to tell apart.
             Class::One | Class::Many => {
                 fitting.len() <= 1
-                    || size::built_alone(self.kernel, &scope.typing, &ty)?
+                    || size::built_alone(self.kernel, &scope.typing, &ty)?.is_some()
                     || !(size::no_byte(self.kernel, &scope.typing, &ty)?
                         || size::untagged(self.kernel, scope.depth(), &ty)?)
             }

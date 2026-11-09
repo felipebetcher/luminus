@@ -32,6 +32,7 @@ pub mod formation;
 pub mod forms;
 pub mod fx;
 pub mod held;
+mod instances;
 pub mod integers;
 pub mod level;
 mod linear;
@@ -295,6 +296,15 @@ pub enum Why {
     /// not fixed by the indices of the constructor's result, and is not of
     /// an objective type (rule 4 of `lang.md` 1.3, LUS2047).
     ClaimField,
+    /// An instance that gives binders of a definition types of class
+    /// `ghost` erases a read of its body, a value handed to an extern or a
+    /// `match` of two arms, that no set the checker wrote of the definition
+    /// covers (`lang.md` section 5).
+    Held,
+    /// A call gives the binders of a set of its callee types of class
+    /// `ghost` whatever the caller is given: it erases a read of the callee
+    /// at every instance (`lang.md` section 5, LUS6008).
+    ErasedAtInstance,
 }
 
 /// Whom a refusal blames, which decides what the writer is shown
@@ -372,7 +382,9 @@ impl Why {
             | Why::Hidden
             | Why::Tagged
             | Why::Claim
-            | Why::ClaimField => Blame::Checker,
+            | Why::ClaimField
+            | Why::Held => Blame::Checker,
+            Why::ErasedAtInstance => Blame::Rule(CheckCode::ErasedAtInstance),
         }
     }
 }
@@ -459,6 +471,12 @@ impl fmt::Display for Why {
             }
             Why::Claim => "data is taken out of a proof, where only a claim may be",
             Why::ClaimField => "a field of a proposition is not objective",
+            Why::Held => {
+                "an instance erases what the body reads, and no set the checker wrote says so"
+            }
+            Why::ErasedAtInstance => {
+                "a call gives types of class `ghost` that erase what its callee reads"
+            }
         };
         out.write_str(text)
     }
@@ -541,6 +559,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// orders of the atomic instructions are judged at each instance they
     /// reach (`lang.md` 2.15, 4.10).
     pub(crate) key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
+    /// The reads where code runs that typing met of each global of the
+    /// part at hand: the calls of an extern or of a definition with sets,
+    /// and the `match`es of two arms (`lang.md` section 5).
+    pub(crate) held_reads: BTreeMap<GlobalId, Vec<instances::Read>>,
     /// The globals typing ran over in this run, whose calls with keys are
     /// in `key_calls`.
     pub(crate) typed: BTreeSet<GlobalId>,
@@ -805,6 +827,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             term_reads: kept.term_reads,
             depends: BTreeSet::new(),
             typed_here: BTreeSet::new(),
+            held_reads: BTreeMap::new(),
         };
         kernel.find_lemmas();
         kernel
@@ -1629,6 +1652,7 @@ fn check_rest<S: Terms>(
         objective::check_former_objective(kernel, type_con)?;
     }
     alias::check_alias(kernel, cycles, id)?;
+    instances::check_instances(kernel, id)?;
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
@@ -1980,6 +2004,8 @@ mod tests {
             Why::Claim,
             Why::ClaimField,
             Why::Instance,
+            Why::Held,
+            Why::ErasedAtInstance,
         ];
         let mut counted = 0;
         for why in &all {
@@ -2035,10 +2061,12 @@ mod tests {
                 | Why::Tagged
                 | Why::Claim
                 | Why::ClaimField
-                | Why::Instance => 1,
+                | Why::Instance
+                | Why::Held
+                | Why::ErasedAtInstance => 1,
             };
         }
-        assert_eq!(counted, 52);
+        assert_eq!(counted, 54);
         all
     }
 
