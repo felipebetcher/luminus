@@ -2492,6 +2492,16 @@ fn fix_term<'r>(
     // that follows the name.
     let self_level = ctx.depth();
     let below = fuel.as_ref().map(|_| Lvl(self_level.0.saturating_add(1)));
+    // The first function with a fuel a member of a cycle opens is the
+    // member's own: its calls of the other members pass its `below`
+    // (`lang.md` 2.14).
+    if plan.kind == FixKind::Function
+        && below.is_some()
+        && let Some(member) = ctx.member_mut()
+        && member.below.is_none()
+    {
+        member.below = below;
+    }
     ctx.push_self_loop(
         plan.sym,
         plan.name,
@@ -2853,6 +2863,71 @@ fn first_value_of<'r>(
         return Ok((term, *ty));
     }
     Ok((term, found))
+}
+
+/// The decrease the `below` at the level `below` asks for the measure `y`:
+/// the type of its proof, `less(y, x)` with `x` the measure where the fuel
+/// was opened.
+pub(crate) fn decrease_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    below: Lvl,
+    y: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
+    let Some(ty) = ctx
+        .locals()
+        .iter()
+        .find(|local| local.kind.binds() && local.level == below)
+        .map(|local| local.ty)
+    else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Value::Pi(closure, _) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let [_, proof_ty] = binders.as_slice() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let env = closure.env.extend(ctx.cx().region(), [*y]);
+    ctx.eval_in(&env, proof_ty.ty)
+}
+
+/// The fuel a call of another member of a cycle passes, from the `below` at
+/// the level `below`: `below(y, p)`, with `y` the callee's measure at the
+/// arguments, read off `wanted`, the type of the callee's fuel there, and `p`
+/// a hole of the decrease (`lang.md` 2.14).
+pub(crate) fn fuel_for<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    below: Lvl,
+    wanted: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, TermId> {
+    let was = ctx.set_position(Position::Erased);
+    let made: Elab<(TermId, TermId)> = (|ctx: &mut Ctx<'_, 'r>| {
+        let Value::TypeCon(_, params, ..) = ctx.force(wanted)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let Some(measure) = params.get(2).cloned() else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let y = ctx.quote(&measure)?;
+        let goal = decrease_at(ctx, below, &measure)?;
+        let proof = ctx.hole_asked_by(&goal, origin, Some(AskedBy::Measure))?.0;
+        Ok((y, proof))
+    })(ctx);
+    ctx.set_position(was);
+    let (y, proof) = made?;
+    let Some(ix) = below.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let head = ctx.add(Term::Var(ix), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
+    Ok(ctx.add(Term::App(head, range), origin))
 }
 
 /// The fuel a call of the name passes: `below(y, p)`, with `y` the measure of

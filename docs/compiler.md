@@ -504,6 +504,21 @@ again; that attempt's `measure_search::begin` makes the measure over the
 order (`measure::ordered`) and solves its unknown at once. No candidate and
 no order is LUS5005.
 
+A cycle of forward declarations is ordered across runs
+(`cycle_order`, `top::elaborate_all`). After a run, `top::found_cycles` takes
+each cycle the items read off the text, splits it by the mentions of the
+bodies, and asks the structural check of each part. A cycle it refuses is
+elaborated in the next run with each member fuelled and its measure an
+unknown, and each call of another member asks one decrease hole for each of
+the callee's candidates (`cycle_order::member_call`); the end of the member
+fills its table instead of choosing (`measure_search::fill_table`), and the
+statement fails. `Cycles::solve` picks the columns, one candidate of each
+member at each place, and the run after gives each member `name#fuel`,
+declared at its forward declaration (`measure_search::member_function`): the
+members call it with `below(y, p)`, and `define` makes the member's `Fix`
+its body (`cycle_order::lifted_body`). A cycle with no order is elaborated
+once more as written, and the structural check reports it (LUS5001).
+
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
 `Type` and family binders, read with `check::chosen`): an edge at each

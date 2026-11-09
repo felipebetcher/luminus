@@ -837,12 +837,12 @@ fn failure<'r>(
             "a call that leaves out a binder with a default takes the default, a fuel too: write `fuel = fuel.below(p)` where the fuel has to go down",
         );
     }
-    // A measure is inferred for one function or one loop; a cycle of two or
-    // more functions that no order of parameters proves writes its fuel
+    // A cycle of two or more functions that no order of parameters and no
+    // order of the measures the checker tries proves writes its fuel
     // (`lang.md` 2.14).
     if group.members.len() > 1 {
         return error.note(
-            "a cycle of forward declarations writes its fuel: `fuel: Accessible(NaturalLess, m) = every_natural_is_accessible(m)` on each function, and `fuel = fuel.below(p)` at each call inside the cycle",
+            "no order of the measures of lang.md 2.14 goes down at every call of this cycle: write its fuel, `fuel: Accessible(NaturalLess, m) = every_natural_is_accessible(m)` on each function, and `fuel = fuel.below(p)` at each call inside the cycle",
         );
     }
     error.note("write a `fuel` or a `loop`")

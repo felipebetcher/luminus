@@ -1415,6 +1415,11 @@ pub struct Ctx<'s, 'r> {
     orders: BTreeMap<SourceExpr, Vec<u32>>,
     /// Whether the last attempt found an order no attempt before it had.
     new_order: bool,
+    /// What the runs learned of the cycles of forward declarations that no
+    /// parameter proves (`lang.md` 2.14). It holds for the whole run.
+    cycles: crate::cycle_order::Cycles,
+    /// The member of such a cycle the statement being elaborated defines.
+    member: Option<crate::cycle_order::Member>,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1670,6 +1675,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             fuelled: BTreeMap::new(),
             orders: BTreeMap::new(),
             new_order: false,
+            cycles: crate::cycle_order::Cycles::default(),
+            member: None,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1818,6 +1825,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             fuelled: self.fuelled,
             orders: self.orders,
             new_order: self.new_order,
+            cycles: self.cycles,
+            member: self.member,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -6309,6 +6318,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
         self.fuelled.contains_key(&self.written(expr))
+            || self
+                .member
+                .as_ref()
+                .is_some_and(|member| member.value == Some(expr))
     }
 
     /// The order of measures an earlier attempt at the statement found for
@@ -6323,6 +6336,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// `crate::measure_search::begin`.
     pub(crate) fn order_of(&self, expr: ExprId) -> Option<Vec<u32>> {
+        if let Some(member) = self
+            .member
+            .as_ref()
+            .filter(|member| member.value == Some(expr))
+            && member.mode == crate::cycle_order::Mode::Fuel
+        {
+            return self.cycles.orders.get(&member.item).cloned();
+        }
         self.orders.get(&self.written(expr)).cloned()
     }
 
@@ -6347,6 +6368,32 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// `crate::top::attempts_short`.
     pub(crate) fn take_new_order(&mut self) -> bool {
         std::mem::take(&mut self.new_order)
+    }
+
+    /// What the runs learned of the cycles of forward declarations that no
+    /// parameter proves.
+    pub(crate) fn cycles(&self) -> &crate::cycle_order::Cycles {
+        &self.cycles
+    }
+
+    /// The same, to change.
+    pub(crate) fn cycles_mut(&mut self) -> &mut crate::cycle_order::Cycles {
+        &mut self.cycles
+    }
+
+    /// The member of a cycle the statement being elaborated defines.
+    pub(crate) fn member(&self) -> Option<&crate::cycle_order::Member> {
+        self.member.as_ref()
+    }
+
+    /// The same, to change.
+    pub(crate) fn member_mut(&mut self) -> Option<&mut crate::cycle_order::Member> {
+        self.member.as_mut()
+    }
+
+    /// Says which member of a cycle the statement defines, or none.
+    pub(crate) fn set_member(&mut self, member: Option<crate::cycle_order::Member>) {
+        self.member = member;
     }
 
     /// Forgets the orders of the statement that ended.
@@ -6423,6 +6470,19 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The searches of the definition, taken off the context to be run.
     pub fn take_searches(&mut self) -> Vec<Search<'r>> {
         std::mem::take(&mut self.searches)
+    }
+
+    /// How many searches the definition has registered so far: the place
+    /// the next one takes.
+    pub fn searches_len(&self) -> usize {
+        self.searches.len()
+    }
+
+    /// Puts back searches taken off the context that have not run, before
+    /// any registered since.
+    pub(crate) fn put_back_searches(&mut self, searches: Vec<Search<'r>>) {
+        let since = std::mem::replace(&mut self.searches, searches);
+        self.searches.extend(since);
     }
 
     /// Tries the holes of some sites alone and takes back all it did: the
