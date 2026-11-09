@@ -1,0 +1,7 @@
+error[LUS4005]: a read of a cell that is not full: `p.right` is uninit: nothing was written to it
+  --> compiler/tests/elab/fail/a_field_left_uninitialized_is_read_before_it_is_written/main.lus:15:9
+   |
+15 |     x = p.right;   //~ ERROR LUS4005
+   |         ^^^^^^^
+   = path: p.right
+1 error
