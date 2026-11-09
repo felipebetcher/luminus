@@ -325,12 +325,6 @@ codes! {
     INTERNAL_ERROR = 9003, "an error inside the compiler";
     /// A `constant` whose evaluation passed the step limit of the checker.
     CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `constant` was cut short";
-    /// A goal on the content of an array that split on more undecided
-    /// equalities of indices than the checker takes, a request for a token
-    /// whose address is stuck on more scrutinees than it takes, a request
-    /// nested in more builds than it makes, or a fact of two tokens left
-    /// unstated after as many moves as the checker writes for a statement.
-    CONTENT_SPLIT_TOO_OFTEN = 9006, "a goal or a request taken apart or built more than eight times";
 }
 
 /// The numbers of the codes the language no longer has. Each keeps its row
@@ -338,7 +332,7 @@ codes! {
 /// take its number again.
 pub const RETIRED: &[u16] = &[
     6, 1001, 1008, 2004, 2005, 2007, 2050, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014, 4015,
-    4017, 6003, 6007, 6012, 9001, 9004,
+    4017, 6003, 6007, 6012, 9001, 9004, 9006,
 ];
 
 /// The "Error" column of the row of a retired code.
@@ -406,7 +400,6 @@ mod tests {
         assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
         assert_eq!(EXTERN_SYMBOL_HAS_TWO_C_TYPES.to_string(), "LUS6006");
         assert_eq!(KERNEL_REFUSES_A_DEFINITION.to_string(), "LUS7001");
-        assert_eq!(CONTENT_SPLIT_TOO_OFTEN.to_string(), "LUS9006");
     }
 
     #[test]

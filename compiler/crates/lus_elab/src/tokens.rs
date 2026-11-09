@@ -54,9 +54,6 @@ pub(crate) use scope::{
     keep_fact, keep_fields, kept_fact, kept_fields,
 };
 
-/// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
-pub const MAX_BUILDS: u32 = 8;
-
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
@@ -3683,7 +3680,11 @@ fn build<'r>(
         }
         _ => return Ok(Built::No),
     };
-    if request.builds >= MAX_BUILDS {
+    // Each build is charged to the work of the definition (`lang.md` 4.6);
+    // the depth guards the stack of the checker.
+    if request.builds >= lus_term::error::MAX_DEPTH
+        || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+    {
         return Err(built_too_deep(ctx, request));
     }
     let was = ctx.set_builds(request.builds.saturating_add(1));
@@ -4235,7 +4236,7 @@ fn inside_a_token<'r>(
 /// Whether a field of a constructor has the type former a request asks, as
 /// its declaration writes it, or holds a value that has one.
 fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec: u32) -> bool {
-    if rec >= MAX_BUILDS {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
@@ -4294,8 +4295,8 @@ pub fn open<'r>(
     crate::matching::open_token(ctx, (term, &ty, &text), ctor, made.at, expected, body)
 }
 
-/// LUS9006: a request nested in more builds than the checker makes
-/// (`lang.md` 4.6).
+/// LUS9002: a request whose nested builds spent the work the checker gives a
+/// definition (`lang.md` 4.6).
 fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError<'r> {
     let asked = request.ty;
     let ty = asked_text(ctx, &asked);
@@ -4303,15 +4304,14 @@ fn built_too_deep<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError
     let name = &request.name;
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             loc,
             format!(
-                "`{name}`, a `{ty}`, would be the ninth build nested in one request: write the constructor at the call"
+                "`{name}`, a `{ty}`, is built in so many nested builds that they spent the work the checker gives a definition: write the constructor at the call"
             ),
         )
         .with_data("binder", Data::str(name))
-        .with_data("request", Data::str(ty))
-        .with_data("builds", Data::str(MAX_BUILDS.to_string())),
+        .with_data("request", Data::str(ty)),
     )
 }
 

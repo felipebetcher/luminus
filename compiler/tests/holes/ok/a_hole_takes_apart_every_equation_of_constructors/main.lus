@@ -1,7 +1,6 @@
-// A hole takes apart 64 equations between constructors, a limit of the
-// compiler (lang.md 3.2). The goal is true, and the equation that proves it
-// is the 66th: the hole is not decided, with a note that says which limit
-// bit, and no difference shown (lang.md 3.1).
+// A hole takes apart every equation between constructors it reads, each
+// charged to the work of the definition (lang.md 3.2, 4.6): the equation
+// that proves the goal is the 66th, and the hole is decided.
 
 (Natural, Equal, List) = std.prelude;
 
@@ -18,5 +17,5 @@ past_the_steps = function (
     b: u64 = _,
     same: List.Prepend(0, wrap(64, a)) == List.Prepend(0, wrap(64, b)),
 ) -> a == b {
-    _   //~ ERROR LUS9002
+    _
 };

@@ -3680,15 +3680,15 @@ fn split_too_often<'r>(
         let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
         indices.push(format!("{left} = {right}"));
     }
-    let most = lus_decide::contents::MAX_SPLITS;
     let last = indices.last().cloned().unwrap_or_default();
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             ctx.loc(origin),
             format!(
-                "the read needs more than {most} splits on two indices: I do not know whether \
-                 `{last}`; a lemma or a test that decides it removes a split"
+                "the splits of this read on two indices spent the work the checker gives a \
+                 definition: I do not know whether `{last}`; a lemma or a test that decides it \
+                 removes a split"
             ),
         )
         .with_data("goal", Data::str(goal))

@@ -598,6 +598,14 @@ pub struct Inners {
     names: IdMap<(LevelId, LevelId), LevelId>,
 }
 
+/// What one step of a search of the checker charges against the work of a
+/// definition besides the calls it evaluates: a split by case, a split of a
+/// read, a move, a build, an equation of constructors taken apart. It is one
+/// call, so a step that evaluates nothing still spends the budget and a
+/// search ends. Every search of a definition spends this one budget
+/// (`lang.md` 4.6, LUS9002), so none has a count of its own.
+pub const SEARCH_STEP: u64 = 1;
+
 impl<'r> Cx<'r> {
     /// The level the body of a definition names as `level`, read at the
     /// mention that `mark` marks: the same for the same pair (`lang.md` 1.4).
@@ -1578,6 +1586,33 @@ impl<'r> Cx<'r> {
     /// How many more calls are allowed, `u64::MAX` when nothing limits them.
     pub fn work_left(&self) -> u64 {
         self.work.get().unwrap_or(u64::MAX)
+    }
+
+    /// Counts `units` against the work allowed, and is `TooDeep` when not
+    /// that much is left: what a search of the checker charges for each
+    /// step that evaluates nothing, so that every search of a definition
+    /// spends one budget (`lang.md` 4.6, LUS9002).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn charge(&self, units: u64) -> Result<(), CoreError> {
+        match self.work.get() {
+            None => Ok(()),
+            Some(left) if left < units => {
+                self.work.set(Some(0));
+                self.lowest.set(0);
+                Err(CoreError::TooDeep)
+            }
+            Some(left) => {
+                let now = left - units;
+                self.work.set(Some(now));
+                if now < self.lowest.get() {
+                    self.lowest.set(now);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Counts one call against the work allowed, and is `TooDeep` when none

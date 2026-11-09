@@ -8047,9 +8047,10 @@ list carries its decided proof, erased (section 2.10).
 When 3.1 decides neither `Equal(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `truncated_difference`. It holds when both sides hold,
 or give the constructor it needs. Otherwise the error shows the side that fails
-and its counterexample (LUS4008). A goal that needs more than eight such splits
-is refused as a limit of the compiler, not of the language (LUS9006): the error
-shows the goal and each pair of indices that was not decided.
+and its counterexample (LUS4008). Splits that spend the work the checker
+gives a definition are a limit of the compiler, not of the language
+(LUS9002): the error shows the goal and each pair of indices that was not
+decided.
 
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
@@ -8248,10 +8249,10 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - Both hold of what the closure makes equal: where the hypotheses say
   `Equal(e, .Some(a))` and `Equal(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
-  This is read again until it gives no new equation. The compiler takes
-  apart at most 64 equations between constructors for one reading, a limit
-  of the compiler and not of the language: a goal not proved where it bit
-  is LUS9002 with a note, as at a limit of 3.1, and never a difference.
+  This is read again until it gives no new equation. Each equation taken
+  apart spends the work the checker gives a definition, a limit of the
+  compiler and not of the language: a goal not proved where it ran out is
+  LUS9002 with a note, as at a limit of 3.1, and never a difference.
 - Both hold of every `type`, one with an index too: they are how `Equal`
   computes (section 1.5). `Natural` and `Integer` are read by 3.1, which knows
   their constructors as numbers. A function
@@ -10274,9 +10275,9 @@ It is how the result of a function is found (section 2.5), and the kept
 part of a `Trade` (section 4.9). In `push` of `chain.lus` the chain of the
 `Stack` that leaves is written, `nodes = .Prepend`, since `Holds` keeps its
 constructors: its tokens are found, the access that the write left, the
-`Allocation` of the node and the old chain. More than eight builds nested in one
-request is refused as a limit of the compiler, not of the language
-(LUS9006).
+`Allocation` of the node and the old chain. Builds nested so deep that they
+spend the work the checker gives a definition are a limit of the compiler,
+not of the language (LUS9002).
 
 A type whose indices leave several constructors is neither opened nor
 built. The program writes the `match`, or the binding with a pattern, that
@@ -10322,8 +10323,8 @@ The binding in front of the statement reads a local in scope whose value
 the scrutinee is, by its name. Any other scrutinee is written as the
 program would write it: a `match` in the body of a function it holds is on
 a binding of its scrutinee, with its type (section 2.6). A request stuck on
-more than eight scrutinees is refused as a limit of the compiler, not of the
-language (LUS9006).
+so many scrutinees that its splits spend the work the checker gives a
+definition is a limit of the compiler, not of the language (LUS9002).
 
 ```
 pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64 = _, y: ghost u64 = _,
@@ -10664,12 +10665,13 @@ one, so the two ask cells in common and no order of moves answers both: it
 is refused with the error it has with no move, and a note that says the
 two ask cells in common.
 
-The checker writes at most 64 moves in front of one statement, counted over
-the whole statement, whatever binding a move writes the rest of it in. It is
-a limit of the compiler, not of the language. A request that is not answered
-when the limit is met is not decided, since the moves that answer it may be
-past it: the error is LUS9002, with what the request would be with no move
-and a note that says the limit was met.
+Each move the checker writes spends the work it gives a definition, as
+every search of the checker does: the splits by case, the splits of a read,
+the builds and the equations of constructors share that one budget, and
+none has a count of its own. A request that is not answered when the work
+is spent is not decided, since the moves that answer it may be past it: the
+error is LUS9002, with what the request would be with no move and a note
+that says the limit was met.
 
 ### 4.7 Traits and instances
 
@@ -15690,11 +15692,11 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6015 | a vector crosses to C | The call and the `external`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a search of the checker that spent that work, the moves, the splits by case or of a read, the builds and the equations of constructors of one definition, which share it (section 4.6): what the request or the goal would be with no more search, and a note that names the search. A lemma, a test that decides two indices, a `match` on a scrutinee or a constructor written at the call removes a step. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`pointer constant` of this content has no emitter yet". `.pointer` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `constant` was cut short | The `constant`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |
-| LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |
+| LUS9006 | retired | Was "a goal or a request taken apart or built more than eight times". The searches of the checker share the work of a definition, and spending it is LUS9002 (section 4.6). |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
@@ -15703,9 +15705,9 @@ reading a hypothesis or a value (section 3.1) is LUS9002, even where a cast
 asked for it, and a note says which limit: "the fields of `v.a.b.c` were
 not read: a path is read 3 fields deep", "the value `f(x)` could not be
 brought to normal form, so the closure did not read it". The error of a request that the moves of one statement
-left unanswered at their limit (section 4.6) has the note "the checker wrote
-64 moves in front of this statement, the most it writes for one, and
-stopped: a limit of the compiler".
+left unanswered at their limit (section 4.6) has the note "the moves the
+checker wrote in front of this statement spent the work it gives a
+definition, and it stopped: a limit of the compiler".
 
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches

@@ -72,9 +72,6 @@ use crate::matching::{CheckerBranch, checker_branch_of};
 use crate::memory::{Rest, Same, same_address, with_tuple};
 use crate::moves::{Kind, Move, Token};
 
-/// The most scrutinees one request is split on (`lang.md` 4.6).
-pub const MAX_SCRUTINEES: usize = 8;
-
 /// What a message calls the binding that takes the tokens apart by case.
 pub const CASE: &str = "the split by case";
 
@@ -1063,8 +1060,12 @@ fn plan<'r>(
     let Some(on) = scrutinee(ctx, asked, held)? else {
         return Ok(Err(Stop::Nothing));
     };
+    // Each scrutinee is charged to the work of the definition (`lang.md`
+    // 4.6); the depth guards the stack of the checker.
     *count = count.saturating_add(1);
-    if *count > MAX_SCRUTINEES {
+    if *count > lus_term::error::MAX_DEPTH as usize
+        || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err()
+    {
         return Ok(Err(Stop::TooMany));
     }
     let split = Split {
@@ -1852,14 +1853,14 @@ fn cast_to<'r>(
 fn too_many<'r>(ctx: &mut Ctx<'_, 'r>, (at, binder): (Origin, &str)) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
+            codes::TERM_TOO_DEEP,
             ctx.loc(at),
             format!(
-                "`{binder}` is at an address stuck on more than {MAX_SCRUTINEES} scrutinees: \
-                 write a `match` on one of them around the statement"
+                "`{binder}` is at an address stuck on so many scrutinees that splitting on them \
+                 spent the work the checker gives a definition: write a `match` on one of them \
+                 around the statement"
             ),
         )
-        .with_data("binder", Data::str(binder))
-        .with_data("scrutinees", Data::str(MAX_SCRUTINEES.to_string())),
+        .with_data("binder", Data::str(binder)),
     )
 }

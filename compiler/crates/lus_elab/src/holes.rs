@@ -9628,18 +9628,13 @@ pub(crate) fn error_of<'r>(ctx: &mut Ctx<'_, 'r>, at: u32) -> Option<Diagnostic>
 
 // ---- constructors ------------------------------------------------------------
 
-/// How many equations between constructors one reading takes apart. A
-/// program has a handful. Each is taken apart once, and the rounds of the
-/// closure stop when one adds nothing, so this is the one bound on the work.
-/// A goal not proved where it bit is not decided (`lang.md` 3.2, LUS9002).
-const MAX_CONSTRUCTOR_STEPS: usize = 64;
-
-/// The note of a hole where [`MAX_CONSTRUCTOR_STEPS`] bit.
+/// The note of a hole whose equations between constructors spent the work
+/// of the definition: each one taken apart is charged to it, and a goal not
+/// proved where it ran out is not decided (`lang.md` 3.2, LUS9002).
 fn constructors_cut() -> String {
-    format!(
-        "the fields of an equation between constructors were not read: a hole \
-         takes apart {MAX_CONSTRUCTOR_STEPS} such equations"
-    )
+    "the fields of an equation between constructors were not read: taking them apart \
+     spent the work the checker gives a definition"
+        .to_string()
 }
 
 /// Whether two values were already taken apart as an equation, by this
@@ -9751,7 +9746,6 @@ impl<'r> Decide<'_, 'r> {
             return Ok(false);
         }
         let mut added = false;
-        let mut made = 0usize;
         // A round reads every fact again, and a pair it took apart before
         // gives nothing new.
         let mut taken: Vec<(Value, Value)> = Vec::new();
@@ -9820,11 +9814,10 @@ impl<'r> Decide<'_, 'r> {
                 if taken_apart(cx, levels, scope.depth, &taken, &built)? {
                     continue;
                 }
-                if made >= MAX_CONSTRUCTOR_STEPS {
+                if cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
                     scope.note(constructors_cut());
                     break;
                 }
-                made = made.saturating_add(1);
                 taken.push((built.left, built.right));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }
@@ -9968,7 +9961,6 @@ impl<'r> Decide<'_, 'r> {
             nodes.push(run.add(cx, levels, run.depth, value)?);
         }
         let mut done = BTreeSet::new();
-        let mut made = 0usize;
         let mut taken: Vec<(Value, Value)> = Vec::new();
         // A round goes on only after a merge, which a new step made, so the
         // steps bound the rounds.
@@ -9980,11 +9972,10 @@ impl<'r> Decide<'_, 'r> {
                 if taken_apart(cx, levels, scope.depth, &taken, &built)? {
                     continue;
                 }
-                if made >= MAX_CONSTRUCTOR_STEPS {
+                if cx.charge(lus_core::eval::SEARCH_STEP).is_err() {
                     scope.note(constructors_cut());
                     break;
                 }
-                made = made.saturating_add(1);
                 taken.push((built.left, built.right));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }

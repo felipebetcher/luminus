@@ -35,10 +35,6 @@ use crate::memory::{
 };
 use crate::tokens::Unused;
 
-/// How many moves one statement takes. A request that asks more is not
-/// decided: LUS9002, with the error it would be with no move.
-const MAX_MOVES: u32 = 64;
-
 /// The error of a request that the moves of one statement did not answer
 /// before their limit: the moves that would answer it may be past it, so it
 /// decides nothing, and it is LUS9002 with the error the request would be
@@ -46,10 +42,9 @@ const MAX_MOVES: u32 = 64;
 fn at_the_most_moves<'r>(error: ElabError<'r>) -> ElabError<'r> {
     at_a_limit(
         error,
-        format!(
-            "the checker wrote {MAX_MOVES} moves in front of this statement, the most it writes \
-             for one, and stopped: a limit of the compiler"
-        ),
+        "the moves the checker wrote in front of this statement spent the work it gives a \
+             definition, and it stopped: a limit of the compiler"
+            .to_string(),
     )
 }
 
@@ -57,18 +52,17 @@ fn at_the_most_moves<'r>(error: ElabError<'r>) -> ElabError<'r> {
 fn at_the_most_mends<'r>(error: ElabError<'r>) -> ElabError<'r> {
     at_a_limit(
         error,
-        format!(
-            "the checker nested {MAX_MENDS} moves in one mend of an array, the most it nests, \
-             and stopped: a limit of the compiler"
-        ),
+        "the moves nested in one mend of an array spent the work the checker gives a \
+             definition, and it stopped: a limit of the compiler"
+            .to_string(),
     )
 }
 
 /// LUS9002 with the error a request would be, and a note that says which
-/// limit was met. A limit of its own, LUS9006, stays what it is.
+/// limit was met. An error that is a limit already stays what it is.
 pub(crate) fn at_a_limit<'r>(error: ElabError<'r>, note: String) -> ElabError<'r> {
     match error {
-        ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
+        ElabError::Plain(mut diagnostic) if diagnostic.code != codes::TERM_TOO_DEEP => {
             let loc = diagnostic.loc;
             diagnostic.code = codes::TERM_TOO_DEEP;
             ElabError::Plain(Box::new(diagnostic.with_note(loc, note)))
@@ -787,9 +781,9 @@ fn moved<'r>(
     retries: Retries,
 ) -> Elab<'r, TermId> {
     ctx.counts_mut().moves += 1;
-    // The moves of one statement are bounded, however deep the bindings they
-    // write nest: each counts once in the statement (`lang.md` 4.6).
-    if ctx.memory().written.len() >= MAX_MOVES as usize {
+    // Each move is charged to the work of the definition, however deep the
+    // bindings it writes nest (`lang.md` 4.6).
+    if ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err() {
         return Err(at_the_most_moves(made.error()));
     }
     // A move of an array that the statement wrote already was undone by
@@ -1790,7 +1784,7 @@ fn mend<'r>(
     expected: &Value<'r>,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    if nested >= MAX_MENDS {
+    if nested >= MAX_MENDS || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err() {
         return Err(at_the_most_mends(made.error()));
     }
     let origin = made.at;
@@ -3235,7 +3229,7 @@ fn mended_first<'r>(
     body: Rest<'_, 'r>,
     nested: u32,
 ) -> Elab<'r, TermId> {
-    if nested >= MAX_MENDS {
+    if nested >= MAX_MENDS || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err() {
         return Err(at_the_most_mends(made.error()));
     }
     let checkpoint = ctx.checkpoint();
@@ -5070,9 +5064,10 @@ fn type_of<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Value<'r>> 
     crate::memory::type_of_value(ctx, value).ok_or(ElabError::Core(CoreError::Malformed))
 }
 
-/// How many moves one mend of an array nests. A cut tree a program makes
-/// is far shallower.
-const MAX_MENDS: u32 = 64;
+/// How deep the moves of one mend of an array nest before the checker
+/// stops: a guard of its stack, as `MAX_DEPTH` is. Each move is charged to
+/// the work of the definition besides.
+const MAX_MENDS: u32 = lus_term::error::MAX_DEPTH;
 
 /// The unused token of `taken` in scope at an address, by conversion, or by
 /// a proof that its address is the one asked, which is given with it. An
@@ -5443,7 +5438,7 @@ fn restore<'r>(
     expected: &Value<'r>,
     then: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    if depth >= MAX_MENDS {
+    if depth >= MAX_MENDS || ctx.cx().charge(lus_core::eval::SEARCH_STEP).is_err() {
         return Err(at_the_most_mends(made.error()));
     }
     let builtins = *ctx.cx().signature().builtins();
@@ -6018,8 +6013,8 @@ fn joined<'r>(
 }
 
 /// How many cells after the one taken a mend spells as written, one inside
-/// the other.
-const MAX_LATER: u32 = 64;
+/// the other: a guard of the stack of the checker.
+const MAX_LATER: u32 = lus_term::error::MAX_DEPTH;
 
 /// The content of a mend around the cell at `k` of `cells`, with `value`
 /// in the cell and `tail` after it, spelled as `lang.md` 2.10 says, and the
@@ -7208,9 +7203,9 @@ mod tests {
         assert_eq!(made.code, codes::TERM_TOO_DEEP);
         assert_eq!(made.message, "no access");
         assert!(
-            made.notes
-                .iter()
-                .any(|note| note.message.contains("64 moves in front of this statement")),
+            made.notes.iter().any(|note| note
+                .message
+                .contains("moves the checker wrote in front of this statement")),
             "{:?}",
             made.notes
         );
@@ -7225,9 +7220,9 @@ mod tests {
         assert_eq!(made.code, codes::TERM_TOO_DEEP);
         assert_eq!(made.message, "no access");
         assert!(
-            made.notes
-                .iter()
-                .any(|note| note.message.contains("64 moves in one mend of an array")),
+            made.notes.iter().any(|note| note
+                .message
+                .contains("moves nested in one mend of an array")),
             "{:?}",
             made.notes
         );
@@ -7235,11 +7230,7 @@ mod tests {
 
     #[test]
     fn a_fact_left_unstated_at_the_limit_is_its_own_limit() {
-        let error = ElabError::of(Diagnostic::new(
-            codes::CONTENT_SPLIT_TOO_OFTEN,
-            at(),
-            "the facts",
-        ));
+        let error = ElabError::of(Diagnostic::new(codes::TERM_TOO_DEEP, at(), "the facts"));
         let ElabError::Plain(made) = at_the_most_moves(error) else {
             panic!("the error is no longer the one of the facts");
         };
