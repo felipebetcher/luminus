@@ -685,7 +685,8 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
 /// [`open_signature`], where `own` says that the function is a definition at
 /// the top level: a binder its declared type calls through is a function
 /// value whose calls are terms in the body too (rule 6 of `lang.md` 1.3). A
-/// lambda has no type of its own, so none of its binders is one.
+/// lambda reads them off the type it is checked against
+/// (`crate::lambda::check_lambda`).
 pub fn open_signature_of<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>, own: bool) {
     let called = match own {
         true => {

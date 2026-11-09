@@ -1,0 +1,12 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.fixed_integers;
+Twice = function () -> Type {
+    function (k: function (x: u64) -> u64, x: u64) -> (first: u64, second: u64, same: first == second)
+};
+given = function () -> Twice() {
+    function (k, x) {
+        first = k(x);
+        second = k(x);
+        (first, second, same = _)
+    }
+};

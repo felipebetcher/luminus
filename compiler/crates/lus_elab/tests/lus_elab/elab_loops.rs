@@ -533,6 +533,25 @@ fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
 }
 
+/// A state started by a literal leaves its type out: a `self` or an exit
+/// fixes it (`lang.md` 2.14).
+#[test]
+fn a_state_started_by_a_literal_takes_its_type_from_the_body() {
+    let out = run(&lus_testkit::program!(
+        "a_state_started_by_a_literal_takes_its_type_from_the_body"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
+/// Where nothing fixes it, the literal is "cannot infer", as any literal is.
+#[test]
+fn a_state_started_by_a_literal_that_nothing_fixes_cannot_be_inferred() {
+    let out = run(&lus_testkit::program!(
+        "a_state_started_by_a_literal_that_nothing_fixes_cannot_be_inferred"
+    ));
+    assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
+}
+
 /// An invariant is a state of class `ghost` with no start value: found at the
 /// entry and at every `self`, by unification and by 3.1 (`lang.md` 2.14).
 #[test]

@@ -10,6 +10,7 @@ pub mod arith;
 pub mod bits;
 pub mod check;
 pub mod children;
+pub mod components;
 pub mod error;
 pub mod float;
 pub mod ids;

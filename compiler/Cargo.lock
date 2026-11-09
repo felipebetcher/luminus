@@ -338,6 +338,7 @@ dependencies = [
  "lus_kernel",
  "lus_term",
  "lus_testkit",
+ "num-bigint",
 ]
 
 [[package]]

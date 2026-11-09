@@ -2506,9 +2506,15 @@ fn captured_paths<S: Terms>(
         }
         return Ok(());
     }
-    let Ok(children) = lus_term::children::children(store, kernel.signature, node) else {
+    // A mention in a type position is no capture (`lang.md` 2.5): a type
+    // states, and only a term the body holds is used as a proof.
+    let mut children = Vec::new();
+    let read = lus_term::children::term_children(store, kernel.signature, node, &mut |child| {
+        children.push(child)
+    });
+    if read.is_err() {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
+    }
     for child in children {
         let deeper = under.saturating_add(child.binders);
         if !seen.insert((child.term, deeper)) {
@@ -2860,12 +2866,26 @@ fn lam_type<S: Terms>(
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
     written_in_place(kernel, cx, telescope, kind, None, at)?;
-    // A binder the declared type of the definition calls through is a
-    // function value whose calls are terms; a lambda that is no definition
-    // has no type of its own (rule 6 of `lang.md` 1.3).
-    let called = match own_body(kernel, telescope, body) {
-        true => asked_calls(kernel, asked.as_ref(), telescope, at)?,
-        false => Vec::new(),
+    // A binder the type the lambda is checked against calls through is a
+    // function value whose calls are terms (rule 6 of `lang.md` 1.3): the
+    // lambda has that type, and every call of it goes through it. A lambda
+    // met twice keeps what both types call through, and one typed again
+    // with no type asked, as marks types the body of a function, reads
+    // what its check found.
+    let key = (kernel.global, telescope, body);
+    let called = match asked.as_ref() {
+        Some(asked) => {
+            let called = asked_calls(kernel, Some(asked), telescope, at)?;
+            let kept = kernel
+                .lambda_calls
+                .entry(key)
+                .or_insert_with(|| called.clone());
+            for (place, one) in kept.iter_mut().enumerate() {
+                *one = *one && called.get(place).copied().unwrap_or(false);
+            }
+            kept.clone()
+        }
+        None => kernel.lambda_calls.get(&key).cloned().unwrap_or_default(),
     };
     let (inner, _) =
         open_telescope_called(kernel, cx, (telescope, &called), kind, Binds::Function, at)?;
@@ -2875,7 +2895,7 @@ fn lam_type<S: Terms>(
     };
     let base = cx.depth().0;
     let count = inner.depth().0.saturating_sub(base);
-    let body_ty = match array_asked(kernel, cx, asked.as_ref(), count, at)? {
+    let body_ty = match array_asked(kernel, cx, (asked.as_ref(), body), count, at)? {
         Some(result) => {
             check(kernel, &inner, body, &result)?;
             result
@@ -2939,24 +2959,6 @@ fn lam_type<S: Terms>(
     Ok(function)
 }
 
-/// Whether the function with this telescope and body is the value of the
-/// definition being checked: the one function with a type of its own.
-///
-/// # Cost
-///
-/// One read of the body of the global being checked.
-pub(crate) fn own_body<S: Terms>(
-    kernel: &Kernel<'_, S>,
-    telescope: TelescopeId,
-    body: TermId,
-) -> bool {
-    kernel
-        .signature
-        .global(kernel.global)
-        .and_then(|decl| decl.body())
-        .is_some_and(|value| kernel.store.term(value) == Some(Term::Lam(telescope, body)))
-}
-
 /// Which binders of a function the type it is given calls through, where
 /// that type is a function type of as many binders whose result is a term:
 /// none where it is not given one (`crate::action::called_through`).
@@ -2981,10 +2983,15 @@ fn asked_calls<S: Terms>(
     Ok(crate::action::called_through(kernel, given.id, *term))
 }
 
+/// The result the type a function is checked against asks of its body,
+/// where the body is checked against it and not typed alone: an array,
+/// whose length is read off the type, or a function written there, whose
+/// binders the type may call through. `None` where no type is asked, or
+/// where it is no function type of as many binders.
 fn array_asked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    asked: Option<&Value>,
+    (asked, body): (Option<&Value>, TermId),
     count: u32,
     at: Origin,
 ) -> Result<Option<Value>, Refusal> {
@@ -3001,6 +3008,11 @@ fn array_asked<S: Terms>(
     }
     let vars = eval::fresh(cx.depth(), count);
     let result = eval::open(kernel, closure, &vars, at)?;
+    // A function written as the body takes the result as the type it is
+    // checked against, as one written where a binding gives a type does.
+    if written_function(kernel, body) {
+        return Ok(Some(result));
+    }
     let normal = whnf(kernel, &result)?;
     Ok(matches!(normal.kind(), ValueKind::Array(..)).then_some(result))
 }

@@ -12,7 +12,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
 use lus_elab::items::ItemRef;
 use lus_elab::{Elaboration, Session};
-use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::ids::{GlobalId, Name, Origin, TermId};
 use lus_term::signature::GlobalKind;
 use lus_term::term::{SortClass, Term};
 
@@ -46,7 +46,7 @@ pub(crate) fn declared_types_with_no_layout(
             let Some(class) = declared_class(run, decl.ty) else {
                 continue;
             };
-            if lus_backend::lower::leaves::in_table(cx, id) {
+            if lus_kernel::size::laid_out(cx.signature(), id) {
                 continue;
             }
             let Some(item) = run.ctx().item_of_global(id) else {
@@ -107,6 +107,25 @@ pub(crate) fn no_main(file: FileId, expected: &'static str) -> Diagnostic {
     .with_data("expected", Data::str(expected))
 }
 
+/// A term of the core as the source writes it, under the variables named
+/// `scope`, outermost first, its operators written as operators.
+fn shown_term(run: &Elaboration, scope: &[Name], term: TermId) -> String {
+    let ctx = run.ctx();
+    let cx = ctx.cx();
+    let names = |name: Name| ctx.text_of(name);
+    lus_core::print::print_open_term(
+        cx.store(),
+        cx.signature(),
+        &names,
+        scope,
+        term,
+        lus_core::print::PrintOptions {
+            operators: true,
+            ..lus_core::print::PrintOptions::default()
+        },
+    )
+}
+
 /// One error of the lowering as a reader sees it: its place, a message, what
 /// its row of `lang.md` section 8 says it shows, and the other places it
 /// points at. `main` is where an error with no place of its own points, and
@@ -130,16 +149,22 @@ pub(crate) fn diagnostic(
     match error {
         LowerError::NoLayout {
             origin,
+            ty,
             why,
-            ty_text,
-            why_text,
-            ..
+            scope,
         } => {
-            let on = why_text.as_deref().unwrap_or("_");
+            let ty_text = shown_term(run, scope, *ty);
+            let on = match why {
+                NoLayout::StuckOnErased(on) | NoLayout::LengthRuns(on) | NoLayout::SizeRuns(on) => {
+                    shown_term(run, scope, *on)
+                }
+                _ => "_".to_string(),
+            };
+            let on = on.as_str();
             let made = Diagnostic::new(
                 code,
                 at(*origin),
-                no_layout_message(run, global_name, ty_text, on, why),
+                no_layout_message(run, global_name, &ty_text, on, why),
             )
             .with_data("type", Data::str(ty_text.clone()));
             match why {
@@ -214,11 +239,10 @@ pub(crate) fn diagnostic(
         .with_data("declared", Data::str(global_name(*declared))),
         LowerError::WrongMain {
             origin,
-            found_text,
+            found,
             expected,
-            ..
         } => Diagnostic::new(code, at(*origin), "")
-            .with_data("type", Data::str(found_text.clone()))
+            .with_data("type", Data::str(shown_term(run, &[], *found)))
             .with_data("expected", Data::str(*expected)),
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
@@ -635,45 +659,49 @@ public flip = function (b: Bit) -> Bit {
             .map(|decl| decl.ty)
             .unwrap_or_else(|| panic!("no type of `flip`"));
         let main = run.ctx().definition_loc();
+        // The type and what it is stuck on are printed from the core: any
+        // term stands for both here.
+        let shown = shown_term(&run, &[], ty);
+        assert_eq!(shown, "function (b: Bit) -> Bit");
         let length = LowerError::NoLayout {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::LengthRuns(ty),
-            ty_text: "Array(u64, natural(count))".to_string(),
-            why_text: Some("count".to_string()),
+            scope: Vec::new(),
         };
         let made = diagnostic(&run, main, &names, &length);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
         assert_eq!(
             made.message,
-            "`Array(u64, natural(count))` has no layout here: `count` runs; allocate it"
+            format!("`{shown}` has no layout here: `{shown}` runs; allocate it")
         );
         assert_eq!(
             made.data,
             vec![
-                ("type", Data::str("Array(u64, natural(count))")),
-                ("length", Data::str("count")),
+                ("type", Data::str(shown.clone())),
+                ("length", Data::str(shown.clone())),
             ]
         );
         let stuck = LowerError::NoLayout {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::StuckOnErased(ty),
-            ty_text: "Slot(n)".to_string(),
-            why_text: Some("n".to_string()),
+            scope: Vec::new(),
         };
         let made = diagnostic(&run, main, &names, &stuck);
         assert_eq!(
             made.message,
-            "`Slot(n)` has no layout here: it is stuck on `n`, an erased value"
+            format!("`{shown}` has no layout here: it is stuck on `{shown}`, an erased value")
         );
-        assert_eq!(made.data.get(1), Some(&("stuck_on", Data::str("n"))));
+        assert_eq!(
+            made.data.get(1),
+            Some(&("stuck_on", Data::str(shown.clone())))
+        );
         let bare = LowerError::NoLayout {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::BareStr,
-            ty_text: "Text".to_string(),
-            why_text: None,
+            scope: Vec::new(),
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
@@ -708,7 +736,6 @@ public flip = function (b: Bit) -> Bit {
         let wrong = LowerError::WrongMain {
             origin: Origin::CHECKER,
             found,
-            found_text: "function (b: Bit) -> Bit".to_string(),
             expected,
         };
         let made = diagnostic(&run, main, &names, &wrong);
@@ -742,8 +769,7 @@ public flip = function (b: Bit) -> Bit {
                     origin: at,
                     ty: term,
                     why: NoLayout::TypeInAField,
-                    ty_text: "T".to_string(),
-                    why_text: None,
+                    scope: Vec::new(),
                 },
                 codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
             ),
@@ -751,7 +777,6 @@ public flip = function (b: Bit) -> Bit {
                 LowerError::WrongMain {
                     origin: at,
                     found: term,
-                    found_text: String::new(),
                     expected: MAIN_TYPE,
                 },
                 codes::MAIN_HAS_THE_WRONG_TYPE,
@@ -845,45 +870,6 @@ public flip = function (b: Bit) -> Bit {
             c_signature(&second, false),
             "(i64, code, struct ?2, variant ?1)"
         );
-    }
-
-    /// The kernel keeps its own list of the declared types of the backend's
-    /// table (`lang.md` section 5), and checks LUS6009 again from it. Over
-    /// every declaration of the library the two say the same, and every
-    /// entry of the kernel's list that the library declares is a type the
-    /// backend's table holds. An entry the library defines, as it defines
-    /// `u64`, is no declared type: it unfolds to its value, whose layout is
-    /// asked instead (`lang.md` 2.2).
-    #[test]
-    fn the_kernel_and_the_backend_hold_the_same_declared_types() {
-        lus_testkit::with_big_stack(|| {
-            let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
-            let path = std.to_string_lossy().into_owned();
-            let session = crate::session_of(
-                &[("std".to_string(), path.clone())],
-                &[path],
-                crate::build::default_target(),
-            );
-            let run = lus_elab::elaborate(&session);
-            let cx = run.ctx().cx();
-            let signature = cx.signature();
-            let names = crate::build::qualified_names(&session, &run);
-            let mut declared = 0;
-            for index in 0..signature.global_count() {
-                let id = GlobalId::new(index);
-                if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
-                    continue;
-                }
-                declared += 1;
-                assert_eq!(
-                    lus_kernel::size::laid_out(signature, id),
-                    lus_backend::lower::leaves::in_table(cx, id),
-                    "{}",
-                    names(id)
-                );
-            }
-            assert!(declared > 0);
-        });
     }
 
     /// Runs `check` on the signature of the real `std/`, elaborated as its

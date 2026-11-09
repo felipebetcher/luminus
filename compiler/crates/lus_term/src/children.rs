@@ -303,6 +303,107 @@ pub fn each_child<S: Terms + ?Sized>(
     Ok(())
 }
 
+/// The children of the node `node` that stand in no type position, each
+/// with the binders it stands under: what a mention in the node means as a
+/// term (`lang.md` 2.5). A type position is read off the node alone: the
+/// type of a binder, the result type of a function, the motive of a
+/// `match` and the hypotheses of its branches, the two types of a `cast`
+/// and the family of an `ap`. A function type or a tuple type is all type
+/// positions. A default of a binder is a term and is given.
+///
+/// # Cost
+///
+/// As [`each_child`]: the terms the node holds, read once, and none below.
+///
+/// # Called by
+///
+/// `lus_kernel::typing::captured_paths`, the capture of a lambda.
+pub fn term_children<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    node: Term,
+    out: &mut dyn FnMut(Child),
+) -> Result<(), CoreError> {
+    // The defaults of a telescope, each under the binders before it, and
+    // the number of binders.
+    let defaults = |out: &mut dyn FnMut(Child), telescope| -> Result<u32, CoreError> {
+        let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+        let mut at = 0u32;
+        for binder in binders {
+            if let Some(default) = binder.default.given() {
+                out(Child {
+                    term: default,
+                    binders: at,
+                    default: true,
+                });
+            }
+            at = at.saturating_add(1);
+        }
+        Ok(at)
+    };
+    match node {
+        Term::Pi(..) | Term::TupleTy(..) => Ok(()),
+        Term::Lam(telescope, body) => {
+            let count = defaults(out, telescope)?;
+            out(Child::under(body, count));
+            Ok(())
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            out(Child::here(data.value));
+            out(Child::under(data.body, 1));
+            Ok(())
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let count = defaults(out, data.telescope)?;
+            out(Child::under(data.body, count.saturating_add(1)));
+            Ok(())
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            out(Child::here(data.scrutinee));
+            for branch in store.branches(data.branches) {
+                let fields = branch_fields(store, signature, branch)?;
+                let known = store.telescope_len(branch.hypotheses);
+                out(Child::under(branch.body, fields.saturating_add(known)));
+            }
+            if let Some(default) = data.default {
+                out(Child::here(default));
+            }
+            if let Some(place) = data.place {
+                out(Child::here(place.at));
+                out(Child::here(place.access));
+            }
+            if let Some(of) = data.of {
+                out(Child::here(of));
+            }
+            if let Some(respects) = data.respects {
+                out(Child::here(respects));
+            }
+            if let Some(invert) = data.invert {
+                for &part in store.terms(invert) {
+                    out(Child::here(part));
+                }
+            }
+            Ok(())
+        }
+        // `cast(A, B, e, x)` and `ap(F, a, b, e)`: the types and the family
+        // are type positions.
+        Term::Cast(parts) | Term::Ap(parts) => {
+            let skip = match node {
+                Term::Cast(_) => 2,
+                _ => 1,
+            };
+            for &part in store.terms(parts).iter().skip(skip) {
+                out(Child::here(part));
+            }
+            Ok(())
+        }
+        _ => each_child(store, signature, node, out),
+    }
+}
+
 /// The parts of the node `node` that run where it runs, in the order they
 /// are written, each with whether it is held: a field of a value that is
 /// built, a constructor's or a tuple's, which a bare name of a definition

@@ -24,14 +24,13 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::components::components;
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
 use lus_core::level::LevelGraph;
-use lus_core::print::print_term;
 use lus_core::value::{Env, Head, UnfoldHead, Value};
 use lus_term::check::CheckInfo;
+use lus_term::components::components;
 use lus_term::error::{CoreError, MAX_DEPTH};
-use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::ids::{GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
 use lus_term::store::TermStore;
@@ -318,13 +317,12 @@ pub const MAIN_TYPE: &str = "function (host: Host(.Nil)) -> (host: Host(_)), or 
 ///
 /// `Host` is the declared type the elaborator records in the builtins; a
 /// `Host` a program declares itself is another type. The types are compared
-/// by conversion, so an alias of one is the same type. The error writes the
-/// type `main` has through `names`, and the type it should have.
+/// by conversion, so an alias of one is the same type. The error gives the
+/// type `main` has, and the type it should have.
 pub fn main_of<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
-    names: &dyn Fn(Name) -> String,
     main: GlobalId,
 ) -> Result<(), LowerError> {
     let decl = *cx.signature().global(main).ok_or(internal(
@@ -335,7 +333,6 @@ pub fn main_of<'r>(
     let wrong = LowerError::WrongMain {
         origin,
         found: decl.ty,
-        found_text: print_term(cx.store(), cx.signature(), names, decl.ty),
         expected: MAIN_TYPE,
     };
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {

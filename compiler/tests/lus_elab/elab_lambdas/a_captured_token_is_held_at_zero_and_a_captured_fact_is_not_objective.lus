@@ -2,7 +2,8 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+pass = function (T: Type = _, H: Type = _, held: ghost H, other: T) -> T { other };
 Holder = tracked type { public Holder(n: u64, token: Token) };
-token = function (T: Type = _, h: ghost Holder = _) -> (f: function (p: h == h, other: T) -> T) {
-    (f = function (p: h == h, other: T) -> T { other })
+token = function (T: Type = _, h: ghost Holder) -> (f: function (other: T) -> T) {
+    (f = function (other: T) -> T { pass(held = h, other) })
 };

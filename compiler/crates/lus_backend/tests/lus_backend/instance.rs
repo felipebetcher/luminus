@@ -61,8 +61,6 @@ struct Lib<'a> {
     cx: &'a mut Cx<'static>,
     levels: &'a mut LevelGraph,
     info: CheckInfo,
-    /// The text of the name of every global, type and constructor.
-    texts: BTreeMap<Name, String>,
     /// Every definition, by its module and its name.
     defs: BTreeMap<(String, String), GlobalId>,
 }
@@ -73,12 +71,6 @@ impl Lib<'_> {
             Some(id) => *id,
             None => panic!("no definition {module}.{name}"),
         }
-    }
-
-    /// The text of names, as the caller of the lowering hands it over.
-    fn names(&self) -> impl Fn(Name) -> String + use<> {
-        let texts = self.texts.clone();
-        move |name| texts.get(&name).cloned().unwrap_or_else(|| "_".to_string())
     }
 }
 
@@ -118,21 +110,6 @@ fn with_run<T: Send>(
         let errors = passes::run(&mut run);
         assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
         assert!(errors.is_empty(), "{errors:?}");
-        let mut texts = BTreeMap::new();
-        {
-            let ctx = run.ctx();
-            let signature = ctx.cx().signature();
-            for index in 0..signature.global_count() {
-                if let Some(decl) = signature.global(GlobalId::new(index)) {
-                    texts.insert(decl.name, ctx.text_of(decl.name));
-                }
-            }
-            for index in 0..signature.type_con_count() {
-                if let Some(decl) = signature.type_con(TypeConId::new(index)) {
-                    texts.insert(decl.name, ctx.text_of(decl.name));
-                }
-            }
-        }
         let defs = run
             .definitions()
             .iter()
@@ -147,7 +124,6 @@ fn with_run<T: Send>(
             cx,
             levels,
             info,
-            texts,
             defs,
         };
         work(&mut lib)
@@ -189,16 +165,10 @@ fn a_main_that_takes_no_host_is_refused() {
         )),
         |lib| {
             let main = lib.def("main", "main");
-            let names = lib.names();
-            let found = main_of(lib.cx, lib.levels, &lib.info, &names, main);
+            let found = main_of(lib.cx, lib.levels, &lib.info, main);
             let ty = lib.cx.signature().global(main).map(|decl| decl.ty);
             match found {
-                Err(LowerError::WrongMain {
-                    found, found_text, ..
-                }) => {
-                    assert_eq!(Some(found), ty);
-                    assert_eq!(found_text, "function () -> u64");
-                }
+                Err(LowerError::WrongMain { found, .. }) => assert_eq!(Some(found), ty),
                 other => panic!("{other:?}"),
             }
         },
