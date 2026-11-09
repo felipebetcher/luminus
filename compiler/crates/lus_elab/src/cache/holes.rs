@@ -6,12 +6,15 @@
 //! evidence. Taking it adds the piece to the store; the kernel checks the
 //! evidence again where the hole stands, as it checks any decided hole.
 //!
-//! The key holds the goal as closed over the binders of its site. A
-//! decision also reads the hypotheses and the local definitions of its
-//! site, as values; until they have a canonical form, a goal asked at a
-//! site has no key and is decided.
+//! The key holds what the decision reads, in the order of the scope: the
+//! goal closed over the binders of its site, the proof and the type of each
+//! hypothesis of the site, as terms over those binders, and the value of
+//! each local definition a branch put in force, quoted there; a local is
+//! its position, and every other thing is counted by its identity. A site
+//! with local definitions of its own has no key.
 
 use lus_core::eval::Cx;
+use lus_core::quote::{QuoteMode, quote};
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 use lus_term::identity::Thing;
@@ -31,6 +34,8 @@ struct HoleRecord {
     /// a kind (0 global, 1 type former, 2 constructor, 3 level, 5 decided
     /// hole of the table of builtins) and an identity, or a name by text.
     outside: Vec<(u8, Hash)>,
+    /// The text of each name outside the piece, in order.
+    names: Vec<String>,
     root: u32,
     piece: lus_image::Bytes,
 }
@@ -38,6 +43,7 @@ struct HoleRecord {
 lus_image::image_struct!(HoleRecord {
     kind,
     outside,
+    names,
     root,
     piece
 });
@@ -58,7 +64,22 @@ impl State {
             Outside::TypeCon(id) => self.elab.things.of(Thing::TypeCon(id)),
             Outside::Ctor(id) => self.elab.things.of(Thing::Ctor(id)),
             Outside::Level(id) if Some(id) == lowest => Some(lowest_identity()),
-            Outside::Level(id) => self.elab.levels.get(&id).copied(),
+            Outside::Level(id) => match self.elab.levels.get(&id) {
+                Some(found) if id.index() < lus_term::ids::WRITTEN_BASE => Some(*found),
+                // A level of no block before, as one of the statement the
+                // goal stands in, counts by where the goal first names it.
+                _ => {
+                    let mut seen = self.hole_levels.borrow_mut();
+                    let at = match seen.iter().position(|level| *level == id) {
+                        Some(at) => at,
+                        None => {
+                            seen.push(id);
+                            seen.len() - 1
+                        }
+                    };
+                    Some(hole_level(at))
+                }
+            },
             Outside::Decided(id) => equations_of(cx)
                 .iter()
                 .position(|found| *found == id)
@@ -66,6 +87,14 @@ impl State {
             Outside::Name(_) => None,
         }
     }
+}
+
+/// The identity of the level a goal names at `at` among the levels of no
+/// block, in the order it first names them.
+fn hole_level(at: usize) -> Hash {
+    Hasher::new("luminus hole level")
+        .u64(at as u64)
+        .finish_hash()
 }
 
 /// The decided holes the table of builtins holds by their ids.
@@ -79,38 +108,64 @@ fn equations_of(cx: &Cx<'_>) -> Vec<DecidedId> {
 impl<'r> HoleRecords<'r> for State {
     fn key(
         &self,
-        cx: &Cx<'r>,
+        cx: &mut Cx<'r>,
         texts: &[String],
         closed: TermId,
         site: Option<&HoleSite<'r>>,
         budget: u64,
         lowest: Option<LevelId>,
     ) -> Option<Hash> {
-        if site.is_some() {
-            return None;
+        // What the decision reads beside the goal, as terms over the goal's
+        // binders, in the order of the scope: the proof and the type of each
+        // hypothesis, and the value of each local definition a branch put in
+        // force. A local is its position, and the name a report writes is
+        // no part of the key.
+        let mut terms = vec![closed];
+        let mut defs = Vec::new();
+        if let Some(site) = site {
+            if !site.defs.is_empty() {
+                return None;
+            }
+            for hypothesis in &site.hypotheses {
+                terms.extend([hypothesis.term, hypothesis.ty]);
+            }
+            for (level, value) in &site.defs_at {
+                let term = quote(cx, site.arity, value, QuoteMode::Folded).ok()?;
+                defs.push(level.0);
+                terms.push(term);
+            }
         }
         let paused = lus_term::read_set::pause();
+        self.hole_levels.borrow_mut().clear();
         let table = equations_of(cx);
         let identified = |id: DecidedId| table.contains(&id);
         let name_text = |name: Name| text(texts, name);
         let identify = |outside: Outside| self.hole_outside(cx, outside, lowest);
         let mut export =
             Export::new(cx.store(), &name_text, &identified).with_identities(&identify);
-        let found = export.term(closed).ok().and_then(|at| export.hash_of(at));
+        let mut hasher = Hasher::new("luminus hole key");
+        hasher.u64(budget).u64(terms.len() as u64);
+        let mut whole = true;
+        for term in terms {
+            match export.term(term).ok().and_then(|at| export.hash_of(at)) {
+                Some(found) => {
+                    hasher.hash(&found);
+                }
+                None => whole = false,
+            }
+        }
+        for level in defs {
+            hasher.u32(level);
+        }
         let unidentified = export.unidentified();
         lus_term::read_set::resume(paused);
-        let goal = found.filter(|_| !unidentified)?;
-        Some(
-            Hasher::new("luminus hole key")
-                .u64(budget)
-                .hash(&goal)
-                .finish_hash(),
-        )
+        (whole && !unidentified).then(|| hasher.finish_hash())
     }
 
     fn take(
         &self,
         cx: &mut Cx<'r>,
+        texts: &[String],
         key: &Hash,
         lowest: Option<LevelId>,
     ) -> Option<(TermId, GoalKind)> {
@@ -119,14 +174,29 @@ impl<'r> HoleRecords<'r> for State {
         let record = HoleRecord::get(&mut reader).ok()?;
         let table = equations_of(cx);
 
+        let mut names = record.names.iter();
         let mut outside = Vec::with_capacity(record.outside.len());
         for (kind, identity) in &record.outside {
             let index = match kind {
-                // A name is for printing: a goal taken prints its binders
-                // with no name.
-                4 => 0,
+                // A name is for printing: one of a text the run has no name
+                // for prints as no name.
+                4 => {
+                    let text = names.next()?;
+                    texts
+                        .iter()
+                        .position(|found| found == text)
+                        .and_then(|at| u32::try_from(at).ok())
+                        .unwrap_or(0)
+                }
                 3 if *identity == lowest_identity() => lowest?.index(),
-                3 => self.elab.level_of.get(identity)?.index(),
+                3 => match self.elab.level_of.get(identity) {
+                    Some(level) => level.index(),
+                    None => {
+                        let seen = self.hole_levels.borrow();
+                        let at = (0..seen.len()).find(|at| hole_level(*at) == *identity)?;
+                        seen.get(at)?.index()
+                    }
+                },
                 5 => table
                     .get((0..table.len()).find(|at| equation_identity(*at) == *identity)?)?
                     .index(),
@@ -141,7 +211,16 @@ impl<'r> HoleRecords<'r> for State {
         }
         let piece = PieceImage::read(&record.piece.0)?;
         let imported = cx.store_mut().import_image(piece, &outside, &[]).ok()?;
+        self.holes_taken.set(self.holes_taken.get() + 1);
         Some((imported.term(record.root), record.kind))
+    }
+
+    fn named_levels(&self) -> Vec<LevelId> {
+        self.hole_levels.borrow().clone()
+    }
+
+    fn name_levels(&self, levels: Vec<LevelId>) {
+        *self.hole_levels.borrow_mut() = levels;
     }
 
     fn keep(
@@ -160,10 +239,14 @@ impl<'r> HoleRecords<'r> for State {
         let mut export = Export::new(cx.store(), &name_text, &identified).without_hashes();
         let root = export.term(term).ok();
         let mut outside = Vec::new();
+        let mut names = Vec::new();
         let mut known = true;
         for found in export.outside_list() {
             match *found {
-                Outside::Name(_) => outside.push((4, Hash::default())),
+                Outside::Name(name) => {
+                    outside.push((4, Hash::default()));
+                    names.push(text(texts, name));
+                }
                 other => {
                     let kind = match other {
                         Outside::Global(_) => 0,
@@ -192,6 +275,7 @@ impl<'r> HoleRecords<'r> for State {
         let record = HoleRecord {
             kind,
             outside,
+            names,
             root,
             piece: lus_image::Bytes(piece),
         };
@@ -199,6 +283,7 @@ impl<'r> HoleRecords<'r> for State {
         record.put(&mut writer);
         if let Ok(bytes) = writer.finish() {
             self.cache.store.keep(key, bytes);
+            self.holes_kept.set(self.holes_kept.get() + 1);
         }
     }
 }

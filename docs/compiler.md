@@ -1159,149 +1159,80 @@ and a build of other sources never meets what another kept.
 | Part | Key | Taken when |
 |---|---|---|
 | A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
-| A block: a top-level statement, until the levels design's blocks | its tokens without layout, its module and the name of its item; what each name it writes reaches from its module, and in each module so reached among that module's names, each by the identity elaboration reads; the tables of the signature as it begins, each thing by its identity | found under the key: no read is checked. Its entry names each thing outside it by an identity, which this run maps back to its own things. A block is tried before the records of statements |
-| A top-level statement, whole | its tokens, without layout, and the name of its item | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, its type formers and constructors with what the context knows of them, the names of the table of builtins it declared, its fuels. A part of an async function reads what its plain function saw at each `await` and what building its tree read; the plain function keeps what it saw. One that defines what an earlier statement declared or changes the equations or the first thread is kept as its body only |
-| The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
-| The verdict of the kernel on a global or a cycle | the identity the kernel reads of the global, and the tables of the signature as its piece went to the kernel | found under the key: no read is checked |
-| The statements of a module, as a record | the module alone: its name, its state, its text, the names of the modules its imports reach, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt, where the tables of the run hold as the module begins what they held then, every statement of another module whose things the bindings of its statements name made what it made then, and every module a name of its statements was looked up in, or whose items they name, has the names it had: its state and its names in order, each with whether it is `pub`, its kind or what it binds, whatever its definitions hold. What a statement made is the sum of its entry, or, with no entry or one that holds no body a later statement gave, a sum of what a read finds of each thing it made. Each statement is made again from the entry the record names, under the binding the record keeps, with no token lexed and no read checked but those of what `check::closed` derives of a global. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
-| The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part; and the groups of the whole module, under the sum of the bytes of the module's record and whether the passes run over parts | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked. A module made from its record has the bodies that record's run had, so a piece of it takes the groups of the module that fall in it, with no edge read, and checks the reads of the passes of each: no group spans two pieces, since a cycle goes through a forward declaration and a piece waits for its definition |
+| A block: a top-level statement, until the levels design's blocks | its tokens without layout, its module and the name of its item; what each name it writes reaches from its module, and in each module so reached among that module's names, each by the identity elaboration reads; the tables of the signature as it begins, each thing by its identity | found under the key: no read is checked. What it made is made again from its entry, each thing outside it named by an identity this run maps back to its own things |
+| The verdict of the kernel on a global or a cycle | the identity the kernel reads of the global, and the tables of the signature as its piece went to the kernel | found under the key, and each global and type former the kernel read, listed in the record, is in the run |
 
 The identity of a thing (`lus_term::identity`) is a hash of what another
 block can observe of it, over the identities of what it names: a Merkle
 hash, made apart from ids, places and the run. A term hashes each node from
 its kind, its data and the hashes of what it holds, with a thing outside
 the term by its identity, and every name by its text, since a name a call
-or a field reads may stand anywhere a type or an unfolded body holds one. A
-block is hashed as one unit: inside it a global, a type former, a
-constructor or a level counts by its place among those the block made, so
-a cycle needs no fixed point. Each thing is salted by the qualified name of
-its item, so two items written alike stay two things, and an identity
-names one thing of a run. A global counts its kind, whether it unfolds, its
-type, its body when it unfolds, what the signature says of it and its level
-context by position; a type former its telescopes, level, class,
-constructors and context. A decided hole counts its goal alone: no reader
-of a block's terms depends on what its decision found, which the passes
-attach later.
-
-The identity the kernel reads counts every body, what each decision found,
-and what the tables of the passes say of each global, binding, loop, type
-former and constructor, the bindings and loops by the place of their ops in
-the walk. A global gets it when its piece goes to the kernel, once the
-passes ran over it; the globals and type formers of the piece are hashed by
-strongly connected components of what they name, so a cycle through a
-forward declaration is one unit. A thing that names one with no identity
-has none, and its verdict is not kept. The kernel's bytes of a verdict name
-globals, type formers, constructors and levels by their place in a list of
-identities, which a later run maps back to its own things. A level a term
-names that no level context holds, of no block before and not the lowest,
-counts as the block's own by where it is first named; the levels design
-leaves none. A verdict also lists the identity of each global and type
-former the kernel read, since a read through a memo filled in another check
-names what the key does not hold; it is offered only where each is in the
-run.
+or a field reads may stand anywhere a type or an unfolded body holds one;
+a name the checker makes, with `#`, counts only up to the `#`, since its
+number is the run's. A block is hashed as one unit: inside it a global, a
+type former, a constructor or a level counts by its place among those the
+block made, so a cycle needs no fixed point. Each thing is salted by the
+qualified name of its item, so two items written alike stay two things,
+and an identity names one thing of a run. A global counts its kind,
+whether it unfolds, its type, its body when it unfolds, what the signature
+says of it and its level context by position; a type former its
+telescopes, level, class, constructors and context. A decided hole counts
+its goal alone: no reader of a block's terms depends on what its decision
+found, which the passes attach later.
 
 The identity elaboration reads is given to the things of a block as the
 block ends; a global declared ahead and not given its body waits, and so
-does what names it. A name the checker makes, with `#`, counts only up to
-the `#`, since its number is the run's. A level named in the table of one
-statement (`LevelId::written`, an inner level) counts as the block's own
-wherever it stands, since the same number in another block is another
-level. The lowest level is made before the first statement, so a block
-taken and one elaborated read it alike.
+does what names it. A level named in the table of one statement
+(`LevelId::written`, an inner level) counts as the block's own wherever it
+stands, since the same number in another block is another level. The
+lowest level is made before the first statement, so a block taken and one
+elaborated read it alike. The identity the kernel reads counts every body,
+what each decision found, and what the tables of the passes say of each
+global, binding, loop, type former and constructor, the bindings and loops
+by the place of their ops in the walk. A global gets it when its piece goes
+to the kernel, once the passes ran over it; the globals and type formers of
+the piece are hashed by strongly connected components of what they name. A
+level a term names that no level context holds, of no block before and not
+the lowest, counts as the block's own by where it is first named; the
+levels design leaves none. The tables of the signature count a level of no
+block, as an equation's goal names, by where they first name it.
 
-A read is noted where it is made (`lus_term::read_set`): the declaration,
-the body or whether there is a body of a global, a type former, a
-constructor, a name looked up and what it reached, a name of the table of
-builtins and each part of that table, a table of the signature, what
-`check::closed` and the tables of the passes say of a global. A record
-names a thing of the run by a slot, never by its id or its name. To check
-a record, its slots are bound to the things of the run read by read, one
-to one: a name binds a slot to what it reaches now, and a value read binds
-or checks the slots of what that value names. So the same text in another
-program takes the same entry, and two types declared alike stay two types.
-A value is the shape of the terms read: a hash of each node from its kind,
-its data and the hashes of what it holds, with a thing outside the term
-counted by its kind and its place among those of its kind in the order the
-term first names them, and a name by its text. The name of a statement's
-item is in its key: what it makes is named from it, as the symbol of an
-`extern` is, and the parts of an async function share the text of the
-function.
+A thing that names one with no identity has none, and no record names it.
+The entry of a block is its terms as a piece of the store
+(`lus_term::store::portable`), the levels it made with their constraints,
+its type formers and constructors, its globals with what the signature
+says of each, the names of the table of builtins it declared, its fuels,
+and what the plain function of an async function saw at each `await`. It is
+written as the run ends, once the passes attached what they decide of its
+terms. A block whose statement has an error, writes what an earlier
+statement made, defines what an earlier statement declared, adds an async
+function, or changes the equations or the first thread of the table of
+builtins is not kept. The passes run again over a block taken: what they
+find of it rests on what they found of its callees, which no key holds.
+The kernel's bytes of a verdict name globals, type formers, constructors
+and levels by their place in a list of identities, which a later run maps
+back to its own things. A verdict also lists the identity of each global
+and type former the kernel read, since a read through a memo filled in
+another check names what the key does not hold.
 
-A decided hole is kept by its goal (`lus_elab::cache::holes`): the key is
-the goal closed over the binders of its site, each thing by its identity,
-and the budget of the search; the record is the closed term its decision
-gave, with the kind of its goal, and the kernel checks its evidence again
-where it is taken. A decision also reads the hypotheses and the local
-definitions of its site, as values, and until those have a canonical form
-a goal asked at a site has no key and is decided. A verdict is kept for every global the kernel
-accepted, beside a refusal of another, under the key of each member. Each memo of the checker and of the
-kernel keeps what its answer rests on (`read_set::capture`): a set of the
-reads its work made and of the memos it read, kept once per thread for
-every memo that read alike, so a check that takes an answer found in
-another check notes what that answer read. Every run reads the names of
-the table of builtins whole, valued as they stood where its statement
-began, so what a global is to the table is no read of its own.
-
-What a read of a global finds is hashed by what the reader can tell
-apart. A name of a binder is for printing, so the hash of a body holds none,
-and the hash of a type holds none of its parameters: a call that gives its
-arguments by place or leaves them to the checker reads no name. A call that
-goes by a name, or by a bare variable of a binder's name, reads where the
-parameters have that name. The names a call of a global goes by are those of
-the parameters of its type, so a statement whose globals have parameters
-named as a global it read has them, and that it does not write itself, reads
-where that global's parameters, or the binders of the body it unfolded, have
-those names: `g = f` takes the parameters of `f` with their names. A name the
-checker makes, with `#`, is no name a call can write. Any other name a term
-of an entry holds is the one it held when the entry was written, so a
-message may print a binder by an older name.
-
-A record of a module holds because its statements read only the tables of
-the run, the things their bindings name and the names of the modules they
-look names up in: where each is as it was, they make what they made, and the
-binding a record keeps is the one their reads would bind again. It keeps
-each thing by what finds it in any run, the statement that made it and its
-place there, a module or an item by its module's name, a decided hole by
-the equation that holds it, so it holds wherever the run puts the module
-and whatever changed in the modules it does not read. What a statement made
-fixes what a read of its things finds, but for two: what `check::closed`
-derives of a global follows all the global mentions, through statements no
-binding names, so a statement made from a record reads it again; and the
-body a later statement gives a forward declaration is no part of the entry
-that declared it, so that statement is summed by what a read finds. A
-record is made as the run ends, once every entry is written and names what
-its binding holds. The records of the
-passes over a piece still hold under the prefix of the module: the same
-prefix makes the same things under the same ids. A record names
-each entry by its key and the sum of its row, and a row gone leaves the
-record to the checks of reads. A record written takes the place of the one
-before under its key, and one made again as it was read is not written.
-Every row carries an XXH3 sum of its bytes,
-which drops a row written wrong and names a row among those of one key. A
-record asks the rows it names by key and sum, up to 256 in one query, and
-reads of each only what it takes. A run that takes its statements reads
-most of the file, so the file is mapped whole, up to the 2 GiB SQLite
-maps, and a new file has pages of 16 KiB, which hold most rows whole. A
-writer waits up to 2 s by the clock for another, then drops its batch.
-The terms of a statement and the kernel's bytes of a verdict are rows of
-their own beside the row of their reads, which names them by their sum, so
-a record reads no read, and a check reads them only once the reads hold. The reads of the passes in an
-entry are read only when they are checked. An entry keeps what the passes
-found of each type former its statement made, when they went over it alone,
-with what they read and what the tables of the passes said of each other
-type former and constructor they read, which they read with no note: a run
-that takes the statement takes what they found when both read the same. A row a
-record takes is marked used as one a check finds is, and the rows of reads
-it stands for are marked with the record, once a day. The piece of an entry keeps its ops last, and each op
-goes into the store as it is read.
+A decided hole is not kept yet. Its record (`lus_elab::cache::holes`) is
+keyed by what the decision reads, in the order of the scope: the goal
+closed over the binders of its site, the proof and the type of each
+hypothesis of the site, as terms over those binders, and the value of each
+local definition a branch put in force, quoted there, with each other
+thing by its identity and each level of no block by where the goal first
+names it. The record is the closed term the decision gave. A decision also
+adds constraints between levels, which a goal taken from its record does
+not, so a run that took one would make other terms than a run with no
+cache: the records are off until a record holds those constraints too.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each block, statement, verdict and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each block and verdict) and with what a whole check kept: a difference is said on standard error, and the status is 3. The constraints of levels of a block compare as a set, since a run may note one twice |
 | `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
-| `LUS_CACHE_SAY` | Says what a run took and wrote |
-| `LUS_CACHE_DEBUG` | Says why an entry was not taken |
+| `LUS_CACHE_SAY` | Says what a run took and kept |
+| `LUS_CACHE_DEBUG` | Says why a block was not taken or not kept |
 | `LUS_CACHE_RUNS=off` | Leave out whole checks, so the rest can be measured |
 
 The file holds results: a `result` table from a key to the BLAKE3 hash of
@@ -1314,17 +1245,15 @@ commits them in batches every 50 ms; checking never waits on SQLite, and a
 run flushes the thread before it ends. Connections run with
 `synchronous=OFF`: a crash of the system may lose the last commits or break
 the file, a broken file is set aside and made anew, and nothing lost is read
-as kept. The rows of statements, modules and entries keep the table of rows
-of the cache being replaced, each of a kind, a key, the sum of its bytes and
-the day it was last used.
+as kept.
 
-Once a day the GC removes the results and rows not used for 30 days, then
-those used longest ago while the store passes 8 GiB, then the blobs no
-result names, then the stores of other compilers and the files set aside as
-broken: those not written for 30 days, then those written longest ago while
-the directory passes 8 GiB, but for one written in the last hour, which a
-process may still have open. A store on a network file system is not
-opened: WAL needs memory shared by every process of the file.
+Once a day the GC removes the results not used for 30 days, then those used
+longest ago while the blobs pass 8 GiB, then the blobs no result names,
+then the stores of other compilers and the files set aside as broken: those
+not written for 30 days, then those written longest ago while the directory
+passes 8 GiB, but for one written in the last hour, which a process may
+still have open. A store on a network file system is not opened: WAL needs
+memory shared by every process of the file.
 
 No process waits long on another. A write waits 2 s for the writer before
 it, then drops its batch. A whole check takes a lock of its key when the
@@ -1333,10 +1262,9 @@ most, then asks the store again; the lock is held until what the check made
 is kept.
 
 What a store holds is read as untrusted, since `LUS_CACHE_FROM` names stores
-of other machines and a file may be damaged: a row whose bytes miss their
-sum is dropped, and a piece read back is malformed when an op names an op or
-a thing outside of another kind than its slot. A file is read again where the
-system gives no inode or ctime.
+of other machines and a file may be damaged: a blob whose bytes miss their
+hash is dropped, and a record that does not read back whole is none. A file
+is read again where the system gives no inode or ctime.
 
 Only `lus check` uses the cache: the driver opens it and hands it to the
 elaborator. `lus build`, `lus run`, `lus dump` and the tests take none, and

@@ -926,6 +926,12 @@ pub(crate) struct State {
     /// How many blocks were taken from their records, and kept.
     blocks_taken: u32,
     blocks_kept: u32,
+    /// How many decided goals were taken from their records, and kept.
+    holes_taken: std::cell::Cell<u32>,
+    holes_kept: std::cell::Cell<u32>,
+    /// The levels of no block the goal keyed last names, in the order it
+    /// first names them: a record names them by their place.
+    hole_levels: RefCell<Vec<LevelId>>,
 }
 
 impl State {
@@ -942,6 +948,9 @@ impl State {
             elab: known::Known::default(),
             blocks_taken: 0,
             blocks_kept: 0,
+            holes_taken: std::cell::Cell::new(0),
+            holes_kept: std::cell::Cell::new(0),
+            hole_levels: RefCell::new(Vec::new()),
         }))
     }
 
@@ -2242,11 +2251,13 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         })
         .count();
     eprintln!(
-        "lus: cache: blocks: {} taken, {} elaborated, {} kept, refused {:?}; looked up in {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {identified} globals identified in {:?}",
+        "lus: cache: blocks: {} taken, {} elaborated, {} kept, refused {:?}; goals: {} taken, {} kept; looked up in {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {identified} globals identified in {:?}",
         state.blocks_taken,
         state.elaborated,
         state.blocks_kept,
         state.refused,
+        state.holes_taken.get(),
+        state.holes_kept.get(),
         state.timing.checked,
         state.timing.taken,
         state.timing.written,

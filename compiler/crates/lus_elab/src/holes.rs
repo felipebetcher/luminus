@@ -246,15 +246,22 @@ pub struct SetAside {
     pub shown: String,
 }
 
+/// Whether a decision takes and keeps records of decided goals. Off: a
+/// decision adds constraints between levels and writes its term, and a goal
+/// taken from its record does neither as the decision does, so a run that
+/// takes one makes other terms than a run with no cache.
+const HOLE_RECORDS: bool = false;
+
 /// The records of decided goals (`docs/compiler.md` 3.10): a goal is keyed
 /// by what its decision reads, and its record is the closed term its
 /// decision gives, which the kernel checks again where it is taken.
 pub(crate) trait HoleRecords<'r> {
     /// The key of the goal `closed`, asked at `site` under `budget`; `None`
-    /// when the goal has no key, and is decided.
+    /// when the goal has no key, and is decided. It may quote what the site
+    /// holds as values.
     fn key(
         &self,
-        cx: &Cx<'r>,
+        cx: &mut Cx<'r>,
         texts: &[String],
         closed: TermId,
         site: Option<&HoleSite<'r>>,
@@ -262,13 +269,20 @@ pub(crate) trait HoleRecords<'r> {
         lowest: Option<lus_term::ids::LevelId>,
     ) -> Option<lus_image::hash::Hash>;
     /// The closed term kept under `key`, added to the store, and the kind of
-    /// its goal.
+    /// its goal; a name it holds is the one of that text in `texts`.
     fn take(
         &self,
         cx: &mut Cx<'r>,
+        texts: &[String],
         key: &lus_image::hash::Hash,
         lowest: Option<lus_term::ids::LevelId>,
     ) -> Option<(TermId, GoalKind)>;
+    /// The levels of no block the goal keyed last names, by place, which a
+    /// decision in between may change: [`HoleRecords::name_levels`] puts
+    /// them back before a keep.
+    fn named_levels(&self) -> Vec<lus_term::ids::LevelId>;
+    /// Puts back what [`HoleRecords::named_levels`] gave.
+    fn name_levels(&self, levels: Vec<lus_term::ids::LevelId>);
     /// Keeps the closed term `term` a decision gave under `key`.
     fn keep(
         &self,
@@ -837,12 +851,19 @@ impl<'r> Decide<'_, 'r> {
                 cx.push_def(*level, *value);
             }
         }
-        let records = self.records.filter(|_| !shown || !self.reporting);
+        // A goal is kept when it is decided whole, as a hole of the program:
+        // a trial of a measure, or a stage alone, answers otherwise.
+        let records = self.records.filter(|_| {
+            HOLE_RECORDS
+                && (!shown || !self.reporting)
+                && self.measures.is_empty()
+                && self.stages == Stages::Both
+        });
         let lowest = levels.lowest();
         let key = records
             .and_then(|records| records.key(cx, self.texts, closed, site, self.budget, lowest));
         if let (Some(records), Some(key)) = (records, &key)
-            && let Some((term, kind)) = records.take(cx, key, lowest)
+            && let Some((term, kind)) = records.take(cx, self.texts, key, lowest)
         {
             cx.truncate_defs(held);
             let value = eval_at(cx, &Env::empty(), term, 0)?;
@@ -857,7 +878,13 @@ impl<'r> Decide<'_, 'r> {
             };
             return Ok((Some(value), hole));
         }
+        let named = records
+            .zip(key.as_ref())
+            .map(|(records, _)| records.named_levels());
         let made = self.run(cx, levels, closed, parts, site, shown);
+        if let (Some(records), Some(named)) = (records, named) {
+            records.name_levels(named);
+        }
         // A goal decided with nothing set aside is kept, as the term its
         // decision gives, closed.
         if let (Some(records), Some(key), Ok((Some(value), hole))) = (records, &key, &made)
