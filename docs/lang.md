@@ -2879,9 +2879,9 @@ refined in the whole context. Any other expression `e` is first a binding
 with no name. Its occurrences in the expected type are read as that
 binding and refined, where the abstracted type still checks; where it does
 not, the expected type keeps `e`, and a type mismatch names what stayed
-unrefined. The types in scope keep `e`: the hypothesis below covers them.
-Inside the branch the binding is not unfolded: its value there is the
-constructor.
+unrefined. The binding is refined as a name is: in each branch `e` is the
+constructor wherever it stands, below. Inside the branch the binding is not
+unfolded: its value there is the constructor.
 
 A name bound to a value is that value (section 2.7), so in a branch on the
 name the value it was bound to is the constructor too. After `B = n;` the
@@ -2889,8 +2889,11 @@ branch `.Successor(b1)` of `match B` has `B` and `n` as `.Successor(b1)`, and af
 = pair(n).bottom;` it has `B` and `pair(n).bottom` so. This holds in the
 whole context: a type that named `B` before the `match` reads the
 constructor in the branch, and `P(B)` and `P(pair(n).bottom)` are one type
-there. The binding with no name of any other expression is no such name:
-the types in scope keep `e`, as above.
+there. The binding with no name of any other expression is refined the same
+way: in a branch of `match rule(state)`, a type that names `rule(state)`
+reads the constructor. A call that is no term (rule 6 of 1.3) stands in no
+type, so there is nothing to refine. A hole reads the binding as its value,
+the call, with the hypothesis that says which constructor it is (3.1).
 
 **A pattern on a value that is known.** A binding is its value (section
 2.7). Where the scrutinee is a binding, a name bound to a value or the
@@ -12876,11 +12879,10 @@ Held `tracked` it has no tag, and a tracked function takes it apart (rule 5
 of 1.3): the fact of the other case is refuted by what the thread knows of
 the state, and one constructor is left. `unlock` of `mutex.lus` takes the
 ticket from a `Guarded(P, book, tickets, state)` and `Equal(rule(state),
-.Held)` this way. A content chosen
-by the state is not written as a `match` on a call, `match rule(state) {
-.Open { P } .Held { Unit } }`. In a branch of `match rule(state)` the types
-in scope keep `rule(state)` (section 2.6), so the type of the token that is
-held does not reduce there, and nothing takes the `P` out of it.
+.Held)` this way. A content chosen by the state may also be a `match` on a
+call, `match rule(state) { .Open { P } .Held { Unit } }`: in a branch of
+`match rule(state)` the call is the constructor (section 2.6), so the type
+of the token reduces there.
 
 What refutes a case may be ghost state, too. The tickets of a mutex of
 `mutex.lus` are a `Law` of one counter (section 4.9), `issued(tickets)`,

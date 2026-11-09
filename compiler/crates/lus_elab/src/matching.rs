@@ -2821,6 +2821,19 @@ fn define_scrutinee<'r>(
     };
     if ctx.cx().def(level).is_none() {
         ctx.cx_mut().push_def(level, applied);
+        // The binding with no name of any other expression is refined as a
+        // name is (`lang.md` 2.6): its value, stuck, is the constructor
+        // wherever it stands in the branch, and a hole reads the binding as
+        // that value, with the hypothesis that says which constructor it is.
+        if shape.learns.is_none()
+            && shape.bound == Some(level)
+            && let stuck @ Value::Rigid(..) = ctx.force(&shape.value)?
+            && !matches!(&stuck, Value::Rigid(Head::Var(found), spine)
+                if *found == level && spine.is_empty())
+        {
+            ctx.cx_mut().bind_innermost(stuck);
+            return Ok(applied);
+        }
     }
     Ok(Value::var(level))
 }

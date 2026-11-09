@@ -750,6 +750,14 @@ that teaches it (a read of memory knows its value before the `match` on
 the equation that says so) is not read by that unification, so its trace
 solves it as the kernel does.
 
+**Where a hole's evidence is read.** The problem of a certificate of 3.1
+is read with every binding a branch refined read as its value, as the
+checker read it, so the two readings number the same atoms. A proof term
+a decided hole holds is typed where the hole stands, with what the
+branches around it refined: a binding a `match` took apart, named or not,
+is its constructor there, and a term the checker typed under that
+refinement is typed again under it.
+
 **The evidence of an arithmetic hole.** The evidence holds a certificate and
 the problem the checker read. A certificate names unknowns and facts by
 number, so it means something only to a reader that numbers them the same

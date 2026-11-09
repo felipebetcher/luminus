@@ -3001,15 +3001,14 @@ fn app_type<S: Terms>(
         // A certificate is checked once over the binders of its goal; one
         // that holds only with what the site refined is read there. What
         // `readings_of` collects is the reading at the site.
-        crate::bound::as_they_are(kernel, |kernel| {
-            let once = kernel.readings.is_none()
+        let once = crate::bound::as_they_are(kernel, |kernel| {
+            kernel.readings.is_none()
                 && arith::is_certificate(kernel, id)
-                && arith::check_once(kernel, id, at).is_ok();
-            match once {
-                true => Ok(()),
-                false => arith::check_evidence_at(kernel, cx, id, &values, at),
-            }
-        })?;
+                && arith::check_once(kernel, id, at).is_ok()
+        });
+        if !once {
+            arith::check_evidence_at(kernel, cx, id, &values, at)?;
+        }
     }
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
