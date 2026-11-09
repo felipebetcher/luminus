@@ -134,6 +134,9 @@ pub struct Within {
     /// together, by each level an edge names that is one of them: the other
     /// end, the steps, and whether the level is the smaller side.
     pub around: BTreeMap<LevelId, Vec<(Point, u32, bool)>>,
+    /// The steps of every constraint of the context together: a walk that
+    /// goes further goes up a cycle, which the check of the context refuses.
+    pub bound: u32,
 }
 
 /// One end of an edge of a [`Within`].
@@ -174,6 +177,10 @@ impl Within {
             inner,
             mark: context.mark,
             around,
+            bound: context
+                .within
+                .iter()
+                .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps)),
         }
     }
 }
@@ -296,7 +303,9 @@ impl Graph {
                             if within.inner.contains(&other)
                                 && !self.inner_nodes.contains_key(&(mark, other)) =>
                         {
-                            if passed.get(&other).is_none_or(|&was| was < total) {
+                            if total <= within.bound
+                                && passed.get(&other).is_none_or(|&was| was < total)
+                            {
                                 passed.insert(other, total);
                                 todo.push((other, total));
                             }
@@ -661,6 +670,12 @@ struct Hypotheses {
     out: BTreeMap<Point2, Vec<(Point2, u32)>>,
     /// The longest paths from each level asked so far.
     from: BTreeMap<Point2, BTreeMap<Point2, u32>>,
+    /// The steps of every constraint together: no path that goes up no
+    /// cycle is longer, so a longer one goes up a cycle.
+    bound: u32,
+    /// True once a path was found to go up a cycle: such constraints hold
+    /// of no levels, and entail nothing a check may rely on.
+    cyclic: bool,
 }
 
 impl Hypotheses {
@@ -674,13 +689,17 @@ impl Hypotheses {
             false => Point2::At(level),
         };
         let mut out: BTreeMap<Point2, Vec<(Point2, u32)>> = BTreeMap::new();
+        let mut bound = 0u32;
         for &(from, to, steps) in edges {
             out.entry(point(from)).or_default().push((point(to), steps));
             out.entry(point(to)).or_default();
+            bound = bound.saturating_add(steps);
         }
         Hypotheses {
             out,
             from: BTreeMap::new(),
+            bound,
+            cyclic: false,
         }
     }
 
@@ -734,11 +753,15 @@ impl Hypotheses {
             return true;
         }
         let paths = self.longest_from(lower);
+        let (to_lowest, to_upper) = (paths.get(&Point2::Lowest).copied(), paths.get(&upper).copied());
+        if self.cyclic {
+            return false;
+        }
         // A level at most the lowest one with a path is below every level.
-        if lower != Point2::Lowest && paths.get(&Point2::Lowest).is_some_and(|&at| at >= steps) {
+        if lower != Point2::Lowest && to_lowest.is_some_and(|at| at >= steps) {
             return true;
         }
-        paths.get(&upper).is_some_and(|&at| at >= steps)
+        to_upper.is_some_and(|at| at >= steps)
     }
 
     /// The longest path from `start` to each level it reaches.
@@ -749,6 +772,13 @@ impl Hypotheses {
             while let Some((at, so_far)) = todo.pop() {
                 for &(to, steps) in self.out.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
                     let total = so_far.saturating_add(steps);
+                    // Longer than every step together: the path goes up a
+                    // cycle, and grows without end.
+                    if total > self.bound {
+                        self.cyclic = true;
+                        todo.clear();
+                        break;
+                    }
                     if best.get(&to).is_none_or(|&was| was < total) {
                         best.insert(to, total);
                         todo.push((to, total));

@@ -569,14 +569,15 @@ fn a_type_that_holds_a_type_lives_above_it() {
 }
 
 #[test]
-fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
-    // The field asks for a `Type` at some level, and `Wrap` itself lives above
-    // that level (`lang.md` 1.4). Holding `Wrap` in it asks for the two to be
-    // one, and the graph then has a cycle through a `<`.
+fn a_type_holds_a_mention_of_itself_at_lower_levels() {
+    // The field asks for a `Type` at a level below the one `Wrap` lives at,
+    // and the `Wrap` it holds is a mention of its own, at an instance below
+    // (`lang.md` 1.4): no cycle goes up a level, as in Rocq's polymorphic
+    // inductive types.
     let out = main(&lus_testkit::program!(
-        "a_type_that_would_hold_itself_makes_a_cycle_of_levels"
+        "a_type_holds_a_mention_of_itself_at_lower_levels"
     ));
-    assert_eq!(out.codes(), vec!["LUS2006"]);
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 // ---- a `type` that is not the value of a definition ------------------------

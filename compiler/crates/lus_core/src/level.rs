@@ -793,6 +793,10 @@ impl LevelGraph {
         let marked = self.marks.get(&mark).cloned().ok_or(CoreError::BadId)?;
         let scheme = marked_context(cx, &marked).ok_or(CoreError::BadId)?;
         let index = self.within_of(marked.global, scheme);
+        let bound = scheme
+            .within
+            .iter()
+            .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps));
         let node = self.fresh();
         self.inners.insert((mark, body), node);
         self.inners_log.push((mark, body));
@@ -811,6 +815,11 @@ impl LevelGraph {
                         continue;
                     }
                     let total = so_far.saturating_add(steps);
+                    // A walk longer than every step of the scheme goes up a
+                    // cycle, which the check of the scheme refuses.
+                    if total > bound {
+                        continue;
+                    }
                     let ends_here = match stands.get(&other) {
                         Some(&known) => known,
                         None => {
@@ -948,6 +957,10 @@ impl LevelGraph {
         }
         let index = self.within_of(global, scheme);
         let inner = |level: LevelId| scheme.inner.binary_search(&level).is_ok();
+        let bound = scheme
+            .within
+            .iter()
+            .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps));
         let mut paths = Vec::new();
         for (from_place, &from) in scheme.levels.iter().enumerate() {
             // The longest way up from `from` to each inner level, then on to
@@ -967,6 +980,9 @@ impl LevelGraph {
                         continue;
                     }
                     let total = so_far.saturating_add(steps);
+                    if total > bound {
+                        continue;
+                    }
                     if inner(to) {
                         if best.get(&to).is_none_or(|&was| was < total) {
                             best.insert(to, total);

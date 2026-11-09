@@ -1,2 +1,2 @@
 public Wrap = type { Wrap(T: Type) };
-public bad: Wrap = .Wrap(Wrap);
+public lower: Wrap = .Wrap(Wrap);
