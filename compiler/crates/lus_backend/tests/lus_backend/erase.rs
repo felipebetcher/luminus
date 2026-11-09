@@ -468,14 +468,17 @@ fn a_binder_of_a_family_type_does_not_exist() {
 
 /// The fixture of the core's tests, with a `u64` of class `free` that has a
 /// size, `FixedInteger(.Unsigned, .Bits64)` as `fixed_integers.lus` defines it, and a token
-/// `World` of class `linear` that has none.
+/// type `World` of class `linear` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
     let word = p.b.integers();
-    let one = p.b.sort_of(SortClass::One);
-    let world = p.b.declare("World", one);
+    // `World = linear type { World }`: one constructor and no field, so no
+    // size (`lang.md` 3.3). A declared type of class `linear` that the
+    // backend's table does not lay out is refused (LUS6009).
+    let world = p.b.declare_type_of("World", &[], &[], Some(Class::One));
+    p.b.declare_ctor(world, "World", &[], &[]);
     let word = p.b.global(word);
-    let world = p.b.global(world);
+    let world = p.b.type_con(world);
     (p, word, world)
 }
 

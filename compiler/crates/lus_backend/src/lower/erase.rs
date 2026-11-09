@@ -1133,7 +1133,10 @@ pub fn match_kind(
                 "no constructor fits a match that has branches",
             ));
         }
-        _ if erased && sized => {
+        // An erased scrutinee with several constructors that fit is a binder
+        // the instance erases, whether its type has a tag or, of class
+        // `ghost` there, no byte at all (`lang.md` 3.3 and 5).
+        _ if erased => {
             return Err(LowerError::ErasedBinder {
                 origin,
                 used: ErasedUse::Match,
