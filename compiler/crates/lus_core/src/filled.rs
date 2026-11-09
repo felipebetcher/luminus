@@ -949,6 +949,9 @@ impl<'r> Read<'_, 'r> {
         ty: &Value<'r>,
         value: &Value<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
+        if let Some(proof) = self.of_valid_bytes(ty, value)? {
+            return Ok(Some(proof));
+        }
         for fact in self.known {
             match fact {
                 Known::Value(of, held, proof) => {
@@ -965,6 +968,76 @@ impl<'r> Read<'_, 'r> {
             }
         }
         Ok(None)
+    }
+
+    /// The proof that `from_bytes(valid)` at `ty` is filled: the field
+    /// `filled` of `valid`, which says it of the value it holds (`lang.md`
+    /// 3.5). The value is read as it is written, a call of `from_bytes`.
+    fn of_valid_bytes(
+        &mut self,
+        ty: &Value<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let (Some(from_bytes), Some(valid)) = (
+            builtins.global(library::Known::BytesFromBytes),
+            builtins.ctor(library::Known::BytesValidValid),
+        ) else {
+            return Ok(None);
+        };
+        let (id, spine) = match force_at_with(self.cx, *value, 0, Unfolding::No)? {
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (id, spine),
+            _ => return Ok(None),
+        };
+        if id != from_bytes {
+            return Ok(None);
+        }
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let [of, _, proof] = &args[..] else {
+            return Ok(None);
+        };
+        if !self.same(of, ty)? {
+            return Ok(None);
+        }
+        let Some(fields) = self
+            .cx
+            .signature()
+            .ctor(valid)
+            .and_then(|decl| self.cx.store().telescope(decl.own_fields))
+            .map(<[Binder]>::to_vec)
+        else {
+            return Ok(None);
+        };
+        // The field whose type is a `Filled`: `filled: Filled(value)`.
+        let Some(filled) = self
+            .cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeFilled)
+        else {
+            return Ok(None);
+        };
+        let store = self.cx.store();
+        let is_filled = |term: lus_term::ids::TermId| match store.term(term) {
+            Some(lus_term::term::Term::App(head, _)) => {
+                matches!(store.term(head), Some(lus_term::term::Term::Global(id, _)) if id == filled)
+            }
+            _ => false,
+        };
+        let Some((number, field)) = fields
+            .iter()
+            .enumerate()
+            .find(|(_, field)| is_filled(field.ty))
+        else {
+            return Ok(None);
+        };
+        let number = u32::try_from(number).unwrap_or(u32::MAX);
+        Ok(Some(crate::eval::project(
+            self.cx, *proof, number, field.name,
+        )?))
     }
 
     /// The proof a fact in scope gives of an array that is this list of
