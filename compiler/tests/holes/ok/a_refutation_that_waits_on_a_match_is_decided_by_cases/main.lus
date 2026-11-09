@@ -1,0 +1,19 @@
+// The rule decides by a `match` on `value == 0`, which is stuck at any
+// `value`. The checker splits on that `Decision`, and in each case the
+// phase is a constructor that is not `.Held` (lang.md 3.2).
+
+Phase = type { Open, Final, Held };
+
+phase_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
+    match zero {
+        .Yes { .Final }
+        .No { .Open }
+    }
+};
+
+rule = function (value: u64) -> Phase { phase_of(value == 0) };
+
+never = function (value: u64) -> rule(value) != .Held { _ };
+
+// The same where the equation is a hypothesis and the goal is `Empty`.
+held_is_empty = function (value: u64, held: rule(value) == .Held) -> Empty { _ };

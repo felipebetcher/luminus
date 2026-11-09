@@ -1,0 +1,40 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+atomic = std.atomic;
+(Name, Phase, Cell) = std.atomic;
+
+public count_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
+    match zero {
+        .Yes { .Open }
+        .No { .Final }
+    }
+};
+
+public count = function (value: u64) -> Phase {
+    count_of(value == 0)
+};
+
+is_zero = function (value: u64) -> Decision(value == 0) { value == 0 };
+
+count_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)
+    -> count_of(zero) == .Open {
+    match zero {
+        .Yes { .Reflexivity }
+        .No(refutation = taken) { match taken(clear) { } }
+    }
+};
+
+public bump = function (
+    at: Pointer(u64),
+    id: Name,
+    cell: Cell(at, id, count, 0),
+) -> (old: u64, new: ghost u64, cell: Cell(at, id, count, new) = _) {
+    (old, new = after) = atomic.read_modify_write(
+        at,
+        by = 1,
+        operation = .Sum,
+        open = count_open(is_zero(value = 0), .Reflexivity),
+    );
+    (old, new = after)
+};
