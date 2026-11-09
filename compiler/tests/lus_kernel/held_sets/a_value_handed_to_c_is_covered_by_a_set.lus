@@ -1,0 +1,7 @@
+// `pass` hands a value of its `T` to C, which reads it in the program: an
+// instance that gives `T` a type of class `ghost` has nothing to hand over,
+// so `pass` has the set `{T}` (lang.md 5).
+
+external keep: function (T: Type = _, x: T) -> u64;
+
+pass = function (T: Type, x: T) -> u64 { keep(x) };

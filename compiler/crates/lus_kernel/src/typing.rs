@@ -747,6 +747,34 @@ impl Context {
         }
     }
 
+    /// The same locals, each local of `types` with that type instead: the
+    /// context an instance that gives those binders other types reads.
+    ///
+    /// # Cost
+    ///
+    /// A copy of the list of entries, linear in the depth.
+    ///
+    /// # Called by
+    ///
+    /// `crate::instances::given_ghosts`.
+    pub(crate) fn retyped(&self, types: &BTreeMap<Lvl, Value>) -> Self {
+        let mut entries = Entries::default();
+        for (level, entry) in self.entries.iter().enumerate() {
+            let mut entry = entry.clone();
+            if let Some(ty) = u32::try_from(level)
+                .ok()
+                .and_then(|level| types.get(&Lvl(level)))
+            {
+                entry.local.ty = ty.clone();
+            }
+            entries = entries.pushed(entry);
+        }
+        Context {
+            entries,
+            ..self.clone()
+        }
+    }
+
     /// The first `count` locals of this context, shared with it, at its
     /// position and inside the body of a tracked function when this one is,
     /// with no function about to be typed: what pushing those locals again
@@ -3325,6 +3353,9 @@ fn app_type<S: Terms>(
         // and the orders of the instructions it reaches (`lang.md` 2.15,
         // 4.10).
         if counted && let Some(Term::Global(callee, ..)) = store.term(fun) {
+            // A call of an extern or of a definition with sets reads what
+            // an instance may erase (`lang.md` section 5).
+            crate::instances::note_call(kernel, cx, callee, &values, at);
             let keys: Vec<Value> = list
                 .iter()
                 .zip(&values)
@@ -4346,6 +4377,14 @@ fn match_type<S: Terms>(
         }
         None => type_of(kernel, cx, data.scrutinee)?,
     };
+    // A `match` of two arms reads a tag an instance may erase (`lang.md`
+    // section 5).
+    let arms = kernel
+        .store
+        .branches(data.branches)
+        .len()
+        .saturating_add(usize::from(data.default.is_some()));
+    crate::instances::note_match(kernel, cx, &scrutinee_ty, arms, at);
     let motive_cx = cx.erased().push(Local {
         ty: scrutinee_ty.clone(),
         definition: None,
