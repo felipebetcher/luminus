@@ -96,7 +96,7 @@ pub fn ordered<'r>(
     let lex = lex_accessible(ctx, loc)?;
     let declared = global_type(ctx, lex)?;
     let mut suffixes = vec![(ty_term, less_term)];
-    let (mut ty, mut less, mut value) = (nat_ty.clone(), nat_less.clone(), last.clone());
+    let (mut ty, mut less, mut value) = (nat_ty, nat_less, *last);
     for next in before.iter().rev() {
         let Value::Pi(closure, _) = ctx.force(&declared)? else {
             return Err(ElabError::Core(CoreError::Malformed));
@@ -104,19 +104,9 @@ pub fn ordered<'r>(
         // The type, the order and the pair of the result read only the two
         // types, the two orders and the two measures: the fuels, the facts
         // `Objective` and `all_b` stand for nothing here (`lang.md` 2.8).
-        let unread = nat_ty.clone();
+        let unread = nat_ty;
         let args = [
-            nat_ty.clone(),
-            ty.clone(),
-            nat_less.clone(),
-            less.clone(),
-            unread.clone(),
-            next.clone(),
-            unread.clone(),
-            value.clone(),
-            unread.clone(),
-            unread.clone(),
-            unread,
+            nat_ty, ty, nat_less, less, unread, *next, unread, value, unread, unread, unread,
         ];
         if ctx.cx().store().telescope_len(closure.telescope) as usize != args.len() {
             return Err(ElabError::Core(CoreError::Malformed));
@@ -128,7 +118,7 @@ pub fn ordered<'r>(
         let [pair_ty, pair_less, pair] = &parts[..] else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
-        (ty, less, value) = (pair_ty.clone(), pair_less.clone(), pair.clone());
+        (ty, less, value) = (*pair_ty, *pair_less, *pair);
         suffixes.push((ctx.quote(&ty)?, ctx.quote(&less)?));
     }
     Ok((suffixes, value))
@@ -230,7 +220,7 @@ fn fuel_of_order<'r>(
     let [first, second] = &items[..] else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let (first, second) = (first.clone(), second.clone());
+    let (first, second) = (*first, *second);
     let a = ctx.quote(&first)?;
     let (fuel_a, _) = natural_fuel(ctx, a, loc, origin)?;
     let (fuel_b, _) = fuel_of_order(ctx, rest, &second, loc, origin)?;

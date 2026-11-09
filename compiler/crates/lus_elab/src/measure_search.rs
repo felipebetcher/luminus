@@ -354,6 +354,10 @@ fn lexicographic<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, Opt
     Ok((order.len() >= 2).then_some(order))
 }
 
+/// What is known of each candidate at each call: whether its argument goes
+/// down there, or stays the same, `None` until asked.
+type Answers = [Vec<Option<bool>>];
+
 /// The calls of `left` the candidate at `place` goes down at, when it goes
 /// down at one and stays at every other; `None` otherwise. The unknown of the
 /// measure holds the candidate.
@@ -362,7 +366,7 @@ fn column<'r>(
     search: &Search<'r>,
     left: &[usize],
     place: usize,
-    (below, same): (&mut [Vec<Option<bool>>], &mut [Vec<Option<bool>>]),
+    (below, same): (&mut Answers, &mut Answers),
 ) -> Elab<'r, Option<Vec<usize>>> {
     let mut down = Vec::new();
     for &call in left {

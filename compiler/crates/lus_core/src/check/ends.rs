@@ -336,6 +336,7 @@ pub fn erased_may_not_end_at(
 /// names in its fields, and the name of the definition stands for it
 /// (`lang.md` 2.8). Anywhere else what takes a record written there may
 /// project it, so a name in its fields is a mention.
+#[allow(clippy::too_many_arguments)]
 fn walk(
     store: &TermStore,
     signature: &Signature,
