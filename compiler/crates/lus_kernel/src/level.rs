@@ -161,6 +161,9 @@ struct Marked {
     context: ContextId,
     /// The node of each level the member writes.
     own: Rc<BTreeMap<LevelId, Level>>,
+    /// The innermost term the source wrote around the first read at the
+    /// mark, which the constraints read there stand at.
+    origin: Origin,
 }
 
 /// The level graph of the kernel: one node for each level of the core and
@@ -375,8 +378,8 @@ impl Graph {
 
     /// The node of the inner level `level` of the member of context
     /// `context`, read at the mention whose levels stand at `own` and whose
-    /// mark stands at `mark`, in the check of `global`: one node, made at
-    /// the first read (`docs/compiler.md` 3.3). The constraints of the block
+    /// mark stands at `mark`, in the check of `global` near the term at
+    /// `origin`: one node, made at the first read (`docs/compiler.md` 3.3). The constraints of the block
     /// on it are put when the check ends ([`check_global`]).
     ///
     /// # Cost
@@ -389,7 +392,7 @@ impl Graph {
         level: LevelId,
         mark: Level,
         own: &BTreeMap<LevelId, Level>,
-        global: GlobalId,
+        (global, origin): (GlobalId, Origin),
     ) -> Level {
         if let Some(&node) = self.inner_nodes.get(&(mark, level)) {
             return node;
@@ -400,6 +403,7 @@ impl Graph {
             slot.insert(Marked {
                 context,
                 own: Rc::new(own.clone()),
+                origin,
             });
             self.marks.entry(global).or_default().push(mark);
         }
@@ -795,6 +799,21 @@ fn expand<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
     let signature = kernel.signature;
     let here = signature.context_id(id).map(|c| signature.block_of(c));
     let mentions = kernel.levels.mentions.remove(&id).unwrap_or_default();
+    // The term that made each mark: what is read at it stands there.
+    let mut made_at: BTreeMap<Level, Origin> = BTreeMap::new();
+    for mention in &mentions {
+        let mark = signature
+            .context(mention.context)
+            .and_then(|context| context.mark);
+        if let Some(&(_, node)) =
+            mark.and_then(|mark| mention.own.iter().find(|(level, _)| *level == mark))
+        {
+            let slot = made_at.entry(node).or_insert(mention.origin);
+            if slot.is_checker() {
+                *slot = mention.origin;
+            }
+        }
+    }
     for mention in mentions {
         // A mention inside its block stands at the block's own levels,
         // whose constraints are what this check derives.
@@ -877,14 +896,18 @@ fn expand<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
             .map(|(&(_, level), &node)| (level, node))
             .collect();
         let own = |level: LevelId| marked.own.get(&level).copied();
+        let origin = match made_at.get(&mark) {
+            Some(origin) if !origin.is_checker() => *origin,
+            _ => marked.origin,
+        };
         for &(level, node) in &read {
             for up in [true, false] {
                 let ends = walk(&block, context, &read, level, up);
                 for (other, steps) in ends {
                     let at = kernel.levels.node_of(other, &own, Some(mark));
                     match up {
-                        true => kernel.levels.steps(node, at, steps, id, Origin::CHECKER),
-                        false => kernel.levels.steps(at, node, steps, id, Origin::CHECKER),
+                        true => kernel.levels.steps(node, at, steps, id, origin),
+                        false => kernel.levels.steps(at, node, steps, id, origin),
                     }
                 }
             }
@@ -1335,6 +1358,17 @@ fn cycle_of(constraints: &[Constraint]) -> Option<Vec<Constraint>> {
     Some(steps)
 }
 
+/// Of two constraints of one path, the one that tells the writer more where
+/// the path closes a cycle: one the source wrote that goes up a level, then
+/// one the source wrote, then one that goes up a level, the first at a tie.
+fn telling(one: Constraint, other: Constraint) -> Constraint {
+    let rank = |c: &Constraint| (!c.origin.is_checker(), c.steps > 0);
+    match rank(&other) > rank(&one) {
+        true => other,
+        false => one,
+    }
+}
+
 /// One edge of what a check needs, read through the nodes no term names:
 /// `from + steps <= to`, with `None` for the lowest level as `from` where a
 /// path starts at a node only the lowest level bounds from below, and the
@@ -1436,7 +1470,7 @@ fn read_through(
         }
     }
     // The named components each component reaches through unnamed ones, the
-    // most steps on the way, and the constraint the way begins with.
+    // most steps on the way, and the constraint on the way that tells the most ([`telling`]).
     // Components are numbered so that one reaches only lower numbers.
     let mut reach: Vec<BTreeMap<Level, (u32, Constraint)>> = vec![BTreeMap::new(); count];
     for (number, members) in members.iter().enumerate() {
@@ -1456,8 +1490,8 @@ fn read_through(
                 match stands.get(target).copied().flatten() {
                     Some(to) => add(to, edge.steps, *edge),
                     None => {
-                        for (&to, &(steps, _)) in reach.get(target).into_iter().flatten() {
-                            add(to, edge.steps.saturating_add(steps), *edge);
+                        for (&to, &(steps, rest)) in reach.get(target).into_iter().flatten() {
+                            add(to, edge.steps.saturating_add(steps), telling(*edge, rest));
                         }
                     }
                 }

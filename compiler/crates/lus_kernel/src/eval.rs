@@ -2084,7 +2084,9 @@ pub(crate) fn standing<S: Terms>(
     if instance.is_some() {
         return instance.clone();
     }
-    let fresh = fresh_outside(kernel, kernel.signature.context_id(id), Origin::CHECKER);
+    // A mention the kernel built stands at the term the source wrote around it.
+    let near = kernel.cache.near;
+    let fresh = fresh_outside(kernel, kernel.signature.context_id(id), near);
     if let Some(nodes) = &fresh
         && let Some(mark) = within_of(kernel, id).and_then(|within| within.mark)
         && let Some(place) = places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
@@ -2321,7 +2323,8 @@ pub(crate) fn former_standing<S: Terms>(
         return instance.clone();
     }
     let context = kernel.signature.former_context_id(id);
-    let fresh = fresh_outside(kernel, context, Origin::CHECKER);
+    let near = kernel.cache.near;
+    let fresh = fresh_outside(kernel, context, near);
     if let Some(nodes) = &fresh
         && let Some(mark) = former_mark(kernel, id)
         && let Some(place) = former_places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
@@ -2440,10 +2443,10 @@ pub(crate) fn level_in<S: Terms>(kernel: &mut Kernel<'_, S>, env: &Env, level: L
         && let Some(within) = kernel.levels.within(kernel.signature, context)
         && within.inner.contains(&level)
     {
-        let global = kernel.global;
+        let at = (kernel.global, kernel.cache.near);
         return kernel
             .levels
-            .inner_node(context, level, mark, &renaming.own, global);
+            .inner_node(context, level, mark, &renaming.own, at);
     }
     let here = kernel
         .signature

@@ -57,7 +57,7 @@ those the table adds: `lus_term` on `lus_image` and `num-bigint`,
 |---|---|---|
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
-| `lus_term` | The data of the core: ids, terms, the store and its readers (`Terms`, `StoreCopy`), the signature with `Builtins` and what it holds (the level scheme, the formula of a class, the index of the rules of computation), the table of the names of the library (`library`), the children of a term (`children`), what a read notes (`read_set`), the tables the passes fill (`check::CheckInfo`, `check::Kind`), the formats of a problem and a certificate of 3.1 (`arith`), and the names of the integer and float types and operations. It evaluates nothing and searches nothing | `lus_image`, `num-bigint`, `hashbrown` |
+| `lus_term` | The data of the core: ids, terms, the store and its readers (`Terms`, `StoreCopy`), the signature with `Builtins` and what it holds (the level context of each block, the formula of a class, the index of the rules of computation), the table of the names of the library (`library`), the children of a term (`children`), what a read notes (`read_set`), the tables the passes fill (`check::CheckInfo`, `check::Kind`), the formats of a problem and a certificate of 3.1 (`arith`), and the names of the integer and float types and operations. It evaluates nothing and searches nothing | `lus_image`, `num-bigint`, `hashbrown` |
 | `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `lus_term`, `num-bigint` |
 | `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes, makes every diagnostic of the checker and of the kernel (`kernel`), and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_kernel`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
@@ -546,26 +546,48 @@ function that is not run: it makes a cell.
 makes, where an address is a symbol and not a number, and where `read` and
 `write` of `memory.lus` have their equations.
 
-**Universe levels** are checked once, after the last module
-(`lus_core::level`). A mention writes an instance from when it is made,
-the checker's as the program's (`lus_core::make`): where a level graph is
-at hand its levels are made there, under the scheme, with the mark noted;
-where none is, as in a rule of evaluation, `Cx` names them, and the graph
-gives them their levels, under the scheme, the first time it reads one, as
-it gives an inner level its level. Either way no constraint names them
-before the scheme does. The terms of a declaration are read at the
-instance of the mention that reads them (`eval::read_former`,
-`eval::read_ctor`); as written they stand at the levels of their own
-statement (`own_params`, `own_fields`), which the check of the declaration
-and a walk that evaluates nothing read. The levels of the types the checker
-wrote in the terms of a statement, the goals and the hypotheses of its
-decided holes too, join the graph before its levels are named at their
-least (`lus_core::check::written`, from `generalize::close`), so they are
-part of what the statement made and an entry of it keeps them, each at its
-place. There a mention of another statement that has a scheme and writes
-no instance is a fault of the compiler, LUS9003. The graph also notes each
-mark and each inner level made at a mark (`lang.md` 1.4), and an entry keeps
-those its statement noted.
+**Universe levels** (`lang.md` 1.4) are generalized once for each block,
+when its last statement ends (`generalize::close`). A block's statements
+are found by the transitive rule of 1.4 (`items`); a block still open is
+handed to neither the passes nor the kernel until it closes (`top`).
+
+The checker keeps a level graph of its own (`lus_core::level`) for what
+elaboration chooses: the solutions of level unknowns, and the names of a
+block's levels at its end. The levels of the types the checker wrote in a
+block's terms, the goals and the hypotheses of its decided holes too, join
+that graph before the levels are named at their least
+(`lus_core::check::written`), since naming a level at its least needs its
+bounds from below. A level of another block names no level of the block
+there. The context the checker writes into the signature
+(`lus_term::level::LevelContext`) holds its choices, which the kernel
+reads: the levels, the inner levels and the mark, the levels only a proof
+names (`held`), and the variance. Its `edges`, `within` and `aliases` are
+the checker's own reading of its graph, which later mentions in the
+checker instantiate; the kernel reads none of them.
+
+A block has one context for each set of levels its members write: a
+mention of a member writes the levels the member's own type names and the
+**mark**, a level of the block that stands for the mention. Every other
+level of the block is an **inner level** of that mention, made the first
+time a rule reads it at the mark, with the constraints of the block and
+every unread inner level read through. Elimination of the unread levels is
+exact for constraints `x + k <= y`, so the order of reads changes nothing.
+Two marks that conversion finds one term are linked, and read one inner
+level each. A level only a proof names, a decided hole, an `ap` or the
+proof a cast is along, is listed in `held` and read through as a level no
+term names, since no rule reads a proof (`lang.md` 1.5).
+
+A mention writes an instance from when it is made, the checker's as the
+program's (`lus_core::make`): where a level graph is at hand its levels are
+made there, under the checker's context, with the mark noted; where none
+is, as in a rule of evaluation, `Cx` names them, and the graph gives them
+their levels the first time it reads one, as it gives an inner level its
+level. The terms of a declaration are read at the instance of the mention
+that reads them (`eval::read_former`, `eval::read_ctor`); as written they
+stand at the levels of their own block (`own_params`, `own_fields`). There
+a mention of another block that has a context and writes no instance is a
+fault of the compiler, LUS9003. The graph notes each mark and each inner
+level made at a mark, and an entry keeps those its statement noted.
 
 ### 3.4 The core and its passes
 
@@ -787,17 +809,37 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | What stands while an atomic invariant is open | `atomic` | 4.8 | LUS4024, LUS4029 |
 | The orders of the atomic instructions, at each instance a key closes | `order` | 2.15, 4.10 | LUS4026 |
 
-Then the universe levels, once, on a graph the kernel builds itself
-(`level`, 1.4). It reads which levels an instance writes off the checker's
-scheme, as it reads the places of an instance, and every constraint off its
-own check; a refusal is LUS7001, since the checker judges levels first. A type former that no definition is bound to is checked with
-the first definition that mentions it. A global with no context stands at
-levels of the program: what its check needs joins the constraints of the
-program, refused where they close a cycle that goes up a level. With each global it checks the
-variance the context of its block declares (`variance`, 1.4): one walk of
-its body and of the constructors of the formers of its statement, the walk
-the checker infers the variance with, finds where each level stands, and a
-declared variance that does not admit it is refused.
+Then the universe levels of each global (`level::check_global`). The
+kernel derives the constraints of each block (`lang.md` 1.4): it reads
+which levels an instance writes off the checker's context, as it reads the
+places of an instance, and every constraint off its own check. Typing
+records each constraint it needs between nodes; a mention of another
+block records its instance, and an inner level read at its mark the
+mention it was read at. When the check of a global ends, each such mention
+gets the constraints of its block: those on the levels it writes, read
+onto them once for each context (`projected`), and those on each inner
+level read at its mark, with the inner levels read nowhere there read
+through. A level of another block read at no instance stands at one
+instance of that block made for the check (`Graph::read_level`). Then
+every constraint of the check is read through the nodes no term names, the
+levels only a proof names among them (`read_through`, exact for `x + k <=
+y`), onto levels of the block, of the program and the lowest level; a
+level of another block there is LUS7001, since every reader gives one an
+instance. What it reads is kept with the block, and with the global for
+its verdict (`Graph::derived`). After the block's last member is checked,
+the block's constraints, with those of the program and the lowest level
+below every level, must go up a level around no cycle (`level::end_block`);
+they are then the block's constraints, which later mentions read, and what
+they say of the levels of the program, read through the block's own,
+joins the program's. A cycle is LUS2006, the writer's error, shown at the
+step the source wrote last, with each step. A global with no context
+stands at levels of the program: what its check needs joins the
+constraints of the program. A type former that no definition is bound to
+is checked with the first definition that mentions it. With each global it
+checks the shape and the variance of the context of its block (`variance`,
+1.4): one walk of its body and of the constructors of the formers of its
+statement, the walk the checker infers the variance with, finds where each
+level stands, and a declared variance that does not admit it is refused.
 
 Typing runs over every definition before the rest, and records what the
 later checks read: what each branch of a `match` learned, which the rules of
@@ -877,7 +919,7 @@ passes (`TermStore::delta_since`, `StoreCopy::apply`), and the kernel
 checks the piece there (`lus_kernel::Checking`). A piece is cut at the end
 of each module, and inside one once the store has grown by 32,768 nodes
 since the last: each costs a copy of the signature.
-What no global reaches and the levels are checked once, at the end. The
+What no global reaches, and the levels of the program, are checked once, at the end. The
 copy, a `StoreCopy`, holds only what the kernel reads: the nodes, term
 lists and telescopes that the types, bodies, formers and constructors of
 the piece reach, under the ids of the store, and no origins, since a place

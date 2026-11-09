@@ -1599,9 +1599,10 @@ public RoomMail = type { public Asked(operation: RoomOperation, bound: Bound), p
 
 // The types of each kind, as `OperationIn`, `MailIn`, `ReplyIn` and
 // `RepliedIn` give them below, for the answer and `Parking`, which are in the
-// cycle of the spawn's operation. A definition of that cycle has one level
-// (lang.md 1.4), and those below stand at levels of their own at each
-// mention, so they are kept apart; the two read the same, and convert.
+// cycle of the spawn's operation. The definitions of that cycle are one
+// block, at its own levels inside it (lang.md 1.4), and those below stand at
+// levels of their own at each mention, so they are kept apart; the two read
+// the same, and convert.
 
 public OperationIn = function (kind: OperationKind) -> Type {
     match kind {

@@ -79,12 +79,16 @@ fn a_definition_made_of_copies_is_copied_with_them() {
 fn levels_that_need_each_other_around_a_cycle_are_an_error() {
     // `Big` is one local, so a value of `Big` that is `Big` asks a level to
     // be below itself, whatever copies of `X` stand around it.
+    // The kernel finds the cycle in the constraints it derives for `Y`, and
+    // the run reports it as the writer's error (`lang.md` 1.4).
     let out = files(&lus_testkit::program_files!(
         "levels_that_need_each_other_around_a_cycle_are_an_error"
     ));
-    assert_eq!(out.codes(), vec!["LUS2006"]);
-    assert_eq!(out.field("definitions"), vec!["Y"]);
-    assert!(!out.only().notes.is_empty());
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.pass_codes(), vec!["LUS2006"]);
+    let found = &out.passes[0];
+    assert_eq!(elab_lib::field(found, "definitions"), vec!["Y"]);
+    assert!(!found.notes.is_empty());
 }
 
 // ---- holes ------------------------------------------------------------------

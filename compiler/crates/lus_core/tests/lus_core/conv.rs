@@ -1551,7 +1551,6 @@ fn a_thrown_away_attempt_leaves_no_level_equality() {
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     assert_eq!(run.both_ways(0, &left, &right), "equal");
     assert_eq!(run.levels.edge_count(), edges);
-    assert!(run.levels.check().is_ok(), "{:?}", run.levels.check());
 }
 
 #[test]

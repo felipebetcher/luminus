@@ -1,0 +1,8 @@
+// The type of a field is read at the levels of the instance of the type it
+// is a field of (lang.md 1.4): `K.Gate` stands at the levels `Kit` stands at
+// in the parameter of `Held`, which are levels of `Held`, never at the
+// levels of `Kit` itself.
+
+Kit = free type { Kit(Gate: tracked Type) };
+
+Held = type (K: Kit) { Held(gate: K.Gate) };

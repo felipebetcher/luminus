@@ -547,7 +547,6 @@ fn elaborate_once<'s>(
         run.declared.push(whole);
         in_own_region(&mut run, |run| left(run, &whole, true));
     }
-    in_own_region(&mut run, universe_cycle);
     found_cycles(&mut run);
     // A `public` signature names `public` things, which only the whole run can say
     // (`lang.md` 2.9).
@@ -2496,60 +2495,4 @@ fn found_cycles<'r>(run: &mut Elaboration<'_, 'r>) {
             }
         }
     }
-}
-
-/// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
-/// The types the checker wrote in the bodies are types of the program as
-/// much as the ones the source wrote: each statement put theirs in the graph
-/// before its levels were named at their least
-/// (`crate::generalize::close`).
-fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
-    let Err(cycle) = run.ctx.levels().check() else {
-        return;
-    };
-    // The cycle is shown where it closes: at the definition checked last,
-    // the program's own where the cycle goes through it, as the library is
-    // checked first.
-    let Some(first) = cycle
-        .edges()
-        .iter()
-        .filter(|edge| !edge.origin.is_checker())
-        .max_by_key(|edge| edge.origin.0)
-        .or(cycle.edges().first())
-        .copied()
-    else {
-        return;
-    };
-    let mut names: Vec<String> = Vec::new();
-    let mut notes: Vec<(lus_diag::span::Loc, String)> = Vec::new();
-    for edge in cycle.edges() {
-        let name = match run.ctx.definition_of_origin(edge.origin) {
-            Some(definition) => run.ctx.text(definition.sym).to_string(),
-            None => String::new(),
-        };
-        let loc = run.ctx.loc(edge.origin);
-        let step = if edge.steps > 0 {
-            format!("`{name}` needs a level above this one")
-        } else {
-            format!("`{name}` needs a level at least this high")
-        };
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-        notes.push((loc, step));
-    }
-    let loc = run.ctx.loc(first.origin);
-    let mut diagnostic = Diagnostic::new(
-        codes::UNIVERSE_CYCLE,
-        loc,
-        "the universe levels of these definitions need each other around a cycle",
-    )
-    .with_data(
-        "definitions",
-        Data::List(names.into_iter().map(Data::Str).collect()),
-    );
-    for (at, message) in notes {
-        diagnostic = diagnostic.with_note(at, message);
-    }
-    run.diagnostics.push(diagnostic);
 }

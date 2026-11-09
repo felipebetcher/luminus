@@ -1,6 +1,6 @@
-//! Levels of definitions (`lang.md` 1.4): a mention writes an instance of
-//! the own levels of a definition, and the end of a statement names each
-//! level at the least it can be before it reads the scheme.
+//! Levels of blocks (`lang.md` 1.4): a mention writes an instance of the
+//! levels of a block, and the end of a block names each level at the least
+//! it can be before the checker reads its context.
 
 use crate::std_lib;
 
@@ -91,7 +91,8 @@ fn a_hole_that_is_a_type_is_at_least_its_solution() {
 fn some_value_of_a_former_is_at_least_what_it_leaves_out() {
     // The content of an invariant is at the lowest level, and some value
     // of `Tagged` that leaves out a `key` of type `Type` is above it: the
-    // checker finds the cycle, where the kernel alone did.
+    // kernel finds the cycle in the constraints it derives, the writer's
+    // error.
     let out = std_lib::run(&lus_testkit::program!(
         "some_value_of_a_former_is_at_least_what_it_leaves_out"
     ));
@@ -134,6 +135,14 @@ fn a_type_stands_where_a_type_above_it_is_asked() {
     // level at the lowest one, and `Type` would then stand below it.
     let out = std_lib::run(&lus_testkit::program!(
         "a_type_stands_where_a_type_above_it_is_asked"
+    ));
+    clean(&out);
+}
+
+#[test]
+fn a_field_of_a_parameter_stands_at_the_instance_of_its_type() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_field_of_a_parameter_stands_at_the_instance_of_its_type"
     ));
     clean(&out);
 }
