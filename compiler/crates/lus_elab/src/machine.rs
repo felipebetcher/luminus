@@ -153,30 +153,6 @@ pub(crate) fn of_statement(ctx: &Ctx<'_, '_>, stmt: StmtId) -> Option<((ModuleId
     }
 }
 
-/// The async function whose plain function is the global `global`.
-pub(crate) fn of_plain(ctx: &Ctx<'_, '_>, global: GlobalId) -> Option<(ModuleId, ExprId)> {
-    let item = ctx.item_of_global(global)?;
-    let session = ctx.session();
-    let stmt = session
-        .items(item.module)
-        .get(item.index as usize)?
-        .definition;
-    let ast = &session.module(item.module)?.ast;
-    let Stmt::Def {
-        value: Some(value), ..
-    } = *ast.stmt(stmt)
-    else {
-        return None;
-    };
-    match ast.expr(value) {
-        Expr::Machine {
-            function,
-            part: MachinePart::Plain,
-        } => Some((item.module, *function)),
-        _ => None,
-    }
-}
-
 /// What the plain function of an async function saw, as an entry of a
 /// statement keeps it: each term by the place a map gives it, each name by
 /// its text, each site by its place in the statement.

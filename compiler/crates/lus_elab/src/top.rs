@@ -256,12 +256,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
         self.failed.contains(&item)
     }
 
-    /// Writes the entries of the statements whose globals and type formers
-    /// all lie below `upto`, which the passes went over.
-    pub(crate) fn keep_passed(&mut self, upto: (u32, u32)) {
-        crate::cache::keep_passed(&mut self.ctx, &self.check, upto);
-    }
-
     /// What the passes over the core inferred. It is empty until they run.
     pub fn check_info(&self) -> &CheckInfo {
         &self.check
@@ -288,18 +282,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// orders, which the driver of the passes writes into together.
     pub(crate) fn ordering(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo, &mut Orders) {
         (&mut self.ctx, &mut self.check, &mut self.orders)
-    }
-
-    /// The context with the table of what may not end and never reduces.
-    pub(crate) fn ctx_and_closed(&mut self) -> (&mut Ctx<'s, 'r>, &mut Table) {
-        (&mut self.ctx, &mut self.closed)
-    }
-
-    /// The context, the table of what may not end and never reduces, and
-    /// what the passes inferred: what the passes over the type formers of a
-    /// piece check what they keep against.
-    pub(crate) fn passing(&mut self) -> (&mut Ctx<'s, 'r>, &mut Table, &mut CheckInfo) {
-        (&mut self.ctx, &mut self.closed, &mut self.check)
     }
 }
 
@@ -435,7 +417,7 @@ fn elaborate_all<'s>(
     loop {
         let mut run = elaborate_once(session, cache, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
-            crate::cache::finish_run(&mut run.ctx, &run.check);
+            crate::cache::finish_run(&mut run.ctx);
             crate::cache::report(&run);
             return run;
         }
@@ -480,11 +462,6 @@ fn elaborate_once<'s>(
     {
         run.ctx.use_cache(cache.clone());
     }
-    // A run made again from fuels or actions an earlier attempt found does
-    // not elaborate as a first one does: it keeps and takes no record of a
-    // module.
-    let first = run.given.0.is_empty() && run.given_actions.is_empty();
-    crate::cache::begin_run(&mut run.ctx, first);
     for module in session.modules() {
         if module.state != ModuleState::Ok {
             continue;
@@ -553,8 +530,7 @@ fn module_items<'s>(
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
             let defined = run.definitions.len() > defined;
-            let (ctx, closed) = run.ctx_and_closed();
-            crate::cache::end_statement(ctx, closed, clean, &fuels, defined);
+            crate::cache::end_statement(&mut run.ctx, clean, &fuels, defined);
             let so_far = Declared {
                 module,
                 globals: (first.0, run.ctx.cx().signature().global_count()),
@@ -877,14 +853,7 @@ struct Attempt {
 fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
     let given = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
     let mut fuelled = given.clone();
-    // An entry of an earlier run whose reads all hold starts the attempts
-    // with the fuels it ended with, so the first attempt takes its body.
-    if fuelled.is_empty()
-        && let Some(preset) = crate::cache::fuels_to_try(&mut run.ctx, &mut run.closed)
-    {
-        fuelled = preset;
-    }
-    let outcome = attempts(run, attempt, &mut fuelled, &given);
+    let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
@@ -898,13 +867,12 @@ fn attempts<'r>(
     run: &mut Elaboration<'_, 'r>,
     attempt: &Attempt,
     fuelled: &mut Vec<SourceExpr>,
-    given: &[SourceExpr],
 ) -> Elab<'r, ()> {
     // An error that most often rides on a move that succeeds is built
     // short, and a statement that fails after one was built is elaborated
     // again in full, so the error it reports says all it can.
     let was = run.ctx.set_errors_in_full(false);
-    let outcome = attempts_short(run, attempt, fuelled, given);
+    let outcome = attempts_short(run, attempt, fuelled);
     run.ctx.set_errors_in_full(was);
     outcome
 }
@@ -914,7 +882,6 @@ fn attempts_short<'r>(
     run: &mut Elaboration<'_, 'r>,
     attempt: &Attempt,
     fuelled: &mut Vec<SourceExpr>,
-    given: &[SourceExpr],
 ) -> Elab<'r, ()> {
     // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
@@ -926,16 +893,6 @@ fn attempts_short<'r>(
         run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
         let outcome = once(run, attempt);
-        // The fuels an entry gave were not those of a body that holds: the
-        // attempts start again from the fuels given, as with no entry.
-        if crate::cache::fuels_were_wrong(&mut run.ctx) {
-            run.ctx.rewind(start);
-            run.closed.clear();
-            start = run.ctx.checkpoint();
-            fuelled.clear();
-            fuelled.extend_from_slice(given);
-            continue;
-        }
         let wanted = match &outcome {
             Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
             Err(ElabError::Plain(diagnostic))
@@ -1511,15 +1468,6 @@ fn define<'r>(
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
-    // A body an earlier run made, where nothing it read has changed, is
-    // taken in place of elaborating the value again.
-    let declared_global = ctx.global_of_item(item);
-    if let Some(loaded) = crate::cache::before_body(ctx, closed, item, name, declared_global) {
-        ctx.cx_mut()
-            .signature_mut()
-            .set_global_body(loaded.global, loaded.body)?;
-        return finish_definition(ctx, loaded.global, declared, value);
-    }
     // A call that is the whole value may be the call of `memory.static`,
     // which stands here and nowhere else (`lang.md` 2.2).
     let site = matches!(ctx.expr(value), Expr::Call { .. }).then_some(value);
@@ -1593,7 +1541,6 @@ fn define<'r>(
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }
-    crate::cache::after_body(ctx, closed, global);
     finish_definition(ctx, global, declared, value)
 }
 

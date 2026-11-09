@@ -321,6 +321,17 @@ impl Store {
         Ok(found)
     }
 
+    /// Whether the local store holds any result.
+    ///
+    /// # Cost
+    ///
+    /// One query, which stops at the first row.
+    pub fn has_results(&self) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM main.result LIMIT 1", [], |_| Ok(()))
+            .is_ok()
+    }
+
     /// Keeps `bytes` as the result of `key`, in place of the one before.
     /// The writer thread hashes, compresses and commits it with a batch;
     /// a batch that cannot be written is dropped.

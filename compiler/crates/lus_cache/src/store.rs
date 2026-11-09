@@ -2,7 +2,6 @@
 //! of writes, and its GC.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -25,18 +24,10 @@ mod tests;
 
 /// The version of the layout of the file. A change makes a new file, so no
 /// reader meets a layout it does not know.
-pub const SCHEMA: u32 = 4;
+pub const SCHEMA: u32 = 5;
 
 /// How many keys one query asks at most.
 pub const AT_ONCE: usize = 256;
-
-/// The sum a row is written with, to find a row whose bytes went wrong on
-/// the disk: it is no key, and no one chooses the bytes against it, so a
-/// sum of 128 bits that costs a tenth of a key's hash is enough. Two rows of
-/// one key with one sum are kept once, which at worst loses one.
-pub fn row_sum(bytes: &[u8]) -> [u8; 16] {
-    xxhash_rust::xxh3::xxh3_128(bytes).to_le_bytes()
-}
 
 /// Seconds in a day: the unit of the dates of use and of the GC.
 const DAY: i64 = 86_400;
@@ -130,68 +121,6 @@ static SAID_OFF: AtomicBool = AtomicBool::new(false);
 /// Whether a dropped write was said in this process.
 static SAID_DROPPED: AtomicBool = AtomicBool::new(false);
 
-/// What a row is for. The rows of every kind are in one table of the file,
-/// and a reader asks the rows of one kind.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Table {
-    /// What elaborating a statement made, by the key of the statement.
-    Statement,
-    /// The record of a module or of a piece of one, by its key: one row a
-    /// key, the one written last, which knows the most.
-    Module,
-    /// What a row of another table holds beside what checks it, by that
-    /// row's key, named by its sum from that row and from records: the
-    /// terms a statement made, the kernel's bytes of a verdict. A record
-    /// reads these and not the reads beside them.
-    Entry,
-    /// A verdict of the kernel, by the key of what it checked.
-    Verdict,
-    /// What a whole command wrote, by the key of its arguments: one row a
-    /// key, the one written last, which read the files as they are now.
-    Run,
-}
-
-impl Table {
-    /// Whether a row written replaces the other rows of its key.
-    fn replaces(self) -> bool {
-        matches!(self, Table::Module | Table::Run)
-    }
-
-    /// The number of the kind in the column `kind`.
-    fn code(self) -> i64 {
-        match self {
-            Table::Statement => 0,
-            Table::Module => 1,
-            Table::Verdict => 2,
-            Table::Run => 4,
-            Table::Entry => 5,
-        }
-    }
-}
-
-/// A row as [`Store::rows`] found it, to mark used.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RowId {
-    /// The id of the row.
-    id: i64,
-    /// Whether the row is in the local store; a row of a read-only store
-    /// is never marked.
-    local: bool,
-    /// When the row was last marked used, in seconds since the epoch.
-    used: i64,
-}
-
-/// A row: its bytes, and its id to mark it used.
-#[derive(Clone, Debug)]
-pub struct Row {
-    /// Where the row is.
-    pub id: RowId,
-    /// The bytes, checked against the sum they were written with.
-    pub bytes: Vec<u8>,
-    /// That sum, which names the row among those of its key.
-    pub sum: [u8; 16],
-}
-
 /// What a GC removed.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct GcReport {
@@ -228,10 +157,6 @@ pub struct Store {
     /// Whether the local file reported itself broken. It is then set aside,
     /// and this connection reads nothing more of it and writes nothing.
     broken: Cell<bool>,
-    /// The rows marked used and not written yet, and the keys whose rows
-    /// of a kind are.
-    marks: RefCell<Vec<RowId>>,
-    key_marks: RefCell<Vec<(Table, Hash)>>,
     /// The keys of the results read that were not used today, to mark.
     result_marks: RefCell<Vec<Hash>>,
     /// The thread that writes the results of this connection, once one is
@@ -312,8 +237,6 @@ impl Store {
             file,
             attached: Vec::new(),
             broken: Cell::new(false),
-            marks: RefCell::new(Vec::new()),
-            key_marks: RefCell::new(Vec::new()),
             result_marks: RefCell::new(Vec::new()),
             writer: RefCell::new(None),
         };
@@ -342,8 +265,6 @@ impl Store {
             opened: self.opened,
             attached: Vec::new(),
             broken: Cell::new(false),
-            marks: RefCell::new(Vec::new()),
-            key_marks: RefCell::new(Vec::new()),
             result_marks: RefCell::new(Vec::new()),
             writer: RefCell::new(None),
         };
@@ -392,205 +313,6 @@ impl Store {
                 .iter()
                 .map(|(schema, _)| (schema.as_str(), false)),
         )
-    }
-
-    /// The rows of `table` under `key`, oldest first, the local store first
-    /// and then each read-only store in order. A row whose bytes do not
-    /// match their sum is left out; a store that fails to answer gives
-    /// none.
-    ///
-    /// # Cost
-    ///
-    /// One indexed query a store, and a hash of the bytes of each row.
-    pub fn rows(&self, table: Table, key: &Hash) -> Vec<Row> {
-        self.rows_of(table, std::slice::from_ref(key))
-            .pop()
-            .unwrap_or_default()
-    }
-
-    /// The rows of `table` under each of `keys`, as [`Store::rows`] gives
-    /// them, in the order of the keys.
-    ///
-    /// # Cost
-    ///
-    /// One query for each store and each run of up to [`AT_ONCE`] keys,
-    /// in place of one for each key.
-    pub fn rows_of(&self, table: Table, keys: &[Hash]) -> Vec<Vec<Row>> {
-        let mut out: Vec<Vec<Row>> = keys.iter().map(|_| Vec::new()).collect();
-        let mut by_key: BTreeMap<[u8; 32], Vec<usize>> = BTreeMap::new();
-        for (at, key) in keys.iter().enumerate() {
-            by_key.entry(key.0).or_default().push(at);
-        }
-        let distinct: Vec<[u8; 32]> = by_key.keys().copied().collect();
-        for (schema, local) in self.schemas() {
-            let mut found = Vec::new();
-            let asked = distinct
-                .chunks(AT_ONCE)
-                .try_for_each(|run| self.rows_in(schema, local, table, run, &mut found));
-            match asked {
-                Ok(()) => {
-                    found.sort_by_key(|(key, row)| (*key, row.id.id));
-                    for (key, row) in found {
-                        // A key asked once takes its row; one asked again
-                        // takes a copy for each place but the last.
-                        let places = by_key.get(&key).map_or(&[][..], Vec::as_slice);
-                        if let Some((last, others)) = places.split_last() {
-                            for at in others {
-                                out[*at].push(row.clone());
-                            }
-                            out[*last].push(row);
-                        }
-                    }
-                }
-                Err(error) if local => self.failed(&error),
-                Err(_) => {}
-            }
-        }
-        out
-    }
-
-    /// For each key and sum of `named`, the row of `table` that has them,
-    /// as [`Store::rows`] gives it, from the first store that holds it: the
-    /// row a record names, with no other row of its key read.
-    ///
-    /// # Cost
-    ///
-    /// One query for each store asked and each run of up to [`AT_ONCE`]
-    /// pairs, each a search of the index on key and sum. A read-only store
-    /// is asked only for the pairs the stores before it lack.
-    pub fn rows_named(&self, table: Table, named: &[(Hash, [u8; 16])]) -> Vec<Option<Row>> {
-        let mut out: Vec<Option<Row>> = named.iter().map(|_| None).collect();
-        let mut by_pair: BTreeMap<([u8; 32], [u8; 16]), Vec<usize>> = BTreeMap::new();
-        for (at, (key, sum)) in named.iter().enumerate() {
-            by_pair.entry((key.0, *sum)).or_default().push(at);
-        }
-        for (schema, local) in self.schemas() {
-            let asked: Vec<([u8; 32], [u8; 16])> = by_pair.keys().copied().collect();
-            if asked.is_empty() {
-                break;
-            }
-            let mut found = Vec::new();
-            let result = asked
-                .chunks(AT_ONCE)
-                .try_for_each(|run| self.named_in(schema, local, table, run, &mut found));
-            match result {
-                Ok(()) => {
-                    for (key, row) in found {
-                        // A pair asked once takes its row; one asked again
-                        // takes a copy for each place but the last.
-                        let Some(places) = by_pair.remove(&(key, row.sum)) else {
-                            continue;
-                        };
-                        if let Some((last, others)) = places.split_last() {
-                            for at in others {
-                                out[*at] = Some(row.clone());
-                            }
-                            out[*last] = Some(row);
-                        }
-                    }
-                }
-                Err(error) if local => self.failed(&error),
-                Err(_) => {}
-            }
-        }
-        out
-    }
-
-    /// The rows of `table` with the keys and sums `run` in one store, with
-    /// their keys, added to `found`.
-    fn named_in(
-        &self,
-        schema: &str,
-        local: bool,
-        table: Table,
-        run: &[([u8; 32], [u8; 16])],
-        found: &mut Vec<([u8; 32], Row)>,
-    ) -> rusqlite::Result<()> {
-        // As in `rows_in`: one statement for each size of a run, a short
-        // run asking its last pair again.
-        let size = run.len().next_power_of_two();
-        let pairs = vec!["(?, ?)"; size].join(", ");
-        let sql = format!(
-            "SELECT key, id, sum, bytes, used FROM {schema}.row
-             WHERE kind = ? AND (key, sum) IN (VALUES {pairs})"
-        );
-        let mut statement = self.conn.prepare_cached(&sql)?;
-        let last = run.last().copied().unwrap_or(([0; 32], [0; 16]));
-        let kind = table.code();
-        let mut asked: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + 2 * size);
-        asked.push(&kind);
-        for at in 0..size {
-            let (key, sum) = run.get(at).unwrap_or(&last);
-            asked.push(key);
-            asked.push(sum);
-        }
-        let rows = statement.query_map(asked.as_slice(), read_row)?;
-        for each in rows {
-            if let Some((key, row)) = each?.and_then(|read| checked(read, local)) {
-                found.push((key, row));
-            }
-        }
-        Ok(())
-    }
-
-    /// The rows of `table` under the keys `run` in one store, with their
-    /// keys, added to `found` oldest first.
-    fn rows_in(
-        &self,
-        schema: &str,
-        local: bool,
-        table: Table,
-        run: &[[u8; 32]],
-        found: &mut Vec<([u8; 32], Row)>,
-    ) -> rusqlite::Result<()> {
-        // One statement for each store and size of a run: a run shorter
-        // than the size asks its last key again.
-        let size = run.len().next_power_of_two();
-        let marks = vec!["?"; size].join(", ");
-        // No order is asked of the query: sorting a run of keys would copy
-        // every row into a sorter. The rows of one key are sorted after.
-        let sql = format!(
-            "SELECT key, id, sum, bytes, used FROM {schema}.row
-             WHERE kind = ? AND key IN ({marks})"
-        );
-        let mut statement = self.conn.prepare_cached(&sql)?;
-        let last = run.last().copied().unwrap_or([0; 32]);
-        let kind = table.code();
-        let mut asked: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + size);
-        asked.push(&kind);
-        asked.extend((0..size).map(|at| run.get(at).unwrap_or(&last) as &dyn rusqlite::ToSql));
-        let rows = statement.query_map(asked.as_slice(), read_row)?;
-        for each in rows {
-            if let Some((key, row)) = each?.and_then(|read| checked(read, local)) {
-                found.push((key, row));
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether any store holds a row of `table`.
-    ///
-    /// # Cost
-    ///
-    /// One indexed query a store asked, which stops at the first row.
-    pub fn has_rows(&self, table: Table) -> bool {
-        for (schema, local) in self.schemas() {
-            let sql = format!("SELECT 1 FROM {schema}.row WHERE kind = ?1 LIMIT 1");
-            let found = self
-                .conn
-                .prepare_cached(&sql)
-                .and_then(|mut statement| statement.exists(params![table.code()]));
-            match found {
-                Ok(true) => return true,
-                Ok(false) => {}
-                Err(error) => {
-                    if local {
-                        self.failed(&error);
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// What the local store knows of the file at `path`, an absolute path.
@@ -656,42 +378,8 @@ impl Store {
     pub fn write(&self) -> Write<'_> {
         Write {
             store: self,
-            rows: Vec::new(),
             stats: Vec::new(),
         }
-    }
-
-    /// Marks `rows` used now. The marks are written by [`Store::flush`] or
-    /// when the store is dropped, and only for the rows not marked in the
-    /// last day, so a run that finds what it marked yesterday writes
-    /// nothing. A row of a read-only store is never marked.
-    ///
-    /// # Cost
-    ///
-    /// Constant a row.
-    pub fn used(&self, rows: &[RowId]) {
-        let now = now_secs();
-        let mut marks = self.marks.borrow_mut();
-        marks.extend(
-            rows.iter()
-                .filter(|row| row.local && now.saturating_sub(row.used) >= DAY),
-        );
-    }
-
-    /// Marks `row` used as [`Store::used`] does, and when it is marked, the
-    /// rows of `table` under `keys` with it: the rows a record stands for
-    /// and never reads live as long as the record.
-    ///
-    /// # Cost
-    ///
-    /// Constant when `row` is not marked; else a copy of `keys`.
-    pub fn used_along(&self, row: RowId, table: Table, keys: &[Hash]) {
-        if !row.local || now_secs().saturating_sub(row.used) < DAY {
-            return;
-        }
-        self.marks.borrow_mut().push(row);
-        let mut key_marks = self.key_marks.borrow_mut();
-        key_marks.extend(keys.iter().map(|key| (table, *key)));
     }
 
     /// Writes the marks of [`Store::used`] and [`Store::used_along`], in one
@@ -703,38 +391,6 @@ impl Store {
     /// or a key.
     pub fn flush(&self) {
         self.flush_results();
-        let mut marks = std::mem::take(&mut *self.marks.borrow_mut());
-        let mut keys = std::mem::take(&mut *self.key_marks.borrow_mut());
-        if (marks.is_empty() && keys.is_empty()) || self.broken.get() {
-            return;
-        }
-        marks.sort_by_key(|row| row.id);
-        marks.dedup_by_key(|row| row.id);
-        keys.sort_by_key(|(table, key)| (table.code(), key.0));
-        keys.dedup();
-        if let Err(error) = self.mark(&marks, &keys, now_secs()) {
-            self.dropped(&error);
-        }
-    }
-
-    /// Writes the date `now` on `marks`, and on the rows under `keys` not
-    /// marked in the last day.
-    fn mark(&self, marks: &[RowId], keys: &[(Table, Hash)], now: i64) -> rusqlite::Result<()> {
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        {
-            let mut statement =
-                transaction.prepare_cached("UPDATE main.row SET used = ?1 WHERE id = ?2")?;
-            for row in marks {
-                statement.execute(params![now, row.id])?;
-            }
-            let mut statement = transaction.prepare_cached(
-                "UPDATE main.row SET used = ?1 WHERE kind = ?2 AND key = ?3 AND used < ?4",
-            )?;
-            for (table, key) in keys {
-                statement.execute(params![now, table.code(), key.0, now - DAY])?;
-            }
-        }
-        transaction.commit()
     }
 
     /// The lock of work in progress on `key`. See [`Claimed`].
@@ -801,68 +457,41 @@ impl Store {
         let cutoff = now.saturating_sub(i64::from(days).saturating_mul(DAY));
         let mut report = GcReport::default();
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let removed =
-            transaction.execute("DELETE FROM main.row WHERE used < ?1", params![cutoff])?;
         let results =
             transaction.execute("DELETE FROM main.result WHERE used < ?1", params![cutoff])?;
-        report.old = (removed + results) as u64;
+        report.old = results as u64;
         // `length` of a blob reads the header of its record, not its bytes.
         let total: i64 = transaction.query_row(
-            "SELECT coalesce(sum(length(bytes)), 0) FROM main.row",
-            [],
-            |row| row.get(0),
-        )?;
-        let blobs: i64 = transaction.query_row(
             "SELECT coalesce(sum(length(bytes)), 0) FROM main.blob",
             [],
             |row| row.get(0),
         )?;
-        let total = total + blobs;
         let limit = i64::try_from(max_bytes).unwrap_or(i64::MAX);
+        // Past the size, the results used longest ago go first, each counted
+        // by the bytes of its blob, which another result may share: the blobs
+        // no result names go after.
         if total > limit {
             let mut over = total - limit;
             let mut doomed = Vec::new();
             {
-                let mut oldest = transaction
-                    .prepare("SELECT id, length(bytes) FROM main.row ORDER BY used, id")?;
+                let mut oldest = transaction.prepare(
+                    "SELECT r.key, length(b.bytes) FROM main.result AS r
+                     JOIN main.blob AS b ON b.hash = r.blob ORDER BY r.used",
+                )?;
                 let mut rows = oldest.query([])?;
                 while over > 0
                     && let Some(row) = rows.next()?
                 {
-                    doomed.push(row.get::<_, i64>(0)?);
+                    doomed.push(row.get::<_, Vec<u8>>(0)?);
                     over -= row.get::<_, i64>(1)?;
                 }
             }
-            let mut delete = transaction.prepare_cached("DELETE FROM main.row WHERE id = ?1")?;
-            for id in &doomed {
-                delete.execute(params![id])?;
+            let mut delete =
+                transaction.prepare_cached("DELETE FROM main.result WHERE key = ?1")?;
+            for key in &doomed {
+                delete.execute(params![key])?;
             }
             report.over = doomed.len() as u64;
-            // The results used longest ago go next, each counted by the
-            // bytes of its blob, which another result may share: the
-            // blobs no result names go after.
-            if over > 0 {
-                let mut doomed = Vec::new();
-                {
-                    let mut oldest = transaction.prepare(
-                        "SELECT r.key, length(b.bytes) FROM main.result AS r
-                         JOIN main.blob AS b ON b.hash = r.blob ORDER BY r.used",
-                    )?;
-                    let mut rows = oldest.query([])?;
-                    while over > 0
-                        && let Some(row) = rows.next()?
-                    {
-                        doomed.push(row.get::<_, Vec<u8>>(0)?);
-                        over -= row.get::<_, i64>(1)?;
-                    }
-                }
-                let mut delete =
-                    transaction.prepare_cached("DELETE FROM main.result WHERE key = ?1")?;
-                for key in &doomed {
-                    delete.execute(params![key])?;
-                }
-                report.over += doomed.len() as u64;
-            }
         }
         let orphans = transaction.execute(
             "DELETE FROM main.blob WHERE NOT EXISTS
@@ -886,26 +515,7 @@ impl Store {
     /// Commits `batch` in one transaction, then checkpoints a WAL grown
     /// past its limit.
     fn commit_batch(&self, batch: &Write<'_>) -> rusqlite::Result<()> {
-        let now = now_secs();
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        {
-            let mut others = transaction.prepare_cached(
-                "DELETE FROM main.row WHERE kind = ?1 AND key = ?2 AND sum != ?3",
-            )?;
-            // A row written again is used now: a record written now may
-            // name it, and the GC must not remove it before the record.
-            let mut insert = transaction.prepare_cached(
-                "INSERT INTO main.row(kind, key, sum, bytes, used) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(kind, key, sum) DO UPDATE SET used = excluded.used",
-            )?;
-            for (table, key, bytes) in &batch.rows {
-                let sum = row_sum(bytes);
-                if table.replaces() {
-                    others.execute(params![table.code(), key.0, sum])?;
-                }
-                insert.execute(params![table.code(), key.0, sum, bytes, now])?;
-            }
-        }
         {
             let mut statement = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO main.stat
@@ -967,25 +577,11 @@ impl Drop for Store {
 pub struct Write<'s> {
     /// The store written.
     store: &'s Store,
-    /// The rows: kind, key, bytes.
-    rows: Vec<(Table, Hash, Vec<u8>)>,
     /// The rows of files.
     stats: Vec<StatRow>,
 }
 
 impl Write<'_> {
-    /// A row of `table` under `key`. A row with the same bytes under the
-    /// same key is not written twice, and is marked used now; a row of
-    /// [`Table::Module`] or [`Table::Run`] takes the place of the others of
-    /// its key.
-    ///
-    /// # Cost
-    ///
-    /// A copy of `bytes`.
-    pub fn row(&mut self, table: Table, key: &Hash, bytes: &[u8]) {
-        self.rows.push((table, *key, bytes.to_vec()));
-    }
-
     /// The row of a file, in place of the one at its path.
     ///
     /// # Cost
@@ -1004,7 +600,7 @@ impl Write<'_> {
     /// One write transaction, a hash of each row's bytes, and an index
     /// update a row.
     pub fn commit(self) -> bool {
-        if self.rows.is_empty() && self.stats.is_empty() {
+        if self.stats.is_empty() {
             return true;
         }
         let store = self.store;
@@ -1019,29 +615,6 @@ impl Write<'_> {
             }
         }
     }
-}
-
-/// A row as a query of `key, id, sum, bytes, used` reads it.
-type ReadRow = ([u8; 32], i64, [u8; 16], Vec<u8>, i64);
-
-/// Reads a row of a query of `key, id, sum, bytes, used`: `None` when its
-/// key or its sum is not of its size.
-fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<ReadRow>> {
-    let key = row.get_ref(0)?.as_blob().ok();
-    let key = key.and_then(|key| <[u8; 32]>::try_from(key).ok());
-    let sum = row.get_ref(2)?.as_blob().ok();
-    let sum = sum.and_then(|sum| <[u8; 16]>::try_from(sum).ok());
-    let (Some(key), Some(sum)) = (key, sum) else {
-        return Ok(None);
-    };
-    Ok(Some((key, row.get(1)?, sum, row.get(3)?, row.get(4)?)))
-}
-
-/// The row read, when its bytes match their sum.
-fn checked(read: ReadRow, local: bool) -> Option<([u8; 32], Row)> {
-    let (key, id, sum, bytes, used) = read;
-    let id = RowId { id, local, used };
-    (row_sum(&bytes) == sum).then_some((key, Row { id, bytes, sum }))
 }
 
 /// The name of the local file of the compiler `identity`.
@@ -1117,11 +690,6 @@ fn make_schema(conn: &Connection, identity: &Hash) -> rusqlite::Result<()> {
     let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS main.meta(name TEXT PRIMARY KEY, value) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS main.row(
-             id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, key BLOB NOT NULL,
-             sum BLOB NOT NULL, bytes BLOB NOT NULL, used INTEGER NOT NULL,
-             UNIQUE(kind, key, sum));
-         CREATE INDEX IF NOT EXISTS main.row_used ON row(used);
          CREATE TABLE IF NOT EXISTS main.result(
              key BLOB PRIMARY KEY, blob BLOB NOT NULL, used INTEGER NOT NULL) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS main.result_used ON result(used);

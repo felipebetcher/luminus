@@ -1162,9 +1162,6 @@ pub struct Checkpoint<'r> {
     /// Whether a request of the end being made was answered by an `Exited`:
     /// one answered since is undone with the request.
     stopped: bool,
-    /// How many bodies the cache saw begun: what it took or noted of a body
-    /// begun since is dropped with the body.
-    cache_bodies: u64,
 }
 
 /// An expression of the source, by its module and its place in the tree,
@@ -6324,12 +6321,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// The recursions the attempt being made gives a fuel, as
-    /// [`Ctx::set_fuelled`] set them.
-    pub(crate) fn fuelled_sites(&self) -> Vec<SourceExpr> {
-        self.fuelled.keys().copied().collect()
-    }
-
     /// The expression of the tree being elaborated, the module's or one the
     /// checker wrote in its place, as [`Ctx::written_at`] names it.
     ///
@@ -6856,7 +6847,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
             stopped: self.stopped.is_some(),
-            cache_bodies: self.cache.as_ref().map_or(0, |state| state.bodies()),
         }
     }
 
@@ -7005,13 +6995,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
             pending_units,
             memory,
             stopped,
-            cache_bodies,
         } = checkpoint;
         if !stopped {
             self.stopped = None;
-        }
-        if let Some(state) = self.cache.as_deref_mut() {
-            state.rewound(cache_bodies);
         }
         self.tries.go_back(tries);
         self.spellings = spellings;

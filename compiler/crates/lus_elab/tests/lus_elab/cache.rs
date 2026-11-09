@@ -91,7 +91,7 @@ fn run_beside(
             .unwrap_or_default();
         let kept = cache
             .as_ref()
-            .is_some_and(|cache| cache.store().has_rows(lus_cache::Table::Statement));
+            .is_some_and(|cache| cache.store().has_results());
         (made, differences, kept)
     })
 }

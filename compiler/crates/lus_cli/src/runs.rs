@@ -209,26 +209,22 @@ pub(crate) fn replay(cache: &Cache, key: &Hash) -> Option<(Vec<u8>, Vec<u8>, u8)
     let store = cache.store();
     {
         let mut stats = Vec::new();
-        let rows = store.rows(lus_cache::Table::Run, key);
         let mut found = None;
-        // The newest first: the check run last is the likeliest to match.
-        for row in rows.iter().rev() {
-            let mut reader = Reader::new(&row.bytes);
-            if u32::get(&mut reader).ok() != Some(VERSION) {
-                continue;
-            }
-            let Ok(kept) = Kept::get(&mut reader) else {
-                continue;
-            };
-            let holds = kept.calls.iter().all(|call| match call {
-                Call::Read(path, hash) => reads_as(store, path, hash, &mut stats),
-                Call::Identity(path, hash) => identity_hash(&DiskFiles.identity(path)) == *hash,
-                Call::List(dir, hash) => list_hash(&DiskFiles.list(dir)) == *hash,
-            });
-            if holds {
-                store.used(&[row.id]);
-                found = Some((kept.out, kept.err, kept.status));
-                break;
+        // One record a key: the one the check run last wrote.
+        if let Some(bytes) = store.result(key) {
+            let mut reader = Reader::new(&bytes);
+            let kept = (u32::get(&mut reader).ok() == Some(VERSION))
+                .then(|| Kept::get(&mut reader).ok())
+                .flatten();
+            if let Some(kept) = kept {
+                let holds = kept.calls.iter().all(|call| match call {
+                    Call::Read(path, hash) => reads_as(store, path, hash, &mut stats),
+                    Call::Identity(path, hash) => identity_hash(&DiskFiles.identity(path)) == *hash,
+                    Call::List(dir, hash) => list_hash(&DiskFiles.list(dir)) == *hash,
+                });
+                if holds {
+                    found = Some((kept.out, kept.err, kept.status));
+                }
             }
         }
         if !stats.is_empty() {
@@ -265,8 +261,9 @@ pub(crate) fn keep(
     let Ok(bytes) = writer.finish() else {
         return;
     };
+    cache.store().keep(key, bytes);
+    cache.store().flush();
     let mut write = cache.store().write();
-    write.row(lus_cache::Table::Run, key, &bytes);
     for row in &stats {
         write.stat(row);
     }

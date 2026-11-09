@@ -19,8 +19,8 @@ use lus_term::identity::Thing;
 use lus_term::ids::LevelId;
 use lus_term::read_set;
 
+use super::entity::{Entity, EntityKind};
 use super::known::{Known, equation_identity, equations, lowest_identity};
-use super::slots::{Entity, EntityKind};
 use crate::ctx::Ctx;
 use crate::items::ItemRef;
 use crate::lookup::{Head, MemberError};
@@ -190,8 +190,6 @@ fn head(
 }
 
 /// The identity of a thing an entry names outside its block, with its kind.
-/// A module or an item is named only by the reads of the old records, never
-/// by an entry's terms, and counts by its kind alone.
 pub(crate) fn thing_identity(
     ctx: &Ctx<'_, '_>,
     elab: &Known,
@@ -207,13 +205,12 @@ pub(crate) fn thing_identity(
         Entity::Decided(id) => {
             equation_identity(equations(ctx).iter().position(|found| *found == id)?)
         }
-        Entity::Module(_) | Entity::Item(_) => Hash::default(),
     };
     Some((kind, identity))
 }
 
 /// The thing of this run each identity of `things` names; `None` when one
-/// names none. A module or an item stands for nothing.
+/// names none.
 pub(crate) fn binding(
     ctx: &Ctx<'_, '_>,
     elab: &Known,
@@ -223,9 +220,7 @@ pub(crate) fn binding(
     let lowest = ctx.levels().lowest();
     let mut bound = Vec::with_capacity(things.len());
     for (kind, identity) in things {
-        let found = if *kind == EntityKind::Module as u8 || *kind == EntityKind::Item as u8 {
-            None
-        } else if *kind == EntityKind::Level as u8 {
+        let found = if *kind == EntityKind::Level as u8 {
             let level: Option<LevelId> = if *identity == lowest_identity() {
                 lowest
             } else {

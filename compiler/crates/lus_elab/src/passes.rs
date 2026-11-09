@@ -93,10 +93,7 @@ pub fn part<'r>(
     if !whole && waits(run, part) {
         return None;
     }
-    crate::cache::passes_per_part(run.ctx_mut(), true);
-    let made = piece(run, passed, part);
-    crate::cache::passes_per_part(run.ctx_mut(), false);
-    made
+    piece(run, passed, part)
 }
 
 /// Runs the passes over the modules left, and gives every error they found
@@ -204,40 +201,14 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
     if ids.is_empty() {
         return;
     }
-    // A type former taken from an entry, whose passes read what they read
-    // then, gets what they found then: the passes go over the others only.
-    // One may read what the passes found of one declared after it, so each
-    // round tries again what the one before could not take.
-    let mut left: BTreeSet<TypeConId> = ids.iter().copied().collect();
-    loop {
-        let before = left.len();
-        left.retain(|id| {
-            let (ctx, closed, info) = run.passing();
-            !crate::cache::take_passed_type(ctx, closed, info, *id)
-        });
-        if left.is_empty() {
-            return;
-        }
-        if left.len() == before {
-            break;
-        }
-    }
     let edges = type_edges(run.ctx(), &ids, module.globals);
     for group in components(ids.len(), &edges) {
         let group: Vec<TypeConId> = group
             .iter()
             .filter_map(|at| ids.get(*at).copied())
             .collect();
-        if !group.iter().any(|id| left.contains(id)) {
-            continue;
-        }
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
-        // What a type former passed alone reads is kept for its entry.
-        let noted = match group.as_slice() {
-            [one] => crate::cache::type_passes_begin(run.ctx(), *one),
-            _ => None,
-        };
         // Then which fields of each constructor only code that runs calls: a
         // record that holds what may not end there stands in an erased
         // position (`lang.md` 2.8).
@@ -246,11 +217,6 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
             positivity::check(ctx.cx(), &group, info)
                 .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
         };
-        if let (Some(noted), [one]) = (noted, group.as_slice()) {
-            let clean = matches!(&outcome, Ok(errors) if errors.is_empty());
-            let (ctx, closed, info) = run.passing();
-            crate::cache::type_passes_end(ctx, closed, info, *one, noted, clean);
-        }
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
             Err(error) => found.push(Found {
@@ -276,68 +242,18 @@ fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut 
     if ids.is_empty() {
         return;
     }
-    // A piece an earlier run went over from the same sources has the
-    // groups it found then.
-    let groups = match crate::cache::passes_groups(run.ctx_mut(), module) {
-        Some(groups) => groups,
-        None => {
-            let edges = global_edges(run.ctx(), &ids);
-            components(ids.len(), &edges)
-                .iter()
-                .map(|group| {
-                    group
-                        .iter()
-                        .filter_map(|at| ids.get(*at).copied())
-                        .collect()
-                })
-                .collect()
-        }
-    };
-    for group in &groups {
-        one_group(run, group, found);
-    }
-    crate::cache::passes_piece_done(run.ctx_mut());
-    // The passes went over every global and type former of the piece, so
-    // the entries of the statements that made them hold all they keep.
-    run.keep_passed((module.globals.1, module.type_cons.1));
-}
-
-/// The passes of one group, in the order they need each other: what a
-/// recursive call is allowed to be, then the table of what may not end and
-/// the table of actions, then the count of the uses, which reads both.
-fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut Vec<Found>) {
-    // Bodies an earlier run made, each taken with what the passes found of
-    // its group: that is written in place of passing them again.
-    let taken: Option<Vec<crate::cache::Taken>> = group
+    let edges = global_edges(run.ctx(), &ids);
+    let groups: Vec<Vec<GlobalId>> = components(ids.len(), &edges)
         .iter()
-        .map(|global| crate::cache::passes_taken(run.ctx_mut(), *global))
-        .collect();
-    if let Some(taken) = taken
-        && {
-            let (ctx, closed) = run.ctx_and_closed();
-            crate::cache::passes_recorded(ctx, group, &taken)
-                || taken
-                    .iter()
-                    .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
-        }
-        && {
-            let (ctx, info) = run.checking();
+        .map(|group| {
             group
                 .iter()
-                .zip(&taken)
-                .all(|(global, taken)| crate::cache::apply_passes(ctx, info, *global, taken))
-        }
-    {
-        crate::cache::passes_group_done(run.ctx_mut(), group, Some(&taken));
-        return;
-    }
-    crate::cache::passes_group_done(run.ctx_mut(), group, None);
-    let noted = crate::cache::passes_begin(run.ctx(), group);
-    let before = found.len();
-    passes_of(run, group, found);
-    if let Some(noted) = noted {
-        let (ctx, closed) = run.ctx_and_closed();
-        crate::cache::passes_end(ctx, closed, group, noted, found.len() == before);
+                .filter_map(|at| ids.get(*at).copied())
+                .collect()
+        })
+        .collect();
+    for group in &groups {
+        passes_of(run, group, found);
     }
 }
 
