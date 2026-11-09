@@ -3969,7 +3969,8 @@ fn tuple<'r>(
             (vec![made], None)
         }
         Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
-        Pat::As { .. } => return Err(as_on_as()),
+        // A `match` with an or-pattern takes the rows of `rows.rs`.
+        Pat::As { .. } | Pat::Or { .. } => return Err(as_on_as()),
         // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
@@ -4100,7 +4101,8 @@ fn kind<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, type_con: TypeConId) -> Elab<'r, 
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
-        Pat::As { .. } => Err(as_on_as()),
+        // A `match` with an or-pattern takes the rows of `rows.rs`.
+        Pat::As { .. } | Pat::Or { .. } => Err(as_on_as()),
         // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
@@ -4762,6 +4764,9 @@ fn pattern_text<'r>(ctx: &Ctx<'_, 'r>, pat: PatId) -> String {
         Pat::Ctor { name, .. } => format!(".{}", ctx.text(name.sym)),
         Pat::Tuple(_) => "a tuple pattern".to_string(),
         Pat::As { pat, name } => format!("{} as {}", pattern_text(ctx, pat), ctx.text(name.sym)),
+        Pat::Or { left, right } => {
+            format!("{} | {}", pattern_text(ctx, left), pattern_text(ctx, right))
+        }
         Pat::Error => "an earlier branch".to_string(),
     }
 }

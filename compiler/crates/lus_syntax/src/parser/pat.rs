@@ -1,4 +1,4 @@
-//! Patterns: `.Ctor`, tuples, names, `_` and `as` (`lang.md` 2.1).
+//! Patterns: `.Ctor`, tuples, names, `_`, `|` and `as` (`lang.md` 2.1).
 
 use crate::ast::{FieldPat, Pat, PatId, Range};
 use crate::parser::{A_PATH_IS_NO_PATTERN, A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
@@ -16,12 +16,21 @@ pub(crate) enum PatPlace {
 }
 
 impl Parser<'_> {
-    /// One pattern, with the `as name` after it. One `as` only: a second one
-    /// is left for the caller, which does not expect it.
+    /// One pattern: patterns joined by `|`, with the `as name` after them.
+    /// One `as` only: a second one is left for the caller, which does not
+    /// expect it.
     pub(crate) fn pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
         self.nested(|parser| {
             let start = parser.here();
-            let pat = parser.pattern_base(place)?;
+            let mut pat = parser.pattern_base(place)?;
+            while parser.at_kind(TokenKind::Bar) {
+                pat = parser.nested(|parser| {
+                    parser.bump();
+                    let right = parser.pattern_base(place)?;
+                    let span = start.join(parser.last_span());
+                    Ok(parser.builder.add_pat(Pat::Or { left: pat, right }, span))
+                })?;
+            }
             if !parser.at_kind(TokenKind::KwAs) {
                 return Ok(pat);
             }

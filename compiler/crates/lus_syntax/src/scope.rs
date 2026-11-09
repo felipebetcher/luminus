@@ -56,6 +56,9 @@ impl Ast {
                     todo.push(Todo::Name(name));
                     todo.push(Todo::Pat(pat));
                 }
+                // Both sides bind the same names (`lang.md` 2.6): the left
+                // one says which, in its order.
+                Pat::Or { left, .. } => todo.push(Todo::Pat(left)),
                 Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
                     let fields = self.field_pats(fields).iter().rev();
                     todo.extend(fields.map(|field| Todo::Pat(field.pat)));

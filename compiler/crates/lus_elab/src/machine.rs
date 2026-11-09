@@ -2055,6 +2055,10 @@ impl<'a> Gen<'a> {
                 pat: self.copy_pat(pat)?,
                 name,
             },
+            Pat::Or { left, right } => Pat::Or {
+                left: self.copy_pat(left)?,
+                right: self.copy_pat(right)?,
+            },
         };
         Ok(self.out.add_pat(pat, span))
     }
@@ -9328,6 +9332,8 @@ impl Free<'_> {
                 self.bind_pat(pat);
                 self.bound.push(name.sym);
             }
+            // Both sides bind the same names.
+            Pat::Or { left, .. } => self.bind_pat(left),
             Pat::Error | Pat::Wildcard => {}
         }
     }

@@ -1007,6 +1007,14 @@ pub enum Pat {
     /// `(field, field, ...)`, a tuple pattern. One field alone is bound by
     /// name, `(name = pattern)`, or is a bare name, `(name)`.
     Tuple(Range<FieldPat>),
+    /// `left | right`, an or-pattern: a value either side takes (`lang.md`
+    /// 2.6). A run of them nests to the left.
+    Or {
+        /// The patterns before the last `|`.
+        left: PatId,
+        /// The pattern after it.
+        right: PatId,
+    },
     /// `pat as name`.
     As {
         /// The pattern on the left.
@@ -1544,6 +1552,10 @@ impl Ast {
             Pat::Error | Pat::Wildcard | Pat::Name(_) => {}
             Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.visit_field_pats(fields, visit),
             Pat::As { pat, .. } => visit(NodeId::Pat(pat)),
+            Pat::Or { left, right } => {
+                visit(NodeId::Pat(left));
+                visit(NodeId::Pat(right));
+            }
         }
     }
 
@@ -1961,6 +1973,7 @@ mod tests {
                 Pat::Ctor { .. } => "pat ctor",
                 Pat::Tuple(_) => "pat tuple",
                 Pat::As { .. } => "as",
+                Pat::Or { .. } => "or",
             },
             NodeId::Binder(_) => "binder",
             NodeId::Arg(_) => "arg",

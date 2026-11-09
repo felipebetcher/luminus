@@ -77,6 +77,8 @@ pub enum TokenKind {
     Percent,
     /// `#`, which opens a list of attributes with the `[` after it.
     Hash,
+    /// `|`, between the patterns of an or-pattern.
+    Bar,
     /// `Type`, the type of types.
     KwType,
     /// `type`, an inductive type.
@@ -169,7 +171,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 55] = [
+    pub const ALL: [TokenKind; 56] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -196,6 +198,7 @@ impl TokenKind {
         TokenKind::Slash,
         TokenKind::Percent,
         TokenKind::Hash,
+        TokenKind::Bar,
         TokenKind::KwType,
         TokenKind::KwTypeDef,
         TokenKind::KwFunction,
@@ -266,6 +269,7 @@ impl TokenKind {
             TokenKind::Slash => "/",
             TokenKind::Percent => "%",
             TokenKind::Hash => "#",
+            TokenKind::Bar => "|",
             TokenKind::Underscore => "_",
             TokenKind::Name
             | TokenKind::Number
@@ -319,6 +323,7 @@ impl TokenKind {
             TokenKind::Slash => "`/`",
             TokenKind::Percent => "`%`",
             TokenKind::Hash => "`#`",
+            TokenKind::Bar => "`|`",
             TokenKind::Underscore => "`_`",
             TokenKind::KwType => "`Type`",
             TokenKind::KwTypeDef => "`type`",
