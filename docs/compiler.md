@@ -1607,6 +1607,7 @@ a rule of the language.
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
 | Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_term::error::MAX_DEPTH` | LUS9002 |
+| Calls evaluated by one comparison of two types the lowering keys | 100,000 | `lus_backend::lower::types` | the two are two keys: an instance is lowered twice, never wrong |
 | Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
 | Formers open in one walk over the formation of a type, and formers it reads in all | 256 and 10,000 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Depth of one reading of a layout | 10,000 | `lus_core::layout` | the type has no layout there, and `layout` is stuck |

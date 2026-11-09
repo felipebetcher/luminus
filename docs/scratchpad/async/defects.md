@@ -1241,7 +1241,11 @@ first turn binds it by its name.
 
 ## 97. Two type keys that name two large constants never compare
 
-Open. Met in `std/evented.lus`. The backend keys each type it lowers by
+Fixed: each comparison of two keys has a work budget of its own
+(`lower::types::MOST_WORK`), past which the two are two keys. The build test
+`two_types_that_differ_in_a_long_computation_are_two_instances` holds it.
+
+Was open. Met in `std/evented.lus`. The backend keys each type it lowers by
 converting it against every key it holds (`TypeKeys::intern`). The result
 type of `mark & in_ring` and that of `mark & on_group`, with
 `in_ring = 2^63` and `on_group = 2^62`, differ only in the constant. The
