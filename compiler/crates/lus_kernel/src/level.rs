@@ -82,13 +82,23 @@ pub struct Edge {
 type Edges = BTreeMap<(Named, Named), Edge>;
 
 /// Adds `edge` to `edges`, keeping the most steps between its two ends.
-fn add_edge(edges: &mut Edges, edge: Edge) {
+/// True when `edges` changed: a new pair of ends, or more steps.
+fn add_edge(edges: &mut Edges, edge: Edge) -> bool {
     if edge.from == edge.to && edge.steps == 0 {
-        return;
+        return false;
     }
-    let slot = edges.entry((edge.from, edge.to)).or_insert(edge);
-    if slot.steps < edge.steps {
-        *slot = edge;
+    match edges.entry((edge.from, edge.to)) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(edge);
+            true
+        }
+        std::collections::btree_map::Entry::Occupied(mut slot) => {
+            if slot.get().steps < edge.steps {
+                slot.insert(edge);
+                return true;
+            }
+            false
+        }
     }
 }
 
@@ -194,6 +204,9 @@ pub struct Graph {
     constraints: Vec<Constraint>,
     /// The places in `constraints` of those each global's check asked for.
     by_global: BTreeMap<GlobalId, Vec<u32>>,
+    /// The most steps recorded between two nodes in the check of a global:
+    /// a constraint that asks no more is not recorded again.
+    recorded: crate::fx::FxMap<(GlobalId, Level, Level), u32>,
     /// The mentions of members of other blocks each check made.
     mentions: BTreeMap<GlobalId, Vec<Mention>>,
     /// The mention each node of a mark with an inner level read marks.
@@ -223,6 +236,9 @@ pub struct Graph {
     /// The constraints between levels of the program and the lowest level
     /// the checks derived: they hold for the whole program.
     program: Edges,
+    /// True when `program` changed since its cycles were last searched: a
+    /// graph that had none and did not change has none.
+    program_moved: bool,
     /// The contexts whose shape was checked.
     checked: BTreeSet<ContextId>,
     /// What the checks of the members of each block checked so far derived,
@@ -568,11 +584,14 @@ impl Graph {
     }
 
     /// Records `lower + steps <= upper`, asked for by `origin` in the check
-    /// of `global`.
+    /// of `global`. One that a constraint of that check already implies, as
+    /// many steps or more between the same two nodes, is not recorded: a
+    /// check asks the same edge again at each conversion that meets it, and
+    /// the first origin is the one a cycle shows.
     ///
     /// # Cost
     ///
-    /// Constant time: appends one [`Constraint`].
+    /// Constant time: one lookup, and at most one [`Constraint`] appended.
     pub fn steps(
         &mut self,
         lower: Level,
@@ -581,6 +600,17 @@ impl Graph {
         global: GlobalId,
         origin: Origin,
     ) {
+        match self.recorded.entry((global, lower, upper)) {
+            std::collections::hash_map::Entry::Occupied(mut most) => {
+                if *most.get() >= steps {
+                    return;
+                }
+                most.insert(steps);
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(steps);
+            }
+        }
         self.by_global
             .entry(global)
             .or_default()
@@ -624,14 +654,16 @@ impl Graph {
                 };
                 for &edge in &edges {
                     match ours(edge.from) || ours(edge.to) {
-                        true => add_edge(self.building.entry(block).or_default(), edge),
-                        false => add_edge(&mut self.program, edge),
+                        true => {
+                            add_edge(self.building.entry(block).or_default(), edge);
+                        }
+                        false => self.program_moved |= add_edge(&mut self.program, edge),
                     }
                 }
             }
             None => {
                 for &edge in &edges {
-                    add_edge(&mut self.program, edge);
+                    self.program_moved |= add_edge(&mut self.program, edge);
                 }
             }
         }
@@ -670,6 +702,7 @@ impl Graph {
     pub fn end_module(&mut self) {
         self.constraints.clear();
         self.by_global.clear();
+        self.recorded.clear();
         self.mentions.clear();
         self.standing.clear();
         self.standing_blocks.clear();
@@ -792,9 +825,10 @@ fn projected<S: Terms>(kernel: &mut Kernel<'_, S>, id: ContextId) -> Option<Rc<V
 ///
 /// # Cost
 ///
-/// For each mention, one constraint for each constraint its member's
-/// [`projected`] gives; for each inner level read at a mark, a walk of the
-/// block's constraints from it through the inner levels read nowhere.
+/// For each mention at nodes no earlier one had, one constraint for each
+/// constraint its member's [`projected`] gives; for each inner level read
+/// at a mark, a walk of the block's constraints from it through the inner
+/// levels read nowhere.
 fn expand<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
     let signature = kernel.signature;
     let here = signature.context_id(id).map(|c| signature.block_of(c));
@@ -814,10 +848,16 @@ fn expand<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
             }
         }
     }
+    // Two mentions at the same nodes ask the same constraints: the first,
+    // whose origin a cycle shows, stands for both.
+    let mut expanded: crate::fx::FxSet<(ContextId, Vec<(LevelId, Level)>)> =
+        crate::fx::FxSet::default();
     for mention in mentions {
         // A mention inside its block stands at the block's own levels,
         // whose constraints are what this check derives.
-        if Some(signature.block_of(mention.context)) == here {
+        if Some(signature.block_of(mention.context)) == here
+            || !expanded.insert((mention.context, mention.own.clone()))
+        {
             continue;
         }
         let Some(edges) = projected(kernel, mention.context) else {
@@ -1068,19 +1108,25 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         (Named::At(level), Some(block)) => owned.get(&level) == Some(&block),
         _ => false,
     };
-    let mut program = false;
     for &edge in &edges {
         match (block, in_block(edge.from) || in_block(edge.to)) {
-            (Some(block), true) => add_edge(kernel.levels.building.entry(block).or_default(), edge),
+            (Some(block), true) => {
+                add_edge(kernel.levels.building.entry(block).or_default(), edge);
+            }
             _ => {
-                add_edge(&mut kernel.levels.program, edge);
-                program = true;
+                let moved = add_edge(&mut kernel.levels.program, edge);
+                kernel.levels.program_moved |= moved;
             }
         }
     }
     kernel.levels.derived.insert(id, edges);
-    if program && let Some(cycle) = program_cycle(&kernel.levels) {
-        return Err(universe(id, &cycle));
+    // The program's edges had no cycle when they were last searched: only a
+    // change can make one.
+    if kernel.levels.program_moved {
+        kernel.levels.program_moved = false;
+        if let Some(cycle) = program_cycle(&kernel.levels) {
+            return Err(universe(id, &cycle));
+        }
     }
     Ok(())
 }
@@ -1181,7 +1227,7 @@ pub fn end_block<S: Terms>(
     };
     let onto_program = project(&made.edges, keep).unwrap_or_default();
     for edge in onto_program {
-        add_edge(&mut graph.program, edge);
+        graph.program_moved |= add_edge(&mut graph.program, edge);
     }
     Ok(())
 }
