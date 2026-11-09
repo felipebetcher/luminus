@@ -590,3 +590,165 @@ fn a_file_with_no_inode_is_read_again() {
     assert!(!still(&no_inode, &no_inode));
     assert!(!still(&no_ctime, &no_ctime));
 }
+
+#[test]
+fn a_result_kept_is_read_back_after_a_flush() {
+    let scratch = Scratch::new("result");
+    let store = open(scratch.path());
+    assert_eq!(store.result(&key(1)), None);
+    store.keep(&key(1), b"one".to_vec());
+    store.keep(&key(2), vec![7; 100_000]);
+    store.flush();
+    assert_eq!(store.result(&key(1)), Some(b"one".to_vec()));
+    let found = store.results(&[key(2), key(3), key(1), key(2)]);
+    assert_eq!(found[0].as_deref(), Some(&[7u8; 100_000][..]));
+    assert_eq!(found[1], None);
+    assert_eq!(found[2].as_deref(), Some(&b"one"[..]));
+    assert_eq!(found[0], found[3]);
+    let packed: i64 = raw(&store)
+        .query_row("SELECT max(length(bytes)) FROM blob", [], |row| row.get(0))
+        .expect("the blobs are there");
+    assert!(packed < 10_000, "a blob is compressed");
+}
+
+#[test]
+fn a_result_is_written_by_a_store_dropped_without_a_flush() {
+    let scratch = Scratch::new("result-drop");
+    open(scratch.path()).keep(&key(1), b"one".to_vec());
+    assert_eq!(open(scratch.path()).result(&key(1)), Some(b"one".to_vec()));
+}
+
+#[test]
+fn two_results_of_one_value_share_one_blob_and_a_new_one_replaces_the_old() {
+    let scratch = Scratch::new("result-share");
+    let store = open(scratch.path());
+    store.keep(&key(1), b"same".to_vec());
+    store.keep(&key(2), b"same".to_vec());
+    store.flush();
+    let count = |table: &str| -> i64 {
+        raw(&store)
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("a count")
+    };
+    assert_eq!((count("result"), count("blob")), (2, 1));
+    store.keep(&key(1), b"other".to_vec());
+    store.flush();
+    assert_eq!(store.result(&key(1)), Some(b"other".to_vec()));
+    assert_eq!(store.result(&key(2)), Some(b"same".to_vec()));
+}
+
+#[test]
+fn a_damaged_blob_or_a_row_of_another_key_is_a_miss() {
+    let scratch = Scratch::new("result-damaged");
+    let store = open(scratch.path());
+    store.keep(&key(1), b"one".to_vec());
+    store.keep(&key(2), b"two".to_vec());
+    store.flush();
+    let conn = raw(&store);
+    // A blob whose bytes decompress to other bytes than its hash names.
+    let other = zstd::bulk::compress(b"forged", 1).expect("compressed");
+    conn.execute(
+        "UPDATE blob SET bytes = ?1 WHERE hash = (SELECT blob FROM result WHERE key = ?2)",
+        params![other, key(1).0],
+    )
+    .expect("the blob is changed");
+    // Bytes that are no zstd frame at all.
+    conn.execute(
+        "UPDATE blob SET bytes = x'00ff' WHERE hash = (SELECT blob FROM result WHERE key = ?1)",
+        params![key(2).0],
+    )
+    .expect("the blob is changed");
+    assert_eq!(store.results(&[key(1), key(2)]), [None, None]);
+}
+
+#[test]
+fn a_read_only_store_gives_the_results_the_local_one_lacks() {
+    let shipped = Scratch::new("result-shipped");
+    let local = Scratch::new("result-local");
+    {
+        let store = open(shipped.path());
+        store.keep(&key(1), b"shipped one".to_vec());
+        store.keep(&key(2), b"shipped two".to_vec());
+    }
+    let mut with = config(local.path());
+    with.read_only = vec![shipped.path().to_path_buf()];
+    let store = Store::open(&with).expect("the store opens");
+    store.keep(&key(1), b"local one".to_vec());
+    store.flush();
+    assert_eq!(
+        store.results(&[key(1), key(2)]),
+        [Some(b"local one".to_vec()), Some(b"shipped two".to_vec())]
+    );
+    store.flush();
+    let shipped_rows: i64 = raw(&store)
+        .query_row("SELECT count(*) FROM result", [], |row| row.get(0))
+        .expect("a count");
+    assert_eq!(
+        shipped_rows, 1,
+        "nothing of a read-only store is written locally"
+    );
+}
+
+#[test]
+fn many_processes_keep_results_at_once() {
+    let scratch = Scratch::new("result-threads");
+    let dir = scratch.path().to_path_buf();
+    drop(open(&dir));
+    let threads: Vec<_> = (0..4u8)
+        .map(|n| {
+            let dir = dir.clone();
+            thread::spawn(move || {
+                let store = open(&dir);
+                for m in 0..50u8 {
+                    store.keep(&key(n * 50 + m), vec![n, m]);
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().expect("the thread ends");
+    }
+    let store = open(&dir);
+    for n in 0..4u8 {
+        for m in 0..50u8 {
+            assert_eq!(store.result(&key(n * 50 + m)), Some(vec![n, m]));
+        }
+    }
+}
+
+#[test]
+fn gc_removes_results_not_used_and_the_blobs_they_named() {
+    let scratch = Scratch::new("result-gc");
+    let store = open(scratch.path());
+    store.keep(&key(1), b"old".to_vec());
+    store.keep(&key(2), b"new".to_vec());
+    store.flush();
+    raw(&store)
+        .execute(
+            "UPDATE result SET used = used - ?1 WHERE key = ?2",
+            params![40 * DAY, key(1).0],
+        )
+        .expect("the result is aged");
+    let report = store.gc(30, u64::MAX, true).expect("the GC runs");
+    assert_eq!((report.old, report.blobs), (1, 1));
+    assert_eq!(
+        store.results(&[key(1), key(2)]),
+        [None, Some(b"new".to_vec())]
+    );
+
+    // A result read today is marked used, and the next GC keeps it.
+    raw(&store)
+        .execute("UPDATE result SET used = used - ?1", params![2 * DAY])
+        .expect("the result is aged");
+    assert!(store.result(&key(2)).is_some());
+    store.flush();
+    let report = store.gc(1, u64::MAX, true).expect("the GC runs");
+    assert_eq!(report.old, 0);
+    store.keep(&key(3), vec![9; 1 << 16]);
+    store.flush();
+    let report = store.gc(30, 1, true).expect("the GC runs");
+    assert!(report.over >= 2);
+    assert_eq!(store.results(&[key(2), key(3)]), [None, None]);
+}

@@ -19,12 +19,13 @@ use crate::claim::{self, Claimed};
 use crate::config::{Config, Mode};
 use crate::stat::StatRow;
 
+mod results;
 #[cfg(test)]
 mod tests;
 
 /// The version of the layout of the file. A change makes a new file, so no
 /// reader meets a layout it does not know.
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 /// How many keys one query asks at most.
 pub const AT_ONCE: usize = 256;
@@ -84,15 +85,17 @@ const BUSY: Duration = Duration::from_secs(2);
 const MAX_ATTACHED: usize = 9;
 
 /// The pragmas of every connection. WAL lets readers go on while one
-/// writer writes. `synchronous=NORMAL` may lose the last commits on a power
-/// loss, never break the file. `page_size` and `auto_vacuum` only take on
-/// a new file.
+/// writer writes. `synchronous=OFF` syncs nothing: a crash of the system may
+/// lose the last commits or break the file, and a broken file is set aside
+/// and made anew, while every result read is checked against its hash, so
+/// nothing lost is ever read as kept. `page_size` and `auto_vacuum` only
+/// take on a new file.
 fn pragmas() -> String {
     format!(
         "PRAGMA page_size = {PAGE_SIZE};
          PRAGMA auto_vacuum = INCREMENTAL;
          PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
+         PRAGMA synchronous = OFF;
          PRAGMA journal_size_limit = {WAL_LIMIT};
          PRAGMA mmap_size = {MMAP_SIZE};"
     )
@@ -198,6 +201,8 @@ pub struct GcReport {
     pub over: u64,
     /// Rows of files not hashed for the days given.
     pub stats: u64,
+    /// Blobs no result names any more.
+    pub blobs: u64,
     /// Files of the stores of other compilers and files set aside as
     /// broken, not written for the days given or, oldest first, to bring
     /// the directory under its size.
@@ -227,6 +232,11 @@ pub struct Store {
     /// of a kind are.
     marks: RefCell<Vec<RowId>>,
     key_marks: RefCell<Vec<(Table, Hash)>>,
+    /// The keys of the results read that were not used today, to mark.
+    result_marks: RefCell<Vec<Hash>>,
+    /// The thread that writes the results of this connection, once one is
+    /// kept.
+    writer: RefCell<Option<results::Writer>>,
 }
 
 impl Store {
@@ -304,6 +314,8 @@ impl Store {
             broken: Cell::new(false),
             marks: RefCell::new(Vec::new()),
             key_marks: RefCell::new(Vec::new()),
+            result_marks: RefCell::new(Vec::new()),
+            writer: RefCell::new(None),
         };
         store.attach(&read_only);
         Ok(store)
@@ -332,6 +344,8 @@ impl Store {
             broken: Cell::new(false),
             marks: RefCell::new(Vec::new()),
             key_marks: RefCell::new(Vec::new()),
+            result_marks: RefCell::new(Vec::new()),
+            writer: RefCell::new(None),
         };
         store.attach(&read_only);
         Some(store)
@@ -688,6 +702,7 @@ impl Store {
     /// Nothing with no marks; else one write transaction, one update a row
     /// or a key.
     pub fn flush(&self) {
+        self.flush_results();
         let mut marks = std::mem::take(&mut *self.marks.borrow_mut());
         let mut keys = std::mem::take(&mut *self.key_marks.borrow_mut());
         if (marks.is_empty() && keys.is_empty()) || self.broken.get() {
@@ -788,13 +803,21 @@ impl Store {
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let removed =
             transaction.execute("DELETE FROM main.row WHERE used < ?1", params![cutoff])?;
-        report.old = removed as u64;
+        let results =
+            transaction.execute("DELETE FROM main.result WHERE used < ?1", params![cutoff])?;
+        report.old = (removed + results) as u64;
         // `length` of a blob reads the header of its record, not its bytes.
         let total: i64 = transaction.query_row(
             "SELECT coalesce(sum(length(bytes)), 0) FROM main.row",
             [],
             |row| row.get(0),
         )?;
+        let blobs: i64 = transaction.query_row(
+            "SELECT coalesce(sum(length(bytes)), 0) FROM main.blob",
+            [],
+            |row| row.get(0),
+        )?;
+        let total = total + blobs;
         let limit = i64::try_from(max_bytes).unwrap_or(i64::MAX);
         if total > limit {
             let mut over = total - limit;
@@ -815,7 +838,38 @@ impl Store {
                 delete.execute(params![id])?;
             }
             report.over = doomed.len() as u64;
+            // The results used longest ago go next, each counted by the
+            // bytes of its blob, which another result may share: the
+            // blobs no result names go after.
+            if over > 0 {
+                let mut doomed = Vec::new();
+                {
+                    let mut oldest = transaction.prepare(
+                        "SELECT r.key, length(b.bytes) FROM main.result AS r
+                         JOIN main.blob AS b ON b.hash = r.blob ORDER BY r.used",
+                    )?;
+                    let mut rows = oldest.query([])?;
+                    while over > 0
+                        && let Some(row) = rows.next()?
+                    {
+                        doomed.push(row.get::<_, Vec<u8>>(0)?);
+                        over -= row.get::<_, i64>(1)?;
+                    }
+                }
+                let mut delete =
+                    transaction.prepare_cached("DELETE FROM main.result WHERE key = ?1")?;
+                for key in &doomed {
+                    delete.execute(params![key])?;
+                }
+                report.over += doomed.len() as u64;
+            }
         }
+        let orphans = transaction.execute(
+            "DELETE FROM main.blob WHERE NOT EXISTS
+             (SELECT 1 FROM main.result WHERE result.blob = blob.hash)",
+            [],
+        )?;
+        report.blobs = orphans as u64;
         let stats = transaction.execute(
             "DELETE FROM main.stat WHERE written_ns < ?1",
             params![cutoff.saturating_mul(1_000_000_000)],
@@ -1068,6 +1122,11 @@ fn make_schema(conn: &Connection, identity: &Hash) -> rusqlite::Result<()> {
              sum BLOB NOT NULL, bytes BLOB NOT NULL, used INTEGER NOT NULL,
              UNIQUE(kind, key, sum));
          CREATE INDEX IF NOT EXISTS main.row_used ON row(used);
+         CREATE TABLE IF NOT EXISTS main.result(
+             key BLOB PRIMARY KEY, blob BLOB NOT NULL, used INTEGER NOT NULL) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS main.result_used ON result(used);
+         CREATE INDEX IF NOT EXISTS main.result_blob ON result(blob);
+         CREATE TABLE IF NOT EXISTS main.blob(hash BLOB PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS main.stat(
              path TEXT PRIMARY KEY, dev INTEGER NOT NULL, ino INTEGER NOT NULL,
              size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,

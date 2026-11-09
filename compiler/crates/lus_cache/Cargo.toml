@@ -12,6 +12,7 @@ workspace = true
 lus_image = { workspace = true }
 rusqlite = { workspace = true }
 xxhash-rust = { workspace = true }
+zstd = { workspace = true }
 
 # `statfs` tells whether the directory of the store is on a network file
 # system, which macOS names in no file to read (`src/store.rs`).
