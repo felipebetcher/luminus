@@ -1997,7 +1997,7 @@ impl Call {
         else {
             return Ok(None);
         };
-        if run.store().term(fun) != run.store().term(other_fun) {
+        if !one_head(run.store().term(fun), run.store().term(other_fun)) {
             return Ok(None);
         }
         let mine = run.store().terms(mine).to_vec();
@@ -2011,6 +2011,22 @@ impl Call {
             theirs,
             ty,
         }))
+    }
+}
+
+/// Whether two calls are written with one head. Every mention of a global,
+/// a constructor or a type former writes an instance of its own, and two
+/// mentions of one constant are one head at any instances, as the table
+/// files them and as conversion compares them, which gathers the equalities
+/// of their levels (`lang.md` 1.4). The proof is written with the first
+/// head, and the check of the proof makes its instance one with the
+/// second's. Any other head is compared as written.
+fn one_head(one: Option<Term>, other: Option<Term>) -> bool {
+    match (one, other) {
+        (Some(Term::Global(one, _)), Some(Term::Global(other, _))) => one == other,
+        (Some(Term::Ctor(one, _)), Some(Term::Ctor(other, _))) => one == other,
+        (Some(Term::TypeCon(one, _)), Some(Term::TypeCon(other, _))) => one == other,
+        (one, other) => one == other,
     }
 }
 
