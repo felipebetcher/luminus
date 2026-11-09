@@ -2172,8 +2172,8 @@ fn field_type<S: Terms>(
 /// its type at some values of them (`lang.md` 2.10): the address of the
 /// field is at the values an access to the record states, and a type that
 /// writes the address names them in `cell_ty`. The checker writes `At` with
-/// the values where it has them; this reads them for an address a view
-/// gave, which carries none. The values are read off
+/// the values where it has them; this reads them for an address that
+/// unification left bare in an erased argument (`compiler.md` 4.1). The values are read off
 /// `cell_ty` first-order by [`bind_erased`], then the field's type at them
 /// is compared by conversion.
 fn at_some_values<S: Terms>(

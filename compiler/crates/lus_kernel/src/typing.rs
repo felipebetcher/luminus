@@ -2925,10 +2925,11 @@ fn app_type<S: Terms>(
                 let checked = check(kernel, &arg_cx, arg, &expected);
                 // Where it stands erased, in the type of a token or of a
                 // fact stated of one, the address of a cell of a some-type
-                // stands at the full type a view took it to (`lang.md`
-                // 2.10). The checker writes `At` with the values everywhere
-                // else; a view does not carry them yet, so they are read off
-                // the type here.
+                // stands at the full type its binder names (`lang.md` 2.10).
+                // The checker writes `At` with the values where it reads
+                // such an address; one that unification put in an erased
+                // argument carries none yet, and they are read off the type
+                // here (`compiler.md` 4.1).
                 if checked.is_err()
                     && !(arg_cx.position() == Position::Erased
                         && forms::full_address(kernel, &arg_cx, arg, &expected)?)
