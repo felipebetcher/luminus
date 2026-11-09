@@ -7249,7 +7249,9 @@ section with no variable of the program in scope, and section 2.2 states them.
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
   `slice` run in the checker's memory, and so does the cell of a local, of an
-  `alloca` too, as above.
+  `alloca` too, as above, and the start of a constructor in a cell with
+  fields left `.Uninitialized` (section 2.10), whose fields are then written
+  through their addresses, of a record or of a constructor.
 - Any other declared function has no equation and never reduces. A `constant` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.
