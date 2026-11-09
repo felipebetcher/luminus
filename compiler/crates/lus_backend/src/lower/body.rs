@@ -144,6 +144,7 @@ use crate::rir::{
 };
 
 mod constant;
+mod join;
 pub(super) mod memory;
 mod vector;
 
@@ -270,6 +271,7 @@ fn lower_walk<'r>(
         tail_calls: BTreeSet::new(),
         short: false,
         unbounded: false,
+        join_tables: BTreeMap::new(),
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
     let mut main_number = None;
@@ -701,6 +703,8 @@ struct Walk<'b, 'r> {
     /// Where each loop goes round from, by its header, and the function's
     /// tail calls to itself, by the entry.
     latches: BTreeMap<BlockId, Latch>,
+    /// The join points met, by their number among the global's.
+    joins: BTreeMap<usize, join::JoinAt<'r>>,
 }
 
 /// Where a block goes round to: the header of a loop, or the start of the
@@ -760,6 +764,7 @@ impl<'b, 'r> Walk<'b, 'r> {
             func: None,
             moves: None,
             latches: BTreeMap::new(),
+            joins: BTreeMap::new(),
         };
         let (entry, values) = walk.new_block(params, origin)?;
         walk.resume(entry, origin)?;
@@ -1199,6 +1204,8 @@ struct Lowering<'a, 'r> {
     /// array literal is its leaves then, however many, since data holds
     /// any number (`lang.md` 5).
     unbounded: bool,
+    /// The join points of each global met, read off `info` once.
+    join_tables: BTreeMap<GlobalId, std::rc::Rc<join::JoinTable>>,
 }
 
 impl<'a, 'r> Lowering<'a, 'r> {
@@ -2492,6 +2499,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
         runtime_position_check(self.cx, &self.scope, term)
             .map_err(|error| self.erased_at_instance(error, origin))?;
+        // A copy of a body a row shares is a jump to the block of its
+        // join point (`lang.md` 5).
+        if let Some(done) = self.join_point(w, term, tail, rec)? {
+            return Ok(done);
+        }
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
