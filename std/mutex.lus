@@ -157,10 +157,6 @@ public make = tracked function (
     invariant.create(
         P = function (name) { Inside(P, flag, flag_id, issue, tickets) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (
-            cell: Cell(flag, flag_id, rule, 0, first),
-            held: At(Guarded(P, issue, tickets, 0), view(first)),
-        ),
         kind = .Atomic,
         fill = function () { },
         above = above,

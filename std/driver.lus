@@ -524,7 +524,6 @@ public promise = tracked function (
     (name = m, handle = fact) = invariant.create(
         P = function (name) { Promise(mirror, word, id, parent, child) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: Cell(word, id, end_rule, 0, first)),
         kind = .Atomic,
         fill = function (kept = (cell = c)) {
             (kept = blank) = atomic.at_plain(P = Unit, v = view(first), held = .Unit);
@@ -535,6 +534,7 @@ public promise = tracked function (
             );
             (inside = .Live(state = 0, w = first, cell = c, held = running))
         },
+        Kept = (cell: Cell(word, id, end_rule, 0, first)),
         level = end_level,
         deep = function (name) { reach(id, parent, child) },
         plain = function (name) { unmasked() },
@@ -4641,7 +4641,6 @@ run_task = function (
     (name = m, handle = ended, left = again) = invariant.create(
         P = function (name) { At(Closed(at), w) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(Closed(at), w)),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
@@ -4912,7 +4911,6 @@ stepped_from = function (
             (name = m, handle = ended, left = again) = invariant.create(
                 P = function (name) { At(Closed(at), w) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: At(Closed(at), w)),
                 kind = .Atomic,
                 fill = function (name = own) { },
                 level = level_of(F, arguments),
@@ -4930,9 +4928,9 @@ stepped_from = function (
             (name = s, handle = answer, left = whole) = invariant.create(
                 P = function (name) { Answer(kind, operation, bound, box, wake, fill) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
                 fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
+                Kept = (ticket: Tickets(wake, 1, 1)),
                 level = answer_level,
                 kept = (ticket = waking),
             );
@@ -4949,9 +4947,9 @@ stepped_from = function (
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { Asleep(at, s, wake, thread) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: Asleep(at, s, wake, thread)),
                 kind = .Local(thread),
                 fill = function (kept = (kept = held)) { (inside = held) },
+                Kept = (kept: Asleep(at, s, wake, thread)),
                 level = level_of(F, arguments),
                 deep = function (name) { asleep(s, wake, thread) },
                 kept = (kept),
@@ -5114,7 +5112,6 @@ seal = function (
     (name = n, handle = fact, left = stake) = invariant.create(
         P = function (name) { At(Started(at), v) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(Started(at), v)),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
@@ -5192,9 +5189,9 @@ public prepare = function (
     (name = h, handle = recorded, left = record_stake) = invariant.create(
         P = function (name) { TaskRecord(at, made) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (half: RecordHalf(made, .Fresh)),
         kind = .Atomic,
         fill = function (kept = (half = r)) { (inside = .TaskRecord(where = .Fresh, half = r, fact = .Unit)) },
+        Kept = (half: RecordHalf(made, .Fresh)),
         level = record_level,
         deep = function (name) { _ },
         plain = function (name) { _ },
@@ -7359,7 +7356,6 @@ public open_group = function (
     (name = g, handle = ends_fact, left = whole) = invariant.create(
         P = function (name) { GroupWords(at.front.pointer, eids) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (ended: EndWords(end_words(n), at.front.ended.pointer, eids)),
         kind = .Atomic,
         fill = function () { },
         level = words_level,
@@ -7367,7 +7363,6 @@ public open_group = function (
     (name = wg, handle = waits_fact, left = wwhole) = invariant.create(
         P = function (name) { WaiterWord(at.front.head.pointer, wid) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (waiter: SequentialCell(at.front.head.waiter.pointer, wid, 0)),
         kind = .Atomic,
         fill = function () { },
         level = waiter_level,
@@ -8475,7 +8470,6 @@ run_member = function (
     (name = m, handle = ended, left = again) = invariant.create(
         P = function (name) { At(MemberClosed(F, arguments, cell, front, ids, part), w) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(MemberClosed(F, arguments, cell, front, ids, part), w)),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
@@ -8622,7 +8616,6 @@ member_stepped_from = function (
             (name = m, handle = ended, left = again) = invariant.create(
                 P = function (name) { At(MemberClosed(F, arguments, cell, front, ids, part), w) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: At(MemberClosed(F, arguments, cell, front, ids, part), w)),
                 kind = .Atomic,
                 fill = function (name = own) { },
                 level = level_of(F, arguments),
@@ -8640,9 +8633,9 @@ member_stepped_from = function (
             (name = s, handle = answer, left = whole) = invariant.create(
                 P = function (name) { Answer(kind, operation, bound, box, wake, fill) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
                 fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
+                Kept = (ticket: Tickets(wake, 1, 1)),
                 level = answer_level,
                 kept = (ticket = waking),
             );
@@ -8671,9 +8664,9 @@ member_stepped_from = function (
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread)),
                 kind = .Local(thread),
                 fill = function (kept = (kept = held)) { (inside = held) },
+                Kept = (kept: MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread)),
                 level = level_of(F, arguments),
                 deep = function (name) { asleep(s, wake, thread) },
                 kept = (kept),
@@ -8932,7 +8925,6 @@ member_prepare = function (
     (name = n, handle = fact, left = stake) = invariant.create(
         P = function (name) { At(MemberStarted(F, arguments, cell, front, ids, part), view(first)) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(MemberStarted(F, arguments, cell, front, ids, part), view(first))),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
@@ -8941,9 +8933,9 @@ member_prepare = function (
     (name = h, handle = recorded, left = record_stake) = invariant.create(
         P = function (name) { MemberRecord(F, arguments, cell, front, ids, part, made) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (half: RecordHalf(made, .Fresh)),
         kind = .Atomic,
         fill = function (kept = (half = r)) { (inside = .MemberRecord(where = .Fresh, half = r, fact = .Unit)) },
+        Kept = (half: RecordHalf(made, .Fresh)),
         level = record_level,
         deep = function (name) { _ },
         plain = function (name) { _ },

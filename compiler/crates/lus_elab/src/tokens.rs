@@ -1642,6 +1642,34 @@ pub fn token_at<'r>(
 ///
 /// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
 /// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
+/// The steps from the local at `root` through the fields numbered
+/// `fields`, with the name of each field.
+pub fn steps_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    root: Lvl,
+    fields: &[u32],
+) -> Elab<'r, Vec<(u32, Name)>> {
+    let Some(local) = ctx.local_at(root).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut value = match &local.kind {
+        crate::ctx::LocalKind::Defined(defined) if !fields.is_empty() => *defined,
+        _ => Value::var(root),
+    };
+    let mut ty = local.ty;
+    let mut steps = Vec::with_capacity(fields.len());
+    for number in fields {
+        let forced = ctx.force(&ty)?;
+        let found = crate::path::fields_of(ctx, &forced, &value)?
+            .and_then(|all| all.into_iter().find(|field| field.number == *number))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        value = lus_core::eval::project(ctx.cx(), value, *number, found.name)?;
+        ty = found.ty;
+        steps.push((*number, found.name));
+    }
+    Ok(steps)
+}
+
 pub fn at_path<'r>(
     ctx: &mut Ctx<'_, 'r>,
     root: Lvl,
@@ -1756,6 +1784,9 @@ fn note_use<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: Vec<u32>, at: Loc, by:
     {
         return;
     }
+    // A body read for the tokens it takes of the scope around it notes
+    // each one (`lang.md` 4.8).
+    ctx.note_kept_taken(root, &fields);
     let known = ctx
         .token_uses()
         .iter()
