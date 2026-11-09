@@ -1772,27 +1772,22 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         Ok((inner, classes))
     }
 
-    /// The binders of the value of the definition from `base` that its
-    /// declared type calls through, each held in the program with a type that
+    /// The binders of a lambda from `base` that the type typing checked it
+    /// against calls through, each held in the program with a type that
     /// takes and gives nothing used once, standing as `Closedness::Called`.
     fn called_binders(
         &mut self,
         inner: Scope,
-        (base, telescope): (Lvl, TelescopeId),
+        (base, telescope, body): (Lvl, TelescopeId, TermId),
         classes: &[Class],
-        at: Origin,
     ) -> Result<Scope, Refusal> {
         let store = self.kernel.store;
-        let Some(decl) = self.kernel.signature.global(self.kernel.global).copied() else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        let Some(Term::Pi(declared, result, _)) = store.term(decl.ty) else {
-            return Ok(inner);
-        };
-        if store.telescope_len(declared) != store.telescope_len(telescope) {
-            return Ok(inner);
-        }
-        let called = crate::action::called_through(self.kernel, declared, result);
+        let called = self
+            .kernel
+            .lambda_calls
+            .get(&(self.kernel.global, telescope, body))
+            .cloned()
+            .unwrap_or_default();
         let binders = store
             .telescope(telescope)
             .map(<[_]>::to_vec)
@@ -1839,11 +1834,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     ) -> Result<Flow, Refusal> {
         let base = scope.depth();
         let (mut inner, classes) = self.open_state(scope, telescope, at)?;
-        // A binder the declared type of the definition calls through is a
-        // function value whose calls are terms, read as typing reads it
-        // (rule 6 of `lang.md` 1.3).
-        if fix.is_none() && typing::own_body(self.kernel, telescope, body) {
-            inner = self.called_binders(inner, (base, telescope), &classes, at)?;
+        // A binder the type the lambda was checked against calls through is
+        // a function value whose calls are terms, as typing found it (rule 6
+        // of `lang.md` 1.3).
+        if fix.is_none() {
+            inner = self.called_binders(inner, (base, telescope, body), &classes)?;
         }
         let itself = match fix {
             Some(id) => {

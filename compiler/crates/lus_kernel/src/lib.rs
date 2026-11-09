@@ -62,7 +62,7 @@ use std::fmt;
 
 use lus_term::check::{CheckCode, CheckError, CheckInfo};
 use lus_term::ids::{
-    CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
+    CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_term::signature::Signature;
 use lus_term::store::TermStore;
@@ -518,6 +518,12 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// Only the types of the locals tell it, so the table of actions reads
     /// it after typing.
     pub(crate) calls_through_once: BTreeSet<GlobalId>,
+    /// The binders each lambda's checked type calls through, as typing
+    /// found them, by the global whose typing met it and the telescope and
+    /// body of the lambda: marks reads the calls
+    /// through them as terms (rule 6 of `lang.md` 1.3). A lambda met twice
+    /// keeps the binders both types call through.
+    pub(crate) lambda_calls: BTreeMap<(GlobalId, TelescopeId, TermId), Vec<bool>>,
     /// The calls of globals with keys that typing met where they run, by
     /// the global they stand in, each with the values of its keys: the
     /// orders of the atomic instructions are judged at each instance they
@@ -659,6 +665,7 @@ struct Kept {
     tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
     code_bindings: BTreeSet<(GlobalId, LetId)>,
     calls_through_once: BTreeSet<GlobalId>,
+    lambda_calls: BTreeMap<(GlobalId, TelescopeId, TermId), Vec<bool>>,
     key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
     typed: BTreeSet<GlobalId>,
     given: BTreeMap<lus_term::ids::Lvl, Option<value::Value>>,
@@ -698,6 +705,7 @@ impl Kept {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             calls_through_once: BTreeSet::new(),
+            lambda_calls: BTreeMap::new(),
             key_calls: BTreeMap::new(),
             typed: BTreeSet::new(),
             given: BTreeMap::new(),
@@ -763,6 +771,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             tracked_functions: kept.tracked_functions,
             code_bindings: kept.code_bindings,
             calls_through_once: kept.calls_through_once,
+            lambda_calls: kept.lambda_calls,
             key_calls: kept.key_calls,
             typed: kept.typed,
             given: kept.given,
@@ -821,6 +830,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             tracked_functions: self.tracked_functions,
             code_bindings: self.code_bindings,
             calls_through_once: self.calls_through_once,
+            lambda_calls: self.lambda_calls,
             key_calls: self.key_calls,
             typed: self.typed,
             given: self.given,

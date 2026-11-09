@@ -93,6 +93,16 @@ fn a_lambda_for_a_tracked_function_type_captures_no_fact_of_its_thread() {
     assert!(text.contains("main.lus:8:"), "{text}");
 }
 
+/// A mention in a type position is no capture (`lang.md` 2.5): a lambda
+/// that runs and names `seen` in the type of its binder alone carries no
+/// proof of it.
+#[test]
+fn a_lambda_that_names_a_fact_in_a_type_alone_captures_nothing() {
+    passes(&lus_testkit::program!(
+        "a_lambda_that_names_a_fact_in_a_type_alone_captures_nothing"
+    ));
+}
+
 /// An erased lambda captures none either.
 #[test]
 fn an_erased_lambda_captures_no_fact_of_its_thread() {
@@ -393,45 +403,54 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     ));
 }
 
+// ---- a binder the type calls through ---------------------------------------------
+
+/// A lambda takes the type it is checked against, so a binder that type
+/// calls through is a function value whose calls are terms in its body
+/// (rule 6 of `lang.md` 1.3): `value = k(x)` gives `same`, as the result of
+/// a function and as the value of a binding.
+#[test]
+fn a_lambda_takes_the_binders_its_type_calls_through() {
+    passes(&lus_testkit::program!(
+        "a_lambda_takes_the_binders_its_type_calls_through"
+    ));
+    // A type that relates two calls through `k` names no call through it:
+    // `k` may be an action, and its two calls two values.
+    fails(
+        "LUS3002",
+        &lus_testkit::program!("a_lambda_takes_the_binders_its_type_calls_through_2"),
+    );
+}
+
 // ---- a mention in the type of a binder ------------------------------------------
 
-/// A capture is any mention in the term of a lambda (`lang.md` 2.5): the type
-/// of a binder of the lambda mentions `seen` as its body would.
+/// A mention in a type position is no capture (`lang.md` 2.5): the type of
+/// a binder of the lambda mentions `seen`, and the lambda carries no proof
+/// of it.
 #[test]
-fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
-    let text = fails(
-        "LUS4028",
-        &lus_testkit::program!(
-            "a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it"
-        ),
-    );
-    assert!(text.contains("variable: seen"), "{text}");
-}
-
-/// A local function is read the same way: the type of its binder mentions
-/// `seen`.
-#[test]
-fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
-    let text = fails(
-        "LUS4028",
-        &lus_testkit::program!(
-            "a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it"
-        ),
-    );
-    assert!(text.contains("variable: seen"), "{text}");
-}
-
-/// A binder type over a variable whose type 3.8 does not decide needs the
-/// fact in scope, as a mention in the body does.
-#[test]
-fn a_binder_type_over_a_type_variable_needs_the_fact_in_scope() {
-    let text = fails(
-        "LUS4028",
-        &lus_testkit::program!("a_binder_type_over_a_type_variable_needs_the_fact_in_scope"),
-    );
-    assert!(text.contains("variable: x"), "{text}");
+fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_nothing() {
     passes(&lus_testkit::program!(
-        "a_binder_type_over_a_type_variable_needs_the_fact_in_scope_2"
+        "a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_nothing"
+    ));
+}
+
+/// A local function is read the same way.
+#[test]
+fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_nothing() {
+    passes(&lus_testkit::program!(
+        "a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_nothing"
+    ));
+}
+
+/// A binder type over a variable whose type 3.8 does not decide is no
+/// capture either, so it needs no fact in scope.
+#[test]
+fn a_binder_type_over_a_type_variable_needs_no_fact_in_scope() {
+    passes(&lus_testkit::program!(
+        "a_binder_type_over_a_type_variable_needs_no_fact_in_scope"
+    ));
+    passes(&lus_testkit::program!(
+        "a_binder_type_over_a_type_variable_needs_no_fact_in_scope_2"
     ));
 }
 
