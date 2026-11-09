@@ -3126,7 +3126,14 @@ scope as a variable of its type there; that type names nothing a path has of
 its own but the names before it (LUS2056). Each path runs the body with its
 names bound to its fields, and it runs as one block: the paths jump to it
 (section 5). A row reached on one path is checked on that path, refined
-there as any branch is.
+there as any branch is. A row reached on two paths has, for each earlier row
+whose pattern may take a value it takes and has no name and no `_`, a
+pattern of constructors only, the hypothesis with no name that the
+scrutinee is not that value: after `.Successor(.Zero)`, a `_` reached on two
+paths has `Not(n == 1)`, which 3.1 reads. To prove it on each path, the
+tree gives each constructor that fits a branch of its own there, and no
+catch-all. A hypothesis that a path does not prove, as on a type with
+indices, is not there.
 
 **A `match` on a quotient.** A `match` on a value of `Quotient(T, Related)`
 has one branch, `.Class(value = x)`, and owes that the branch gives one value

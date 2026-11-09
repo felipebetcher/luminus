@@ -1,0 +1,13 @@
+// The `_` row is reached on two paths, at `.Zero` and at
+// `.Successor(.Successor(_))`, and shares its body. Its hypothesis with no
+// name says the scrutinee is not `.Successor(.Zero)`, the closed row before
+// it, and the hole reads it.
+f = function (n: Natural) -> Natural {
+    match n {
+        .Successor(.Zero) { .Zero }
+        _ {
+            other: n != 1 = _;
+            n
+        }
+    }
+};

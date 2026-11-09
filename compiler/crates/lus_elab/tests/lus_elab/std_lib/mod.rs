@@ -298,9 +298,37 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 if rows.is_empty() {
                     return None;
                 }
+                // Each copy is a term of the body the backend lowers, a `Let`
+                // where the row binds a name or has a hypothesis.
+                let store = run.ctx().cx().store();
+                let signature = run.ctx().cx().signature();
+                let mut terms = Vec::new();
+                let mut todo: Vec<TermId> = signature
+                    .global(defined.global)
+                    .and_then(|decl| decl.body())
+                    .into_iter()
+                    .collect();
+                while let Some(term) = todo.pop() {
+                    if terms.contains(&term) {
+                        continue;
+                    }
+                    terms.push(term);
+                    if let Some(node) = store.term(term)
+                        && let Ok(parts) = lus_term::children::children(store, signature, node)
+                    {
+                        todo.extend(parts.iter().map(|child| child.term));
+                    }
+                }
                 let shown = rows
                     .iter()
-                    .map(|join| format!("{}x{}", join.copies.len(), join.params))
+                    .map(|join| {
+                        let lost = join.copies.iter().any(|copy| {
+                            let is_let = matches!(store.term(*copy), Some(Term::Let(_)));
+                            !terms.contains(copy) || (join.params > 0 && !is_let)
+                        });
+                        let lost = if lost { " lost" } else { "" };
+                        format!("{}x{}{lost}", join.copies.len(), join.params)
+                    })
                     .collect();
                 Some((run.ctx().text_of(defined.name), shown))
             })
