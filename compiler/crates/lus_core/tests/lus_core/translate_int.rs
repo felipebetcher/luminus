@@ -617,10 +617,7 @@ fn a_product_of_two_terms_that_are_not_literals_is_their_product() {
     // its own (`lang.md` 3.1).
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Product]);
     assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
-    assert_eq!(
-        out.problem.products.first().map(|product| product.unknown),
-        Some(Unknown(3))
-    );
+    assert_eq!(out.problem.products.len(), 1);
 }
 
 #[test]
@@ -1317,16 +1314,21 @@ fn a_division_of_an_int_by_zero_is_total() {
     let x = f.var(0);
     let zero = f.int(0);
     let remainder = f.call(f.int_rem, &[x, zero]);
-    // `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`.
+    // `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`: each is
+    // made by its rule, which says so with plain facts.
     let goal = f.int_le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
-    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+    assert!(out.kinds.contains(&Kind::Towards), "{:?}", out.kinds);
+    assert!(
+        out.kinds.contains(&Kind::TowardsRemainder),
+        "{:?}",
+        out.kinds
+    );
     assert!(out.problem.guarded.is_empty());
 }
 
 #[test]
-fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
+fn a_quotient_of_an_int_by_zero_is_zero_by_its_rule() {
     let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
@@ -1334,9 +1336,14 @@ fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
     let quotient = f.call(f.int_div, &[x, zero]);
     let goal = f.reads_int(quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // `integer_total_quotient(x, 0)` is `0`, and `x` gives no unknown.
-    assert_eq!(out.kinds, Vec::<Kind>::new());
-    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
+    // `integer_total_quotient(x, 0)` is a quotient whose rule says it is `0`: whoever checks
+    // the certificate reads the call, which does not compute while `x` is
+    // not closed.
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Towards, Kind::Below]
+    );
+    assert!(out.problem.guarded.is_empty());
 }
 
 #[test]

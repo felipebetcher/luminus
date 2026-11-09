@@ -963,6 +963,27 @@ impl<'a, S: Terms> Reader<'a, S> {
                         (a.minus(b), equal(&me, a)),
                         (b.minus(a).shifted(-1), equal(&me, b)),
                     ]),
+                    // By zero, the values the prelude gives (`lang.md` 3.1):
+                    // a quotient towards zero is `0` and its remainder what
+                    // was divided; a floored quotient is `0` at or above zero
+                    // and `-1` below, and the modulo what was divided at or
+                    // above zero and `0` below.
+                    (Made::Towards, [_, k]) if is_zero(k) => facts(equal(&me, &Poly::default())),
+                    (Made::TowardsRemainder(_), [x, k]) if is_zero(k) => facts(equal(&me, x)),
+                    (Made::Floored, [x, k]) if is_zero(k) => guarded(vec![
+                        (x.clone(), equal(&me, &Poly::default())),
+                        (
+                            x.scaled(&minus_one()).shifted(-1),
+                            equal(&me, &Poly::constant(minus_one())),
+                        ),
+                    ]),
+                    (Made::Modulo(_), [x, k]) if is_zero(k) => guarded(vec![
+                        (x.clone(), equal(&me, x)),
+                        (
+                            x.scaled(&minus_one()).shifted(-1),
+                            equal(&me, &Poly::default()),
+                        ),
+                    ]),
                     // By a term that is not a literal, `q` with the product
                     // `n*q`: the two facts under `n >= 1`, and `q = 0` under
                     // `n <= 0`, which is the prelude's value at a divisor of
@@ -1146,6 +1167,11 @@ impl<'a, S: Terms> Reader<'a, S> {
 /// `-1`.
 fn minus_one() -> Rational {
     Rational::from(BigInt::from(-1))
+}
+
+/// Whether a reading is the literal zero.
+fn is_zero(k: &Poly) -> bool {
+    k.as_constant().is_some_and(|k| *k == Rational::zero())
 }
 
 /// The literal a reading is, when it is a whole number above zero.

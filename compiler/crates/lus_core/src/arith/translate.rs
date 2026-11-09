@@ -3471,13 +3471,11 @@ fn shape_by_head<'r>(
                 return Ok(Some(Shape::RemBy(*folded, *of, *by)));
             }
         }
-        // By zero `modulo` is not what is left of `floored_quotient`, so no row
-        // reads it there: it is read through its definition, and is an atom
-        // where that is stuck.
+        // By zero `modulo` is what was divided at or above zero and `0`
+        // below, as the prelude says, which its rule states.
         if builtins.global(Known::PreludeModulo) == Some(id)
             && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
-            && by != BigUint::ZERO
         {
             return Ok(Some(Shape::IntMod(*folded, *of, by)));
         }
@@ -3604,27 +3602,24 @@ fn int_shape_by_head<'r>(
                 }
                 return Ok(Some(IntShape::Product(*left, *right)));
             }
-            // By zero the quotient is `0`, and what was divided is not read.
-            // The remainder is what was divided. Both are as `natural_total_quotient` and `natural_total_remainder`
-            // are (`lang.md` 3.1).
+            // By zero the quotient is `0` and the remainder what was divided,
+            // as the prelude says; each is a made unknown, so that whoever
+            // checks a certificate reads the call and not a number it does not
+            // compute to (`lang.md` 3.1).
             if (builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id)
                 || builtins.global(Known::PreludeIntegerTotalRemainder) == Some(id))
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
                 let quotient = builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id);
-                return Ok(Some(match (quotient, by == BigInt::ZERO) {
-                    (true, true) => IntShape::NonNeg(Value::Nat(cx.region().nat(BigUint::ZERO))),
-                    (false, true) => IntShape::Scaled(BigInt::from(1), *left, Side::Same),
-                    (true, false) => IntShape::Div(*folded, *left, by),
-                    (false, false) => IntShape::Rem(*folded, *left, by),
+                return Ok(Some(match quotient {
+                    true => IntShape::Div(*folded, *left, by),
+                    false => IntShape::Rem(*folded, *left, by),
                 }));
             }
-            // By zero `floored_quotient` of a number below zero is `-1`, which is
-            // no quotient, so no row reads it there: it is read through its
-            // definition, and is an atom where that is stuck.
+            // By zero `floored_quotient` is `0` at or above zero and `-1`
+            // below, as the prelude says, which its rule states.
             if builtins.global(Known::PreludeFlooredQuotient) == Some(id)
                 && let Some(by) = closed_nat(cx, builtins, right)?
-                && by != BigUint::ZERO
             {
                 return Ok(Some(IntShape::Floor(*folded, *left, by)));
             }

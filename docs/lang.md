@@ -7403,11 +7403,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   and `modulo` round down (section 2.11). Each pair is read through one
   quotient (below): `integer_total_quotient(x, k)` and `integer_total_remainder(x, k)` by a literal `k` that
   is not zero, `floored_quotient(x, m)` and `modulo(x, m)` by a literal `m` above
-  zero. By zero, `integer_total_quotient(x, 0)` is `0` and `x` is not read, `integer_total_remainder(x, 0)`
-  is the term of `x`, and `floored_quotient(x, 0)` and `modulo(x, 0)` have no
-  rule: they are read through their definition where `x` is a constructor,
-  and are atoms where it is not, the first of type `Integer` and the second of
-  type `Natural`. `integer_operation(operation, x, y)` at a
+  zero. By zero each is a quotient made with the values the prelude gives
+  there: `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`;
+  `floored_quotient(x, 0)` is `0` where `x` is at or above zero and `-1` where it is
+  below, and `modulo(x, 0)` is `x` and `0` there, two guarded facts each. `integer_operation(operation, x, y)` at a
   closed `operation` is read as the function `operation` names, as `natural_operation` is. Any
   other term of type `Integer` is read the same way, an atom where it is stuck,
   and an atom of type
