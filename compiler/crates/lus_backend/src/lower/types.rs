@@ -42,7 +42,7 @@ use lus_kernel::value::Made;
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{Lvl, Name, Origin, TermId};
 use lus_term::store::TermStore;
-use lus_term::term::{Binder, PiClass, Range, SortClass, Term, Written};
+use lus_term::term::{Binder, Range, SortClass, Term, Written};
 
 use super::LowerError;
 use super::TypeKey;
@@ -498,30 +498,6 @@ fn count(length: usize) -> u32 {
 
 // ---- subterms --------------------------------------------------------------------
 
-/// Whether `small` is a strict subterm of `big`: equal in structure to a term
-/// strictly inside `big`. Both are terms in the same scope.
-pub fn strictly_contains(store: &TermStore, big: TermId, small: TermId) -> Result<bool, CoreError> {
-    let mut seen = vec![false; store.term_count() as usize];
-    let first = store.term(big).ok_or(CoreError::BadId)?;
-    let mut todo = Vec::new();
-    children(store, &first, &mut todo)?;
-    while let Some(id) = todo.pop() {
-        let Some(slot) = seen.get_mut(id.index() as usize) else {
-            return Err(CoreError::BadId);
-        };
-        if *slot {
-            continue;
-        }
-        *slot = true;
-        if same_term(store, id, small, 0)? {
-            return Ok(true);
-        }
-        let term = store.term(id).ok_or(CoreError::BadId)?;
-        children(store, &term, &mut todo)?;
-    }
-    Ok(false)
-}
-
 /// The terms one node holds, in the order they are written.
 pub(crate) fn children(
     store: &TermStore,
@@ -602,114 +578,30 @@ pub(crate) fn children(
     Ok(())
 }
 
-/// Whether two terms are the same in structure. The shapes a type is made of
-/// are compared part by part; the rest only when they are one node.
-fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<bool, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    if one == other {
-        return Ok(true);
-    }
-    let next = rec.saturating_add(1);
-    let left = store.term(one).ok_or(CoreError::BadId)?;
-    let right = store.term(other).ok_or(CoreError::BadId)?;
-    Ok(match (left, right) {
-        (Term::Var(a), Term::Var(b)) => a == b,
-        (Term::Global(a, ..), Term::Global(b, ..)) => a == b,
-        (Term::TypeCon(a, ..), Term::TypeCon(b, ..)) => a == b,
-        (Term::Ctor(a, ..), Term::Ctor(b, ..)) => a == b,
-        (Term::Sort(a, _), Term::Sort(b, _)) => a == b,
-        (Term::Integer(t, a), Term::Integer(u, b)) => t == u && a == b,
-        (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
-        (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),
-        (Term::Pi(a, x, _), Term::Pi(b, y, _)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
-            same_binders(store, a, b, next)? && same_term(store, x, y, next)?
-        }
-        (Term::TupleTy(a, _), Term::TupleTy(b, _)) => same_binders(store, a, b, next)?,
-        (Term::App(f, xs), Term::App(g, ys)) => {
-            same_term(store, f, g, next)? && same_terms(store, xs, ys, next)?
-        }
-        (Term::Tuple(_, xs), Term::Tuple(_, ys)) => same_terms(store, xs, ys, next)?,
-        (Term::Proj(x, i, _), Term::Proj(y, j, _)) => i == j && same_term(store, x, y, next)?,
-        (Term::Array(t, n), Term::Array(u, m)) => {
-            same_term(store, t, u, next)? && same_term(store, n, m, next)?
-        }
-        // A key is compared by its value form, which is what a call reads.
-        (Term::Const(_, x), Term::Const(_, y)) => same_term(store, x, y, next)?,
-        _ => false,
-    })
-}
-
-/// Whether two telescopes have the same binders: the same written mark,
-/// the same key and implicit flags, and the same type, as conversion compares
-/// them.
-fn same_binders(
-    store: &TermStore,
-    one: lus_term::ids::TelescopeId,
-    other: lus_term::ids::TelescopeId,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let left = store.telescope(one).ok_or(CoreError::BadId)?;
-    let right = store.telescope(other).ok_or(CoreError::BadId)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (a, b) in left.iter().zip(right.iter()) {
-        if a.written != b.written
-            || a.key != b.key
-            || a.is_implicit() != b.is_implicit()
-            || !same_term(store, a.ty, b.ty, rec)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Whether two runs of terms are the same, term by term.
-fn same_terms(
-    store: &TermStore,
-    one: Range<TermId>,
-    other: Range<TermId>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let left = store.terms(one);
-    let right = store.terms(other);
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (a, b) in left.iter().zip(right.iter()) {
-        if !same_term(store, *a, *b, rec)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_core::eval::eval;
-    use lus_core::meta::MetaMode;
-    use lus_core::region::Region;
     use lus_core::testing::Prelude;
-    use lus_core::value::{Env, Spine};
-    use lus_term::ids::{Mark, MetaId};
+    use lus_kernel::Kernel;
+    use lus_term::check::CheckInfo;
+    use lus_term::ids::Mark;
     use lus_term::signature::GlobalKind;
     use lus_term::term::Unfold;
 
-    /// The value, or a test that fails saying what the core said.
-    fn ok<T>(result: Result<T, CoreError>) -> T {
+    use super::super::judge::Env;
+    use super::super::shown::shown;
+
+    /// The value, or a test that fails saying what the lowering said.
+    fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
         match result {
             Ok(value) => value,
-            Err(error) => panic!("the core said: {error}"),
+            Err(error) => panic!("the lowering said: {error:?}"),
         }
     }
 
-    /// The fixture with `u64`, `List(T)` and `ArrayList(T, xs: List(T))`, and the
-    /// terms `u64`, `Natural`, `ArrayList(u64, nil)` and `Words`, an alias of
-    /// `ArrayList(u64, nil)`.
+    /// The fixture with `u64`, `List(T)` and `Vec(T, xs: List(T))`, and the
+    /// terms `u64`, `Natural`, `Vec(u64, nil)` and `Words`, an alias of
+    /// `Vec(u64, nil)`.
     struct Fixture {
         p: Prelude,
         list: lus_term::ids::TypeConId,
@@ -739,7 +631,7 @@ mod tests {
         let tail = p.b.binder(Mark::Many, "tail", tail_ty);
         p.b.declare_ctor(list, "cons", &[head, tail], &[]);
 
-        // ArrayList = type ArrayList(T: Type)(xs: List(T)) { }; the indices stand under T.
+        // Vec = type Vec(T: Type)(xs: List(T)) { }; the indices stand under T.
         let sort = p.b.sort();
         let t = p.b.erased("T", sort);
         let list_head = p.b.type_con(list);
@@ -763,7 +655,7 @@ mod tests {
         }
     }
 
-    /// `ArrayList(u64, nil)`, with the parameter of `nil` written out.
+    /// `Vec(u64, nil)`, with the parameter of `nil` written out.
     fn vec_of_nil(
         p: &mut Prelude,
         vec: lus_term::ids::TypeConId,
@@ -777,130 +669,122 @@ mod tests {
     }
 
     /// The value of a closed term of the fixture.
-    fn value_of<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
-        ok(eval(cx, &Env::empty(), term))
+    fn value_of(judge: &mut Judge<'_>, term: TermId) -> Value {
+        ok(eval::eval(judge, &Env::new(), term))
+    }
+
+    /// The text of a key's value as it was written, the placeholder `_`.
+    fn text(judge: &mut Judge<'_>, p: &Prelude, keys: &TypeKeys, key: TypeKey) -> String {
+        let written = keys.written(key).cloned();
+        written.map_or_else(
+            || "?".to_string(),
+            |value| shown(judge, &|name| p.b.text(name), &[], &value),
+        )
     }
 
     #[test]
     fn one_type_twice_is_one_key() {
-        let region = Region::new();
-        let mut f = fixture();
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        let f = fixture();
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let first = value_of(&cx, f.u64_ty);
-        let second = value_of(&cx, f.u64_ty);
-        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &first));
-        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &second));
+        let first = value_of(&mut judge, f.u64_ty);
+        let second = value_of(&mut judge, f.u64_ty);
+        let a = ok(keys.key(&mut judge, Lvl(0), &first));
+        let b = ok(keys.key(&mut judge, Lvl(0), &second));
         assert_eq!(a, b);
         assert_eq!(a.index(), 0);
         assert_eq!(keys.len(), 1);
-        assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), a), "u64");
+        assert_eq!(text(&mut judge, &f.p, &keys, a), "u64");
     }
 
     #[test]
     fn a_type_through_an_alias_is_the_same_key() {
-        let region = Region::new();
-        let mut f = fixture();
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        let f = fixture();
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let written = value_of(&cx, f.vec_nil);
-        let aliased = value_of(&cx, f.alias);
-        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &written));
-        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &aliased));
+        let written = value_of(&mut judge, f.vec_nil);
+        let aliased = value_of(&mut judge, f.alias);
+        let a = ok(keys.key(&mut judge, Lvl(0), &written));
+        let b = ok(keys.key(&mut judge, Lvl(0), &aliased));
         assert_eq!(a, b);
         assert_eq!(keys.len(), 1);
-        assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), a), "Vec(u64, nil)");
+        assert_eq!(text(&mut judge, &f.p, &keys, a), "Vec(u64, .nil)");
     }
 
     #[test]
     fn different_types_are_different_keys_in_the_order_seen() {
-        let region = Region::new();
-        let mut f = fixture();
+        let f = fixture();
         let nat = f.p.nat_ty;
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let nat_value = value_of(&cx, nat);
-        let u64_value = value_of(&cx, f.u64_ty);
-        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &u64_value));
-        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &nat_value));
+        let nat_value = value_of(&mut judge, nat);
+        let u64_value = value_of(&mut judge, f.u64_ty);
+        let a = ok(keys.key(&mut judge, Lvl(0), &u64_value));
+        let b = ok(keys.key(&mut judge, Lvl(0), &nat_value));
         assert_ne!(a, b);
         assert_eq!((a.index(), b.index()), (0, 1));
         assert!(keys.value(b).is_some());
-        assert!(keys.term(a).is_some());
-        assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), b), "Natural");
+        assert_eq!(text(&mut judge, &f.p, &keys, b), "Natural");
     }
 
     #[test]
     fn a_type_with_a_variable_past_its_scope_is_refused() {
-        let region = Region::new();
-        let mut f = fixture();
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        let f = fixture();
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
         let free = Value::var(Lvl(0));
-        assert_eq!(
-            keys.key(&mut cx, &mut levels, Lvl(0), &free).err(),
-            Some(CoreError::Malformed)
-        );
-        assert!(keys.is_empty());
-    }
-
-    #[test]
-    fn a_type_with_an_unsolved_unknown_is_refused() {
-        let region = Region::new();
-        let mut f = fixture();
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
-        let mut keys = TypeKeys::new();
-        let sort = value_of(&cx, f.u64_ty);
-        let meta: MetaId = cx
-            .metas_mut()
-            .fresh(sort, MetaMode::Erased, Origin::CHECKER);
-        let open = Value::Flex(meta, Spine::new());
-        assert_eq!(
-            keys.key(&mut cx, &mut levels, Lvl(0), &open).err(),
-            Some(CoreError::Malformed)
-        );
+        assert!(matches!(
+            keys.key(&mut judge, Lvl(0), &free),
+            Err(LowerError::Internal { .. })
+        ));
         assert!(keys.is_empty());
     }
 
     #[test]
     fn the_variables_of_the_scope_are_one_placeholder() {
-        let region = Region::new();
         let mut f = fixture();
         let vec = f.vec;
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        // `Vec(u64, items)` and `Vec(u64, other)`, two variables of a scope
+        // of three, and `Vec(u64, items)` again in a scope of five.
+        let u64_ty = f.u64_ty;
+        let vec_head = f.p.b.type_con(vec);
+        let var = f.p.b.var(0);
+        let at = f.p.b.app(vec_head, &[u64_ty, var]);
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let u64_value = value_of(&cx, f.u64_ty);
-        // `ArrayList(u64, items)` and `ArrayList(u64, other)`, two variables of a scope of
-        // three, and `ArrayList(u64, items)` again in a scope of five.
-        let at =
-            |level: u32| Value::own_type_con(vec, region.run([u64_value, Value::var(Lvl(level))]));
-        let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
-        let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
-        let deeper = ok(keys.key(&mut cx, &mut levels, Lvl(5), &at(4)));
+        let mut under = |judge: &mut Judge<'_>, level: u32| {
+            ok(eval::eval(
+                judge,
+                &Env::new().extend(&[Value::var(Lvl(level))]),
+                at,
+            ))
+        };
+        let items = under(&mut judge, 1);
+        let other = under(&mut judge, 2);
+        let deeper = under(&mut judge, 4);
+        let items = ok(keys.key(&mut judge, Lvl(3), &items));
+        let other = ok(keys.key(&mut judge, Lvl(3), &other));
+        let deeper = ok(keys.key(&mut judge, Lvl(5), &deeper));
         assert_eq!(items, other);
         assert_eq!(items, deeper);
-        let closed = value_of(&cx, f.vec_nil);
-        let nil = ok(keys.key(&mut cx, &mut levels, Lvl(3), &closed));
+        let closed = value_of(&mut judge, f.vec_nil);
+        let nil = ok(keys.key(&mut judge, Lvl(3), &closed));
         assert_ne!(items, nil);
         assert_eq!(keys.len(), 2);
-        assert_eq!(
-            keys.text(&cx, &|name| f.p.b.text(name), items),
-            "Vec(u64, #0)"
-        );
+        assert_eq!(text(&mut judge, &f.p, &keys, items), "Vec(u64, _)");
+        let _ = vec;
     }
 
     #[test]
     fn a_variable_bound_inside_the_type_stays() {
-        let region = Region::new();
         let mut f = fixture();
-        // `function (x: u64) -> ArrayList(u64, x)` is not `function (x: u64) ->
-        // ArrayList(u64, y)` for a `y` of the scope.
+        // `function (x: u64) -> Vec(u64, x)` is not `function (x: u64) ->
+        // Vec(u64, y)` for a `y` of the scope.
         let u64_ty = f.u64_ty;
         let x = f.p.b.binder(Mark::Many, "x", u64_ty);
         let vec_head = f.p.b.type_con(f.vec);
@@ -912,41 +796,49 @@ mod tests {
         let outer = f.p.b.var(1);
         let scoped = f.p.b.app(vec_head, &[u64_ty, outer]);
         let scoped = f.p.b.pi(&[x], scoped);
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let scope = Env::empty().push(&region, Value::var(Lvl(0)));
-        let own = ok(eval(&cx, &scope, own));
-        let scoped = ok(eval(&cx, &scope, scoped));
-        let a = ok(keys.key(&mut cx, &mut levels, Lvl(1), &own));
-        let b = ok(keys.key(&mut cx, &mut levels, Lvl(1), &scoped));
+        let scope = Env::new().extend(&[Value::var(Lvl(0))]);
+        let own = ok(eval::eval(&mut judge, &scope, own));
+        let scoped = ok(eval::eval(&mut judge, &scope, scoped));
+        let a = ok(keys.key(&mut judge, Lvl(1), &own));
+        let b = ok(keys.key(&mut judge, Lvl(1), &scoped));
         assert_ne!(a, b);
     }
 
     #[test]
     fn a_list_of_keys_is_larger_place_by_place() {
-        let region = Region::new();
         let mut f = fixture();
         let list_head = f.p.b.type_con(f.list);
         let u64_ty = f.u64_ty;
         let list_u64 = f.p.b.app(list_head, &[u64_ty]);
-        let nat = f.p.nat_ty;
-        let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx(&region);
-        let mut keys = TypeKeys::new();
-        let mut key = |term| {
-            let value = value_of(&cx, term);
-            ok(keys.key(&mut cx, &mut levels, Lvl(0), &value))
+        let array = {
+            let two = f.p.b.nat_lit(2);
+            f.p.b.array(list_u64, two)
         };
-        let word = Some(key(u64_ty));
-        let list = Some(key(list_u64));
-        let number = Some(key(nat));
-        let larger =
-            |new: &[Option<TypeKey>], old: &[Option<TypeKey>]| ok(keys.larger(&cx, new, old));
+        let nat = f.p.nat_ty;
+        let info = CheckInfo::default();
+        let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
+        let mut keys = TypeKeys::new();
+        let mut key = |judge: &mut Judge<'_>, term| {
+            let value = value_of(judge, term);
+            ok(keys.key(judge, Lvl(0), &value))
+        };
+        let word = Some(key(&mut judge, u64_ty));
+        let list = Some(key(&mut judge, list_u64));
+        let number = Some(key(&mut judge, nat));
+        let array = Some(key(&mut judge, array));
+        let mut larger = |new: &[Option<TypeKey>], old: &[Option<TypeKey>]| {
+            ok(keys.larger(&mut judge, new, old))
+        };
         assert!(larger(&[list], &[word]));
         assert!(!larger(&[word], &[list]));
         assert!(!larger(&[word], &[word]));
         assert!(larger(&[list, number], &[word, number]));
+        // An array contains its element.
+        assert!(larger(&[array], &[list]));
+        assert!(!larger(&[list], &[array]));
         // A swap is not larger, and neither is growth at one place with a
         // change at another.
         assert!(!larger(&[number, word], &[word, number]));
@@ -956,9 +848,8 @@ mod tests {
 
     #[test]
     fn the_variables_of_a_term_are_found_past_its_binders() {
-        let region = Region::new();
         let mut f = fixture();
-        // Under three variables: `function (x: u64) -> ArrayList(#1, x)`, where
+        // Under three variables: `function (x: u64) -> Vec(#1, x)`, where
         // `#1` is the variable at level 1 of the scope.
         let u64_ty = f.u64_ty;
         let x = f.p.b.binder(Mark::Many, "x", u64_ty);
@@ -967,71 +858,28 @@ mod tests {
         let bound = f.p.b.var(0);
         let body = f.p.b.app(vec_head, &[outer, bound]);
         let term = f.p.b.pi(&[x], body);
-        let cx = f.p.b.take_cx(&region);
-        assert_eq!(free_levels(&cx, term, Lvl(3)), Ok(vec![Lvl(1)]));
-        assert_eq!(free_levels(&cx, u64_ty, Lvl(3)), Ok(vec![]));
+        let info = CheckInfo::default();
+        let judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
+        assert_eq!(free_levels(&judge, term, Lvl(3)), Ok(vec![Lvl(1)]));
+        assert_eq!(free_levels(&judge, u64_ty, Lvl(3)), Ok(vec![]));
     }
 
     #[test]
     fn the_variables_of_an_array_type_are_found_in_its_length() {
-        let region = Region::new();
         let mut f = fixture();
         // Under three variables `n`, `p` and `i`: `Array(u64, n)`.
         let u64_ty = f.u64_ty;
         let n = f.p.b.var(2);
         let array = f.p.b.array(u64_ty, n);
-        let cx = f.p.b.take_cx(&region);
-        assert_eq!(free_levels(&cx, array, Lvl(3)), Ok(vec![Lvl(0)]));
-    }
-
-    #[test]
-    fn an_array_contains_its_element() {
-        let region = Region::new();
-        let mut f = fixture();
-        let u64_ty = f.u64_ty;
-        let list_head = f.p.b.type_con(f.list);
-        let list = f.p.b.app(list_head, &[u64_ty]);
-        let two = f.p.b.nat_lit(2);
-        let array = f.p.b.array(list, two);
-        let cx = f.p.b.take_cx(&region);
-        let store = cx.store();
-        assert_eq!(strictly_contains(store, array, list), Ok(true));
-        assert_eq!(strictly_contains(store, list, array), Ok(false));
-    }
-
-    #[test]
-    fn a_literal_of_an_integer_type_is_the_same_at_one_type_and_one_number() {
-        let region = Region::new();
-        use lus_term::integer::{IntegerType, Sign, Width};
-        let mut f = fixture();
-        let byte = IntegerType {
-            sign: Sign::Unsigned,
-            width: Width::W8,
-        };
-        let signed = IntegerType {
-            sign: Sign::Signed,
-            width: Width::W8,
-        };
-        // `ArrayList(3)` holds another `3` of `u8`, and no `3` of `i8` and no `4`.
-        let inside = f.p.b.add(Term::Integer(byte, 3));
-        let head = f.p.b.type_con(f.vec);
-        let big = f.p.b.app(head, &[inside]);
-        let same = f.p.b.add(Term::Integer(byte, 3));
-        let other_type = f.p.b.add(Term::Integer(signed, 3));
-        let other_number = f.p.b.add(Term::Integer(byte, 4));
-        let cx = f.p.b.take_cx(&region);
-        let store = cx.store();
-        assert_eq!(strictly_contains(store, big, same), Ok(true));
-        assert_eq!(strictly_contains(store, big, other_type), Ok(false));
-        assert_eq!(strictly_contains(store, big, other_number), Ok(false));
+        let info = CheckInfo::default();
+        let judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
+        assert_eq!(free_levels(&judge, array, Lvl(3)), Ok(vec![Lvl(0)]));
     }
 
     #[test]
     fn a_key_of_another_table_has_nothing() {
-        let region = Region::new();
         let keys = TypeKeys::new();
-        let cx = Cx::empty(&region);
         assert!(keys.value(TypeKey(3)).is_none());
-        assert_eq!(keys.text(&cx, &|_| String::new(), TypeKey(3)), "?");
+        assert!(keys.written(TypeKey(3)).is_none());
     }
 }

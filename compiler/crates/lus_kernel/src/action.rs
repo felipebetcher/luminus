@@ -1107,10 +1107,7 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
 /// # Called by
 ///
 /// `crate::typing::let_type`, [`crate::typing::binding_scale_in`].
-pub fn runs_code<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    term: TermId,
-) -> Result<bool, Refusal> {
+pub fn runs_code<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
     let mut todo = vec![term];
     while let Some(at) = todo.pop() {

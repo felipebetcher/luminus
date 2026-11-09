@@ -3261,7 +3261,7 @@ fn unfold_head<S: Terms>(
 ///
 /// [`unfold_head`], [`unfold_once_to`], `crate::conv::unfold_lazily`,
 /// `crate::cells::held_by_name_at`.
-pub(crate) fn unfold_once<S: Terms>(
+pub fn unfold_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {

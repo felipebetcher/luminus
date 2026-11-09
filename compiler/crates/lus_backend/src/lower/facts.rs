@@ -34,8 +34,7 @@
 //! The proof is erased and the word is not, so LLVM is told at the entry
 //! (`llvm::facts`), where it turns a remainder by the word into a mask.
 
-use lus_core::eval::Cx;
-use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use super::judge::{Elim, Judge, Value, ValueKind};
 use lus_term::check::CheckInfo;
 use lus_term::ids::{GlobalId, Lvl};
 use lus_term::library::Known;
@@ -176,9 +175,9 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 /// The variable a type says is a power of two: `Equal(natural(x), power_of_two(k))`, either
 /// way round, with `x` a variable. `nat` is the value of an unsigned integer
 /// (`fixed_integers.lus`), so `x` has one bit set.
-pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
-    let builtins = cx.signature().builtins();
-    let Value::TypeCon(former, args, ..) = ty else {
+pub fn power_of_two(judge: &Judge<'_>, ty: &Value) -> Option<Lvl> {
+    let builtins = judge.signature.builtins();
+    let ValueKind::TypeCon(former, args, ..) = ty.kind() else {
         return None;
     };
     if builtins.type_con(Known::PreludeEqual) != Some(*former) {
@@ -189,14 +188,14 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     };
     let nat = builtins.global(Known::FixedIntegersNatural)?;
     let pow2 = builtins.global(Known::PreludePowerOfTwo)?;
-    let value_of = |side: &Value<'r>| match applied(side) {
-        Some((id, [_, x])) if id == nat => match x {
-            Value::Rigid(Head::Var(level), spine) if spine.as_slice().is_empty() => Some(*level),
+    let value_of = |side: &Value| match applied(side) {
+        Some((id, [_, x])) if id == nat => match x.kind() {
+            ValueKind::Var(level, spine) if spine.is_empty() => Some(*level),
             _ => None,
         },
         _ => None,
     };
-    let is_power = |side: &Value<'r>| matches!(applied(side), Some((id, [_])) if id == pow2);
+    let is_power = |side: &Value| matches!(applied(side), Some((id, [_])) if id == pow2);
     if is_power(right) {
         value_of(left)
     } else if is_power(left) {
@@ -206,15 +205,13 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     }
 }
 
-/// A global and what it is applied to, whether it unfolds or not.
-fn applied<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a [Value<'r>])> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id, ..), spine)
-        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
-        _ => return None,
+/// A global and what it is applied to, not unfolded.
+fn applied(value: &Value) -> Option<(GlobalId, &[Value])> {
+    let ValueKind::Global(id, spine, ..) = value.kind() else {
+        return None;
     };
-    match spine.as_slice() {
-        [Elim::App(args)] => Some((id, args.as_ref())),
+    match spine.as_ref() {
+        [Elim::App(args)] => Some((*id, args.as_ref())),
         _ => None,
     }
 }

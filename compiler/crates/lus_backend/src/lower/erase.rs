@@ -627,6 +627,16 @@ pub fn open_fields(
     cx: &Context,
     telescope: &Telescope,
 ) -> Result<Vec<Field>, LowerError> {
+    Ok(open_with(judge, cx, telescope, None)?.0)
+}
+
+/// The same, with `cx` and every field after its locals: the context the
+/// type of each field is asked in.
+pub fn opened_fields(
+    judge: &mut Judge<'_>,
+    cx: &Context,
+    telescope: &Telescope,
+) -> Result<(Vec<Field>, Context), LowerError> {
     open_with(judge, cx, telescope, None)
 }
 
@@ -644,6 +654,17 @@ pub fn open_ctor_fields(
     ctor: CtorId,
     params: &[Value],
 ) -> Result<Vec<Field>, LowerError> {
+    Ok(opened_ctor_fields(judge, cx, ctor, params)?.0)
+}
+
+/// The same, with `cx` and every field after its locals, as
+/// [`opened_fields`] gives them.
+pub fn opened_ctor_fields(
+    judge: &mut Judge<'_>,
+    cx: &Context,
+    ctor: CtorId,
+    params: &[Value],
+) -> Result<(Vec<Field>, Context), LowerError> {
     let decl = *judge.signature.ctor(ctor).ok_or(internal(
         Origin::CHECKER,
         "a constructor the signature does not hold",
@@ -667,7 +688,7 @@ fn open_with(
     cx: &Context,
     telescope: &Telescope,
     declared: Option<(TelescopeId, TelescopeId)>,
-) -> Result<Vec<Field>, LowerError> {
+) -> Result<(Vec<Field>, Context), LowerError> {
     let origin = Origin::CHECKER;
     let binders = eval::binders(judge, telescope, origin).at(origin)?;
     let declared = match declared {
@@ -720,7 +741,7 @@ fn open_with(
             binds_type,
         });
     }
-    Ok(fields)
+    Ok((fields, inner))
 }
 
 /// The class of each field of a constructor under the parameters of its

@@ -24,19 +24,18 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
-use lus_core::level::LevelGraph;
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_kernel::eval::{self, eval, unfold_once, whnf};
 use lus_term::check::CheckInfo;
 use lus_term::components::components;
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_term::library::Known;
-use lus_term::signature::GlobalKind;
+use lus_term::signature::{GlobalKind, Signature};
 use lus_term::store::TermStore;
 use lus_term::term::{PiClass, Term, Written};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
+use super::judge::{Elim, Env, Judge, Judged, Value, ValueKind};
 use super::names::rewrite;
 use super::types::{TypeKeys, children};
 use super::{Instance, InstanceArg, LowerError, TypeKey};
@@ -44,45 +43,49 @@ use super::{Instance, InstanceArg, LowerError, TypeKey};
 /// The value a key stands for in its instance: its argument, as it runs
 /// (`lang.md` 2.15). A key given a constant is the constant as its name
 /// unfolds, through any aliases: each array in it, at any depth, is the list
-/// of its full cells (`lang.md` 2.10), which is how the core reads an array,
-/// and the lowering writes it back as the literal it is. A function names
-/// nothing, and stays as it is.
-fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
-    let mut at = *arg;
+/// of its full cells (`lang.md` 2.10), which is how the kernel reads an
+/// array, and the lowering writes it back as the literal it is. A function
+/// names nothing, and stays as it is.
+fn key_value(judge: &mut Judge<'_>, arg: &Value, origin: Origin) -> Result<Value, LowerError> {
+    let mut at = arg.clone();
     for _ in 0..MAX_DEPTH {
-        let Value::Unfold(UnfoldHead::Global(id, ..), spine, work) = &at else {
+        let ValueKind::Global(id, spine, ..) = at.kind() else {
             return Ok(at);
         };
-        let Some(decl) = cx.signature().global(*id) else {
+        let Some(decl) = judge.signature.global(*id) else {
             return Ok(at);
         };
         let body = match decl.body() {
             Some(body) if spine.is_empty() && decl.kind == GlobalKind::Def => body,
             _ => return Ok(at),
         };
-        if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
+        if matches!(judge.store.term(body), Some(Term::Lam(..) | Term::Fix(_))) {
             return Ok(at);
         }
-        at = work.get(cx, 0)?;
+        match unfold_once(judge, &at).at(origin)? {
+            Some(next) => at = next,
+            None => return Ok(at),
+        }
     }
-    Err(CoreError::TooDeep)
+    Err(LowerError::TooDeep { origin })
 }
 
 /// The table of instances, the worklist, and the table of keys their
 /// arguments are made of.
-pub struct Instances<'r> {
+pub struct Instances {
     table: BTreeMap<Instance, u32>,
     entries: Vec<Instance>,
     cursor: usize,
-    keys: TypeKeys<'r>,
+    keys: TypeKeys,
     groups: Vec<u32>,
 }
 
-impl<'r> Instances<'r> {
-    /// An empty table for the globals of `cx`, with the cycles of forward
-    /// declarations found from which body mentions which global.
-    pub fn new(cx: &Cx<'r>) -> Result<Instances<'r>, LowerError> {
-        let groups = groups(cx).map_err(|error| core_error(Origin::CHECKER, error))?;
+impl Instances {
+    /// An empty table for the globals of `signature`, with the cycles of
+    /// forward declarations found from which body mentions which global.
+    pub fn new(store: &TermStore, signature: &Signature) -> Result<Instances, LowerError> {
+        let groups =
+            groups(store, signature).map_err(|error| core_error(Origin::CHECKER, error))?;
         Ok(Instances {
             table: BTreeMap::new(),
             entries: Vec::new(),
@@ -93,12 +96,12 @@ impl<'r> Instances<'r> {
     }
 
     /// The keys the arguments of the instances are made of.
-    pub fn keys(&self) -> &TypeKeys<'r> {
+    pub fn keys(&self) -> &TypeKeys {
         &self.keys
     }
 
     /// The same, to intern more types.
-    pub fn keys_mut(&mut self) -> &mut TypeKeys<'r> {
+    pub fn keys_mut(&mut self) -> &mut TypeKeys {
         &mut self.keys
     }
 
@@ -138,20 +141,19 @@ impl<'r> Instances<'r> {
     /// `Plain`.
     pub fn instance_of(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
-        scope: &Scope<'r>,
+        judge: &mut Judge<'_>,
+        scope: &Scope,
         global: GlobalId,
-        args: &[Value<'r>],
+        args: &[Value],
     ) -> Result<Instance, LowerError> {
-        let decl = *cx.signature().global(global).ok_or(internal(
+        let decl = *judge.signature.global(global).ok_or(internal(
             Origin::CHECKER,
             "a global the signature does not hold",
         ))?;
-        let origin = origin_of(cx, decl.ty);
-        let fail = |error| core_error(origin, error);
-        let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let Value::Pi(closure, _) = ty else {
+        let origin = origin_of(judge, decl.ty);
+        let ty = eval::declared_type(judge, global, origin).at(origin)?;
+        let ty = whnf(judge, &ty).at(origin)?;
+        let ValueKind::Pi(telescope, ..) = ty.kind() else {
             if args.is_empty() {
                 return Ok(Instance {
                     global,
@@ -160,32 +162,23 @@ impl<'r> Instances<'r> {
             }
             return Err(internal(origin, "a call of a global that takes nothing"));
         };
-        let binders = open_telescope(cx, &closure, args, 0).map_err(fail)?;
-        let written: Vec<bool> = cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(internal(origin, "a telescope the store does not hold"))?
-            .iter()
-            .map(|binder| binder.key)
-            .collect();
+        let binders = eval::binders(judge, telescope, origin).at(origin)?;
         let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
         for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
-            let binder_ty = force(cx, binder.ty).map_err(fail)?;
-            let key = written.get(place).copied().unwrap_or(false);
-            let made = if key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
+            let earlier = args.get(..place).unwrap_or(&[]);
+            let binder_ty = eval::binder_type(judge, telescope, binder, earlier).at(origin)?;
+            let key = binder.key;
+            let made = if key || is_type_or_family(judge, depth, &binder_ty)? {
                 // A variable of the caller of class `ghost` keeps its class in
                 // the key (`types.rs`). A key's value is closed, so it names
                 // no runtime variable of the caller (`lang.md` 2.15).
                 let arg = match key {
-                    true => key_value(cx, arg).map_err(fail)?,
-                    false => *arg,
+                    true => key_value(judge, arg, origin)?,
+                    false => arg.clone(),
                 };
-                let arg = self
-                    .keys
-                    .close_erased(cx, levels, scope.locals(), depth, &arg)
-                    .map_err(fail)?;
-                let made = self.type_key(cx, levels, depth, &arg, origin)?;
+                let arg = self.keys.close_erased(judge, scope.cx(), &arg)?;
+                let made = self.type_key(judge, depth, &arg, origin)?;
                 if key {
                     InstanceArg::Key(made)
                 } else {
@@ -202,31 +195,28 @@ impl<'r> Instances<'r> {
     /// True when a global has one instance, the one that fixes nothing: no
     /// binder of its signature is a `Type` binder, a family binder or a key.
     /// Only such a definition has one C type (`lang.md` 5).
-    pub fn has_one_instance(&self, cx: &mut Cx<'r>, global: GlobalId) -> Result<bool, LowerError> {
-        let decl = *cx.signature().global(global).ok_or(internal(
+    pub fn has_one_instance(
+        &self,
+        judge: &mut Judge<'_>,
+        global: GlobalId,
+    ) -> Result<bool, LowerError> {
+        let decl = *judge.signature.global(global).ok_or(internal(
             Origin::CHECKER,
             "a global the signature does not hold",
         ))?;
-        let origin = origin_of(cx, decl.ty);
-        let fail = |error| core_error(origin, error);
-        let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let Value::Pi(closure, _) = ty else {
+        let origin = origin_of(judge, decl.ty);
+        let ty = eval::declared_type(judge, global, origin).at(origin)?;
+        let ty = whnf(judge, &ty).at(origin)?;
+        let ValueKind::Pi(telescope, ..) = ty.kind() else {
             return Ok(true);
         };
-        let written: Vec<bool> = cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(internal(origin, "a telescope the store does not hold"))?
-            .iter()
-            .map(|binder| binder.key)
-            .collect();
-        let arity = cx.store().telescope_len(closure.telescope);
-        let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
-        let binders = open_telescope(cx, &closure, &fresh, 0).map_err(fail)?;
-        let depth = Lvl(arity);
-        for (binder, key) in binders.iter().zip(&written) {
-            let binder_ty = force(cx, binder.ty).map_err(fail)?;
-            if *key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
+        let binders = eval::binders(judge, telescope, origin).at(origin)?;
+        let fresh = eval::fresh(Lvl(0), binders.len());
+        let depth = Lvl(u32::try_from(binders.len()).unwrap_or(u32::MAX));
+        for (place, binder) in binders.iter().enumerate() {
+            let earlier = fresh.get(..place).unwrap_or(&[]);
+            let binder_ty = eval::binder_type(judge, telescope, binder, earlier).at(origin)?;
+            if binder.key || is_type_or_family(judge, depth, &binder_ty)? {
                 return Ok(false);
             }
         }
@@ -284,19 +274,15 @@ impl<'r> Instances<'r> {
     /// `depth` variables of the caller.
     fn type_key(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         depth: Lvl,
-        ty: &Value<'r>,
+        ty: &Value,
         origin: Origin,
     ) -> Result<TypeKey, LowerError> {
-        match self.keys.key(cx, levels, depth, ty) {
+        match self.keys.key(judge, depth, ty) {
             Ok(key) => Ok(key),
-            Err(CoreError::Malformed) => Err(internal(
-                origin,
-                "a type argument is not a type of the caller's scope",
-            )),
-            Err(error) => Err(core_error(origin, error)),
+            Err(LowerError::Internal { what, .. }) => Err(internal(origin, what)),
+            Err(error) => Err(error),
         }
     }
 }
@@ -316,29 +302,24 @@ pub const MAIN_TYPE: &str = "function (host: Host(.Nil)) -> (host: Host(_)), or 
 /// nothing.
 ///
 /// `Host` is the declared type the elaborator records in the builtins; a
-/// `Host` a program declares itself is another type. The types are compared
-/// by conversion, so an alias of one is the same type. The error gives the
-/// type `main` has, and the type it should have.
-pub fn main_of<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    main: GlobalId,
-) -> Result<(), LowerError> {
-    let decl = *cx.signature().global(main).ok_or(internal(
+/// `Host` a program declares itself is another type. The types are read as
+/// the kernel's values, so an alias of one is the same type. The error gives
+/// the type `main` is declared with, and the type it should have.
+pub fn main_of(judge: &mut Judge<'_>, _info: &CheckInfo, main: GlobalId) -> Result<(), LowerError> {
+    let decl = *judge.signature.global(main).ok_or(internal(
         Origin::CHECKER,
         "a global the signature does not hold",
     ))?;
-    let origin = origin_of(cx, decl.body().unwrap_or(decl.ty));
+    let origin = origin_of(judge, decl.body().unwrap_or(decl.ty));
     let wrong = LowerError::WrongMain {
         origin,
         found: decl.ty,
         expected: MAIN_TYPE,
     };
-    if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
+    if decl.kind != GlobalKind::Def || !global_exists(judge, main)? {
         return Err(wrong);
     }
-    let builtins = cx.signature().builtins();
+    let builtins = *judge.signature.builtins();
     let Some(host) = builtins.global(Known::EffectsHost) else {
         return Err(wrong);
     };
@@ -346,8 +327,7 @@ pub fn main_of<'r>(
         builtins.type_con(Known::EffectsExited),
         builtins.type_con(Known::PreludeResult),
     );
-    let fits = takes_and_gives_host(cx, decl.ty, host, ends);
-    if fits.map_err(|error| core_error(origin, error))? {
+    if takes_and_gives_host(judge, decl.ty, host, ends).at(origin)? {
         Ok(())
     } else {
         Err(wrong)
@@ -360,95 +340,94 @@ pub fn main_of<'r>(
 /// Host(_))`: a function that runs, of one explicit binder with no mark whose
 /// type is the `Host` with nothing done, to the tuple of an erased trace and
 /// the `Host` at it, or to `Exited`, or to the `Result` of the two.
-fn takes_and_gives_host<'r>(
-    cx: &mut Cx<'r>,
+fn takes_and_gives_host(
+    judge: &mut Judge<'_>,
     ty: TermId,
     host: GlobalId,
     (exited, result): (Option<TypeConId>, Option<TypeConId>),
-) -> Result<bool, CoreError> {
-    let Value::Pi(closure, class) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
+) -> Result<bool, lus_kernel::Refusal> {
+    let origin = Origin::CHECKER;
+    let ty = eval(judge, &Env::new(), ty)?;
+    let ty = whnf(judge, &ty)?;
+    let ValueKind::Pi(telescope, closure, class) = ty.kind() else {
         return Ok(false);
     };
     if matches!(class, PiClass::Zero | PiClass::Tracked) {
         return Ok(false);
     }
-    let binders = cx
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?;
+    let binders = eval::binders(judge, telescope, origin)?;
     // Whether a call writes the token or leaves it to be found is the
     // checker's; the type says only what the function takes.
-    let [binder] = binders else {
+    let [binder] = binders.as_slice() else {
         return Ok(false);
     };
     if binder.written != Written::None || binder.key {
         return Ok(false);
     }
     let params = [Value::var(Lvl(0))];
-    let open = open_telescope(cx, &closure, &params, 0)?;
-    let [taken] = open.as_slice() else {
-        return Ok(false);
-    };
-    let taken = taken.ty;
-    let nil = cx.signature().builtins().ctor(Known::PreludeListNil);
-    let at_start = |cx: &Cx<'r>, done: &Value<'r>| -> Result<bool, CoreError> {
-        Ok(matches!(force(cx, *done)?, Value::Ctor(id, ..) if Some(id) == nil))
-    };
-    match host_at(cx, &taken, host)? {
-        Some(done) if at_start(cx, &done)? => {}
-        _ => return Ok(false),
-    }
-    let given = force(cx, close_body(cx, &closure, &params, 0)?)?;
-    let is_exited = |ty: &Value<'r>| matches!(ty, Value::TypeCon(id, args, ..) if Some(*id) == exited && args.is_empty());
-    let given = match given {
-        Value::TypeCon(id, args, ..) if Some(id) == result && args.len() == 2 => {
-            if !is_exited(&force(cx, args[1])?) {
+    let taken = eval::binder_type(judge, telescope, binder, &[])?;
+    let nil = judge.signature.builtins().ctor(Known::PreludeListNil);
+    match host_at(judge, &taken, host)? {
+        Some(done) => {
+            let done = whnf(judge, &done)?;
+            if !matches!(done.kind(), ValueKind::Ctor(id, ..) if Some(*id) == nil) {
                 return Ok(false);
             }
-            force(cx, args[0])?
         }
-        other if is_exited(&other) => return Ok(true),
-        other => other,
+        None => return Ok(false),
+    }
+    let given = eval::open(judge, closure, &params, origin)?;
+    let given = whnf(judge, &given)?;
+    let is_exited = |ty: &Value| matches!(ty.kind(), ValueKind::TypeCon(id, args, ..) if Some(*id) == exited && args.is_empty());
+    let given = match given.kind() {
+        ValueKind::TypeCon(id, args, ..) if Some(*id) == result && args.len() == 2 => {
+            let (ok, err) = (args[0].clone(), args[1].clone());
+            if !is_exited(&whnf(judge, &err)?) {
+                return Ok(false);
+            }
+            whnf(judge, &ok)?
+        }
+        _ if is_exited(&given) => return Ok(true),
+        _ => given,
     };
-    let Value::TupleTy(fields, _) = given else {
+    let ValueKind::TupleTy(fields, _) = given.kind() else {
         return Ok(false);
     };
-    let binders = cx
-        .store()
-        .telescope(fields.telescope)
-        .ok_or(CoreError::BadId)?;
+    let binders = eval::binders(judge, fields, origin)?;
     // The trace is the field the `_` of `Host(_)` adds, in front of the
     // `Host` (`lang.md` 2.3).
-    let [_, field] = binders else {
+    let [_, field] = binders.as_slice() else {
         return Ok(false);
     };
     if field.written != Written::None {
         return Ok(false);
     }
-    let field = field.ty;
-    let env = fields.env.push(cx.region(), Value::var(Lvl(1)));
-    let given = eval(cx, &env, field)?;
-    Ok(match host_at(cx, &given, host)? {
-        Some(done) => matches!(
-            force(cx, done)?,
-            Value::Rigid(Head::Var(Lvl(1)), spine) if spine.is_empty()
-        ),
+    let trace = Value::var(Lvl(1));
+    let given = eval::binder_type(judge, fields, field, std::slice::from_ref(&trace))?;
+    Ok(match host_at(judge, &given, host)? {
+        Some(done) => {
+            let done = whnf(judge, &done)?;
+            matches!(done.kind(), ValueKind::Var(Lvl(1), spine) if spine.is_empty())
+        }
         None => false,
     })
 }
 
 /// The trace a type of the `Host` is at, or `None` for any other type.
-fn host_at<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
+fn host_at(
+    judge: &mut Judge<'_>,
+    ty: &Value,
     host: GlobalId,
-) -> Result<Option<Value<'r>>, CoreError> {
-    let ty = force(cx, *ty)?;
-    let Some((id, [lus_core::value::Elim::App(args)])) = ty.global_spine() else {
+) -> Result<Option<Value>, lus_kernel::Refusal> {
+    let ty = whnf(judge, ty)?;
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
         return Ok(None);
     };
-    Ok(match (id == host, &**args) {
-        (true, [done]) => Some(*done),
+    Ok(match (*id == host, spine.as_ref()) {
+        (true, [Elim::App(args)]) => match args.as_ref() {
+            [done] => Some(done.clone()),
+            _ => None,
+        },
         _ => None,
     })
 }
@@ -458,14 +437,14 @@ fn host_at<'r>(
 /// The cycle of forward declarations of each global, by `GlobalId`: the
 /// strongly connected components of "the body of `a` mentions `b`"
 /// (`lang.md` 2.8), numbered callees first.
-fn groups<'r>(cx: &Cx<'r>) -> Result<Vec<u32>, CoreError> {
-    let count = cx.signature().global_count() as usize;
+fn groups(store: &TermStore, signature: &Signature) -> Result<Vec<u32>, CoreError> {
+    let count = signature.global_count() as usize;
     let mut edges = Vec::with_capacity(count);
     for index in 0..count {
         let id = GlobalId::new(u32::try_from(index).map_err(|_| CoreError::TooDeep)?);
-        let body = cx.signature().global(id).ok_or(CoreError::BadId)?.body();
+        let body = signature.global(id).ok_or(CoreError::BadId)?.body();
         edges.push(match body {
-            Some(body) => mentions(cx.store(), body)?,
+            Some(body) => mentions(store, body)?,
             None => Vec::new(),
         });
     }
