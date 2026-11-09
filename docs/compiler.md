@@ -296,6 +296,27 @@ a scope entered again, a new definition) or a use is taken back, the index
 is made again at the next read. A read for an error still goes over every
 local.
 
+**The rows of a `match`** (`matching::rows`, `lang.md` 2.6). A `match`
+with an or-pattern, or with a row that tests inside a field followed by a
+row that takes the same constructor, goes through two passes over its rows;
+any other is elaborated one level at a time as before. A row is the
+patterns it still has to test, each on a column: the scrutinee, or a field
+a split opened. The plan opens the tree without elaborating a body: it
+counts the leaves of each row, keeps the first value no row takes, and,
+for each row, the names it binds with their types at its first leaf, written
+at the depth of the `Match` under the names before them. Then the body of
+each row with two leaves or more is elaborated once, at that depth, with
+the names as `Bound` locals and against the motive at the scrutinee as it
+is, and the build makes the tree: each split is a `walk` of its own, a
+branch for each constructor a row names, with its fields as locals no
+source name reaches, and the catch-all for the rest. A leaf of a row
+reached once binds its names as `as` binds one and elaborates the body
+there; a leaf of a shared row is a copy of the elaborated body, `Let`s of
+the names around it renamed past the locals of the leaf, after a check
+that each name has the type the body was checked with. The copies are kept
+on `Ctx` (`note_join`) and, once the body is zonked, found again in it
+(`matching::joins_after`) and written to `CheckInfo::joins`.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on

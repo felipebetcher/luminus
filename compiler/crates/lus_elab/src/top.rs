@@ -1530,7 +1530,10 @@ fn define<'r>(
     ctx.end_of_definition()?;
     check_classes(ctx)?;
     crate::constant::check_keys(ctx)?;
+    let joins = ctx.take_joins();
+    let written = term;
     let term = zonked(ctx, term)?;
+    let joins = crate::matching::joins_after(ctx, (written, term), joins);
     // What is handed on holds no unknown: one nothing solved is the error of
     // the hole it stands for (`lang.md` 3.1).
     if let Some(unknown) = has_unsolved_meta(ctx.cx(), term) {
@@ -1590,6 +1593,7 @@ fn define<'r>(
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }
+    ctx.keep_joins(global, joins);
     crate::cache::after_body(ctx, closed, global);
     finish_definition(ctx, global, declared, value)
 }

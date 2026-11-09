@@ -1122,6 +1122,7 @@ ctor    ::= [public] Ctor [ ( binder, ... ) ] [ : expr ]
 state   ::= name [ : expr ] [ = expr ]
 branch  ::= pattern block
 pattern ::= . Ctor [ ( field, ... ) ] | ( field, ... ) | name | _
+          | pattern | pattern                         an or-pattern
           | pattern as name
 operation      ::= * | / | % | + | - | < | <= | > | >= | == | !=
 ```
@@ -1248,7 +1249,8 @@ one, "found `t`, expected ...". These have their own:
 
 Things that do not exist: `?`, `return`, `if`, `while`, `for`, `break`,
 `continue`, a mark of mutability on a binder, shadowing, `:=`, operator
-overloading, operators of bits (`&`, `|`, `^`, `<<`, `>>`: section 2.12),
+overloading, operators of bits (`&`, `^`, `<<`, `>>`, and `|` outside a
+pattern: section 2.12),
 `!`, `&&` and `||` (a test is a `match`, and tests chain by bindings with
 exits: section 2.12), implicit destructors, implicit copies, unwinding, type
 classes with instance search.
@@ -1257,10 +1259,11 @@ classes with instance search.
 it is ASCII. White space only separates tokens.
 
 - The punctuation is `(` `)` `{` `}` `[` `]` `,` `:` `;` `.` `=` `==` `->`
-  `=>` `*` `/` `%` `+` `-` `<` `<=` `>` `>=` `!=`. The longest token wins.
+  `=>` `*` `/` `%` `+` `-` `<` `<=` `>` `>=` `!=` `|`. The longest token wins.
   `=>` is read as one token and no rule takes it, so it is always a syntax
-  error. `&`, `^`, `|` and `!` alone start no token, `<<` is two `<`, and
-  `>>` two `>`.
+  error. `|` stands between the patterns of an or-pattern only: there is no
+  operator of bits, and `||` is two `|`. `&`, `^` and `!` alone start no
+  token, `<<` is two `<`, and `>>` two `>`.
 - A comment runs from `//` to the end of the line. There is no block
   comment.
 - A name is a letter or `_`, followed by letters, digits and `_`. Names are
@@ -3095,12 +3098,27 @@ a path, and 3.2 reads it there. A fact that the search reads, a `Frozen`, an
 when it is left out (section 2.7). A fact outside all of these is used by
 name, through a lemma.
 
-Patterns may nest, `.Some(value = (got, same = found_eq))`: the core sees
-one level and the surface expands nesting into chained matches. A
-constructor still has one branch. The nested pattern becomes a `match` of
-its own inside that branch, so it covers its type alone: `.Successor(.Successor(k))`
-beside `.Zero` leaves `.Successor(.Zero)` with no branch, and the program writes
-the inner `match`.
+**Rows.** The branches of a `match` are rows read in order: a value takes
+the first row whose pattern it matches. Patterns nest at any depth,
+`.Some(value = (got, same = found_eq))`, and `p | q` is a pattern of two
+patterns that bind the same names: a value either takes. Both sides bind
+each name at one type, or the `match` is LUS2056. The core sees one level:
+the checker writes a tree of one-level `match`es. It tests where the first
+row still possible has a constructor, at the first such place in reading
+order, and each constructor a row names there has a branch, whose fields
+are tested in turn; the constructors no row names share the catch-all.
+`.Successor(.Successor(k))`, then `_`, tests the scrutinee, then the field
+of `.Successor`. A row that no value reaches is LUS2003. A value that no row
+takes is LUS2014, and the error writes it as a pattern: "`.Successor(.Zero)`
+fits here and has no branch".
+
+A row reached on two paths has one body. It is checked once, against the
+type of the `match` at the scrutinee as it is, with each name of the row in
+scope as a variable of its type there; that type names nothing a path has of
+its own but the names before it (LUS2056). Each path runs the body with its
+names bound to its fields, and it runs as one block: the paths jump to it
+(section 5). A row reached on one path is checked on that path, refined
+there as any branch is.
 
 **A `match` on a quotient.** A `match` on a value of `Quotient(T, Related)`
 has one branch, `.Class(value = x)`, and owes that the branch gives one value
@@ -14680,7 +14698,10 @@ definition and every tracked function. After that:
   its constructor (section 2.10). A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
-  and one with no branch is unreachable code;
+  and one with no branch is unreachable code. The nested `match`es of the
+  rows of one `match` are jumps in the order of the tree (section 2.6). The
+  body of a row reached on two paths is one block, and each path jumps to it
+  with the values of the names of the row: no code is copied;
 - a call in tail position to the enclosing definition, or to a definition of
   the same cycle of forward declarations, is a jump. The stack only grows
   without bound through recursion, and these are all the recursive calls
@@ -15712,6 +15733,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2052 | an entry that leaving out gives as well | The binder: "`name` is what the checker finds here: leave it out" for a binder declared `= _`, "`name` is given its default: leave it out", "`name = _` asks what leaving it out asks". The checker tells it by checking the call again without the entry. The fix takes the entry out. A call inside one that has this error asks it again once that one is fixed (section 2.3). |
 | LUS2053 | `= _` on a binder that nothing finds | The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
 | LUS2054 | a binder left out whose declaration writes no `= _` | The binders a call or a lambda leaves out that it writes and that do not run. The call is checked as if each were `= _`. The fix writes `= _` at each declaration, in whatever file it stands (section 2.3). |
+| LUS2056 | the names of an or-pattern or of a row reached on two paths do not agree | The name: one side of `\|` binds it and the other does not, or it has two types on two paths, or its type names a field the row does not bind: "bind that field by a name". |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |

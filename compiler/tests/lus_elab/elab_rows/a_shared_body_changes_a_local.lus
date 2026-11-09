@@ -1,0 +1,13 @@
+P = type { A(x: u64), B(x: u64), C };
+f = function (p: P, q: P) -> u64 {
+    total: u64 = 1;
+    match p {
+        .A(x) | .B(x) { mutable total = x; }
+        .C { }
+    };
+    match q {
+        .A(x) | .B(x) { mutable total = x; }
+        .C { }
+    };
+    total
+};

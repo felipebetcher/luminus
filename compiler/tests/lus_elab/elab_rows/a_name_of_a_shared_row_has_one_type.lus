@@ -1,0 +1,6 @@
+P = type { A(x: u64), B(x: u32) };
+f = function (p: P) -> u64 {
+    match p {
+        .A(x) | .B(x) { 0 }
+    }
+};

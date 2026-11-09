@@ -346,6 +346,11 @@ impl<'r> HoleSolver<'r> for AtEnd<'_, '_, 'r> {
 /// numbers, so a cache keyed by it names one local. `env_before` is the
 /// environment as it was before this local, which is what leaving the scope
 /// puts back. `level` is the level the local binds when [`LocalKind::binds`] is
+/// The copies of the shared bodies of rows of `match`es: for each row, the
+/// outermost `Let` of each copy and how many `Let`s are its names
+/// (`lang.md` 2.6).
+pub(crate) type Joins = Vec<(Vec<TermId>, u32)>;
+
 /// true, and the depth it was pushed at otherwise.
 #[derive(Clone, Debug)]
 pub struct Local<'r> {
@@ -1544,6 +1549,12 @@ pub struct Ctx<'s, 'r> {
     branch_uses: Vec<Vec<TokenUse>>,
     /// The declared facts that the search reads (`lang.md` 4.6).
     read_facts: Vec<GlobalId>,
+    /// The rows of `match`es reached on two paths: the copies of each body,
+    /// the outermost `Let` of each in the order of the tree, and how many
+    /// `Let`s are its names (`lang.md` 2.6).
+    joins: Vec<(Vec<TermId>, u32)>,
+    /// The same of each definition once its body is set, by its global.
+    joins_of: Vec<(GlobalId, Joins)>,
     /// The declared functions that state what holds of the tokens in scope
     /// (`lang.md` 4.6).
     token_facts: crate::facts::Declared<'r>,
@@ -1747,6 +1758,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             request_floor: 0,
             branch_uses: Vec::new(),
             read_facts: Vec::new(),
+            joins: Vec::new(),
+            joins_of: Vec::new(),
             token_facts: crate::facts::Declared::default(),
             parameters: None,
             left_out: BTreeMap::new(),
@@ -1894,6 +1907,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             request_floor: self.request_floor,
             branch_uses: self.branch_uses,
             read_facts: self.read_facts,
+            joins: self.joins,
+            joins_of: self.joins_of,
             token_facts: self.token_facts.rebrand(),
             parameters: self.parameters,
             left_out: self.left_out,
@@ -3868,6 +3883,40 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 self.token_uses.push(used);
             }
         }
+    }
+
+    /// Notes the copies of the body of a row reached on two paths, for the
+    /// backend to lower as one block (`lang.md` 2.6).
+    pub(crate) fn note_join(&mut self, copies: Vec<TermId>, params: u32) {
+        if copies.len() >= 2 {
+            self.joins.push((copies, params));
+        }
+    }
+
+    /// The copies noted since the last call, taken out.
+    pub fn take_joins(&mut self) -> Vec<(Vec<TermId>, u32)> {
+        std::mem::take(&mut self.joins)
+    }
+
+    /// Keeps the copies of the body of `global`, as its body holds them.
+    pub(crate) fn keep_joins(&mut self, global: GlobalId, joins: Joins) {
+        if !joins.is_empty() {
+            self.joins_of.push((global, joins));
+        }
+    }
+
+    /// The copies kept of `global`, taken out.
+    pub(crate) fn joins_of(&mut self, global: GlobalId) -> Joins {
+        let mut out = Vec::new();
+        self.joins_of.retain(|(found, joins)| {
+            if *found == global {
+                out.extend(joins.iter().cloned());
+                false
+            } else {
+                true
+            }
+        });
+        out
     }
 
     /// Says that a declared type is a fact that the search reads
