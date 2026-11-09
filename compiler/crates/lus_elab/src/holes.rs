@@ -129,6 +129,18 @@ pub enum GoalKind {
     Cells,
 }
 
+lus_image::image_enum!(GoalKind {
+    0 = Arithmetic,
+    1 = Equality,
+    2 = Layout,
+    3 = Objective,
+    4 = Depth,
+    5 = Parts,
+    6 = Masks,
+    7 = Bytes,
+    8 = Cells,
+});
+
 impl GoalKind {
     /// The code a hole of this kind reports when it is not decided.
     ///
@@ -234,6 +246,41 @@ pub struct SetAside {
     pub shown: String,
 }
 
+/// The records of decided goals (`docs/compiler.md` 3.10): a goal is keyed
+/// by what its decision reads, and its record is the closed term its
+/// decision gives, which the kernel checks again where it is taken.
+pub(crate) trait HoleRecords<'r> {
+    /// The key of the goal `closed`, asked at `site` under `budget`; `None`
+    /// when the goal has no key, and is decided.
+    fn key(
+        &self,
+        cx: &Cx<'r>,
+        texts: &[String],
+        closed: TermId,
+        site: Option<&HoleSite<'r>>,
+        budget: u64,
+        lowest: Option<lus_term::ids::LevelId>,
+    ) -> Option<lus_image::hash::Hash>;
+    /// The closed term kept under `key`, added to the store, and the kind of
+    /// its goal.
+    fn take(
+        &self,
+        cx: &mut Cx<'r>,
+        key: &lus_image::hash::Hash,
+        lowest: Option<lus_term::ids::LevelId>,
+    ) -> Option<(TermId, GoalKind)>;
+    /// Keeps the closed term `term` a decision gave under `key`.
+    fn keep(
+        &self,
+        cx: &Cx<'r>,
+        texts: &[String],
+        key: &lus_image::hash::Hash,
+        term: TermId,
+        kind: GoalKind,
+        lowest: Option<lus_term::ids::LevelId>,
+    );
+}
+
 /// What a goal asked where its statement stands answers (`lang.md` 3.1,
 /// "When").
 #[derive(Clone, Debug)]
@@ -326,6 +373,9 @@ pub struct HoleError {
 /// [`crate::ctx::Ctx::cast_before`].
 pub struct Decide<'a, 'r> {
     sites: HoleSites<'a, 'r>,
+    /// The records of decided goals a run takes in place of deciding them
+    /// again (`crate::cache`), when it has a cache.
+    records: Option<&'a dyn HoleRecords<'r>>,
     found: &'a mut Vec<FoundHole>,
     texts: &'a [String],
     base: u32,
@@ -536,6 +586,7 @@ impl<'a, 'r> Decide<'a, 'r> {
     ) -> Decide<'a, 'r> {
         Decide {
             sites,
+            records: None,
             found,
             texts,
             base,
@@ -567,6 +618,13 @@ impl<'a, 'r> Decide<'a, 'r> {
     /// first stage read them for the goal it is asked next.
     pub(crate) fn reading_on(self, binders: Option<Binders<'r>>) -> Decide<'a, 'r> {
         self.binders.replace(binders);
+        self
+    }
+
+    /// The same solver, which takes a goal decided before from `records`
+    /// and keeps one it decides there.
+    pub(crate) fn recording(mut self, records: Option<&'a dyn HoleRecords<'r>>) -> Decide<'a, 'r> {
+        self.records = records;
         self
     }
 
@@ -779,7 +837,36 @@ impl<'r> Decide<'_, 'r> {
                 cx.push_def(*level, *value);
             }
         }
+        let records = self.records.filter(|_| !shown || !self.reporting);
+        let lowest = levels.lowest();
+        let key = records
+            .and_then(|records| records.key(cx, self.texts, closed, site, self.budget, lowest));
+        if let (Some(records), Some(key)) = (records, &key)
+            && let Some((term, kind)) = records.take(cx, key, lowest)
+        {
+            cx.truncate_defs(held);
+            let value = eval_at(cx, &Env::empty(), term, 0)?;
+            let hole = FoundHole {
+                origin: Origin::CHECKER,
+                kind,
+                goal: String::new(),
+                hypotheses: Vec::new(),
+                asked_by: None,
+                set_aside: Vec::new(),
+                error: None,
+            };
+            return Ok((Some(value), hole));
+        }
         let made = self.run(cx, levels, closed, parts, site, shown);
+        // A goal decided with nothing set aside is kept, as the term its
+        // decision gives, closed.
+        if let (Some(records), Some(key), Ok((Some(value), hole))) = (records, &key, &made)
+            && hole.error.is_none()
+            && hole.set_aside.is_empty()
+            && let Ok(term) = quote(cx, Lvl(0), value, QuoteMode::Folded)
+        {
+            records.keep(cx, self.texts, key, term, hole.kind, lowest);
+        }
         // What the binders of this hole are written as says nothing of the
         // next one.
         self.by_origin.borrow_mut().clear();

@@ -17,6 +17,7 @@
 //! tokens of the statement.
 
 mod block;
+mod holes;
 mod key;
 pub(crate) mod known;
 mod slots;

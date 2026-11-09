@@ -5388,8 +5388,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 module,
                 items,
                 types,
+                cache,
                 ..
             } = self;
+            let records = cache
+                .as_deref()
+                .map(|state| state as &dyn crate::holes::HoleRecords<'_>);
             let mut holes = Decide::new(
                 HoleSites::new(*sites_before, hole_sites),
                 found_holes,
@@ -5403,7 +5407,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads)
-            .searching(measures);
+            .searching(measures)
+            .recording(records);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.put_back(here);
             if solved? {

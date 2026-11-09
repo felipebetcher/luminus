@@ -1227,9 +1227,13 @@ item is in its key: what it makes is named from it, as the symbol of an
 `extern` is, and the parts of an async function share the text of the
 function.
 
-A decided hole is not kept: checking the reads of a kept decision and
-taking its terms costs more than deciding the hole again, measured over
-the library and a project. A verdict is kept for every global the kernel
+A decided hole is kept by its goal (`lus_elab::cache::holes`): the key is
+the goal closed over the binders of its site, each thing by its identity,
+and the budget of the search; the record is the closed term its decision
+gave, with the kind of its goal, and the kernel checks its evidence again
+where it is taken. A decision also reads the hypotheses and the local
+definitions of its site, as values, and until those have a canonical form
+a goal asked at a site has no key and is decided. A verdict is kept for every global the kernel
 accepted, beside a refusal of another, under the key of each member. Each memo of the checker and of the
 kernel keeps what its answer rests on (`read_set::capture`): a set of the
 reads its work made and of the memos it read, kept once per thread for
