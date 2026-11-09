@@ -650,6 +650,14 @@ enum Tail {
     To(usize),
 }
 
+/// The arguments of a call: the terms written, or the closed values of a
+/// call a value form holds.
+#[derive(Clone, Copy)]
+enum Args<'v> {
+    Terms(Range<TermId>),
+    Values(&'v [Value]),
+}
+
 /// Where a value in tail position is sent.
 #[derive(Clone, Debug)]
 enum Exit {
@@ -3051,13 +3059,23 @@ impl<'a, 'r> Lowering<'a, 'r> {
             (GlobalKind::Extern, _) if no_code => {
                 self.call_nothing(w, global, args, origin, tail, rec)
             }
-            (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
+            (GlobalKind::Extern, _) => {
+                self.call_extern(w, global, Args::Terms(args), origin, tail, rec)
+            }
             (GlobalKind::Def, _) if !runs => self.finish_value(w, tail, Vec::new(), origin),
             (GlobalKind::Def, Some(head)) if !lambda => {
                 self.call_code(w, term, head, args, tail, rec)
             }
             (GlobalKind::Def, _) => self.call_instance(w, global, args, origin, tail, rec),
         }
+    }
+
+    /// True when a global is an extern.
+    fn is_extern(&self, global: GlobalId) -> bool {
+        self.cx
+            .signature()
+            .global(global)
+            .is_some_and(|decl| decl.kind == GlobalKind::Extern)
     }
 
     /// True when the type of a global is a function type of class `ghost`:
@@ -3468,18 +3486,25 @@ impl<'a, 'r> Lowering<'a, 'r> {
         w.one(Op::ConstCode(closed.address), origin)
     }
 
-    /// A call of an extern: an instruction of the table, or a C symbol.
+    /// A call of an extern: an instruction of the table, or a C symbol. Its
+    /// arguments are terms written, or the closed values of a call that a
+    /// value form holds.
     fn call_extern(
         &mut self,
         w: &mut Walk<'_>,
         global: GlobalId,
-        args: Range<TermId>,
+        args: Args<'_>,
         origin: Origin,
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let terms = self.cx.store().terms(args).to_vec();
-        let values = self.values_here(&terms, origin)?;
+        let values = match args {
+            Args::Terms(terms) => {
+                let terms = self.cx.store().terms(terms).to_vec();
+                self.values_here(&terms, origin)?
+            }
+            Args::Values(values) => values.to_vec(),
+        };
         let (_, ty) = self.global_pi(global, origin)?;
         let cx = self.scope.cx().clone();
         let (presences, extern_args, result) = match ty.kind() {
@@ -3518,14 +3543,34 @@ impl<'a, 'r> Lowering<'a, 'r> {
             result: &result,
         };
         if self.externs.is_write(global)
-            && let Some(done) = self.write_repeat(w, &call, args, &presences, origin, tail, rec)?
+            && let Args::Terms(terms) = args
+            && let Some(done) = self.write_repeat(w, &call, terms, &presences, origin, tail, rec)?
         {
             return Ok(done);
         }
         // What the call asks of the program is made before its arguments
         // are lowered, and its instructions are written after them.
         let plan = self.externs.plan(self.cx, self.names, w.leaves, &call)?;
-        let lowered = self.lower_args(w, args, &presences, origin, rec)?;
+        let lowered = match args {
+            Args::Terms(terms) => self.lower_args(w, terms, &presences, origin, rec)?,
+            // A closed value runs nothing: only what is in the program is
+            // made, as the value form it is.
+            Args::Values(values) => {
+                let mut out = Vec::with_capacity(values.len());
+                for ((value, arg), presence) in values.iter().zip(&extern_args).zip(&presences) {
+                    if !w.live {
+                        break;
+                    }
+                    out.push(match presence {
+                        Presence::Leaves => {
+                            self.lower_value(w, value, &arg.ty, origin, Tail::No, rec)?
+                        }
+                        Presence::Erased | Presence::Empty => Vec::new(),
+                    });
+                }
+                out
+            }
+        };
         if !w.live {
             return Ok(Vec::new());
         }
@@ -4294,6 +4339,53 @@ impl<'a, 'r> Lowering<'a, 'r> {
             ValueKind::Tuple(values) => {
                 let values = values.as_slice().to_vec();
                 self.tuple_of_value(w, &ty, &values, origin, tail, rec)
+            }
+            // An address inside static data is a symbol and a constant
+            // offset (`lang.md` 2.15): the place of a constant or of a
+            // closed value, and an element of an array there at a number.
+            ValueKind::ConstantAt(global) => {
+                let data = self.constant_data(w.leaves, *global, origin, rec)?;
+                let leaves = w.one(Op::ConstData(data), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::FieldAt(record, field) => {
+                let (record, field) = (record.clone(), *field);
+                self.static_field(w, &record, field, origin, tail, rec)
+            }
+            ValueKind::ValueAt(held_ty, held) => {
+                let (held_ty, held) = (held_ty.clone(), held.clone());
+                let data = self.held_data(w.leaves, &held_ty, &held, origin, rec)?;
+                let leaves = w.one(Op::ConstData(data), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            ValueKind::Global(global, spine, ..)
+                if Some(*global)
+                    == self.cx.signature().builtins().global(Known::MemoryAtOffset)
+                    && let [Elim::App(args)] = spine.as_slice() =>
+            {
+                let (global, args) = (*global, args.as_slice().to_vec());
+                self.static_offset(w, global, &args, origin, tail, rec)
+            }
+            // A vector literal of closed items is a constant (`lang.md` 2.15).
+            ValueKind::Global(..)
+                if let Some((vector, lanes)) =
+                    self.vector_of_value(w.leaves, &value, Some(&ty), origin)? =>
+            {
+                self.vector_value(w, vector, lanes, tail, origin)
+            }
+            // A call of an extern on closed values that nothing computed, an
+            // address inside static data under `retype` or `at_offset`: it is
+            // the extern's instructions on those values (`lang.md` 2.15).
+            ValueKind::Global(global, spine, ..)
+                if let [Elim::App(args)] = spine.as_slice()
+                    && self.is_extern(alias_target(self.cx, *global)) =>
+            {
+                let global = alias_target(self.cx, *global);
+                let args = args.as_slice().to_vec();
+                if self.zero_function(global, origin)? {
+                    return self.finish_value(w, tail, Vec::new(), origin);
+                }
+                self.call_extern(w, global, Args::Values(&args), origin, tail, rec)
             }
             _ => Err(internal(origin, "a closed value that is no value form")),
         }

@@ -177,11 +177,25 @@ impl<'r> Lowering<'_, 'r> {
         // The form carries the type of the constant: the value form of an
         // array is a list, whose own type is no array (`lang.md` 2.15).
         let ty = self.value_here(ty, origin)?;
-        let ty = whnf(self.cx, &ty).at(origin)?;
         // A key that is a constant is the list of its full cells, at any
         // depth (`lang.md` 2.10): its arrays are lowered as literals.
         let held = self.value_here(value, origin)?;
-        let (lay, data) = self.static_data(leaves, Form::Value(&held, origin), &ty, rec)?;
+        self.held_data(leaves, &ty, &held, origin, rec)
+    }
+
+    /// The place in read-only static data of the closed value `held` of type
+    /// `ty`, as [`Self::value_data`] makes it for a form written: the
+    /// address a value form `ValueAt` names (`lang.md` 2.15).
+    pub(super) fn held_data(
+        &mut self,
+        leaves: &mut Leaves,
+        ty: &Value,
+        held: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        let ty = whnf(self.cx, ty).at(origin)?;
+        let (lay, data) = self.static_data(leaves, Form::Value(held, origin), &ty, rec)?;
         if let Some((_, _, found)) = self
             .values
             .iter()
