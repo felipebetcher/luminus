@@ -319,7 +319,11 @@ fn an_alloc_left_at_the_end_is_refused() {
         "LUS4001",
         &lus_testkit::program!("an_alloc_left_at_the_end_is_refused"),
     );
-    assert!(out.text.contains("is a token that has no name"), "{}", out.text);
+    assert!(
+        out.text.contains("is a token that has no name"),
+        "{}",
+        out.text
+    );
 }
 
 /// `.pointer` of what is no place is LUS2038: a call has no address.

@@ -220,6 +220,14 @@ table! {
     /// `every_natural_is_accessible` of the prelude, the first fuel of one measure.
     PreludeEveryNaturalIsAccessible: "prelude" "every_natural_is_accessible" Global;
     ///
+    /// `lexicographic_accessible` of the prelude, the first fuel of an order of
+    /// measures (`lang.md` 2.14).
+    PreludeLexicographicAccessible: "prelude" "lexicographic_accessible" Global;
+    ///
+    /// `natural_first_pairs_are_accessible` of the prelude: what makes every
+    /// measure of an order of three or more accessible (`lang.md` 2.14).
+    PreludeNaturalFirstPairsAreAccessible: "prelude" "natural_first_pairs_are_accessible" Global;
+    ///
     /// `Integer` of the prelude, the integers of specification (`lang.md` 2.11).
     PreludeInteger: "prelude" "Integer" Type;
     ///

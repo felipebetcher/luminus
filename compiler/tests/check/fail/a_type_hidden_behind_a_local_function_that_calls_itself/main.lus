@@ -1,0 +1,14 @@
+// `go` uses `U` to the left of an arrow, and passes `T` for `U` at its
+// second call: `Self` in `T` stands where it may not (lang.md 2.4). The
+// table of `go` reads its first call alone no more than a global's does.
+Hidden = function (count: Natural, T: Type) -> Type {
+    go = function (n: Natural, U: Type) -> Type {
+        match n {
+            .Zero { function (x: U) -> Unit }
+            .Successor(k) { self(k, T) }
+        }
+    };
+    go(count, Unit)
+};
+
+Negative = type { Negative(count: Natural, f: Hidden(count, Self)) }; //~ ERROR LUS5004

@@ -871,6 +871,7 @@ fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'
     }
     let outcome = attempts(run, attempt, &mut fuelled, &given);
     run.ctx.set_fuelled(&[]);
+    run.ctx.clear_orders();
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -913,6 +914,16 @@ fn attempts_short<'r>(
         run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
         let outcome = once(run, attempt);
+        // The search found an order of measures where no one measure goes
+        // down: the statement is elaborated again with a fuel over the
+        // order (`lang.md` 2.14).
+        if run.ctx.take_new_order() {
+            run.ctx.rewind(start);
+            run.rewinds = run.rewinds.saturating_add(1);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            continue;
+        }
         // The fuels an entry gave were not those of a body that holds: the
         // attempts start again from the fuels given, as with no entry.
         if crate::cache::fuels_were_wrong(&mut run.ctx) {

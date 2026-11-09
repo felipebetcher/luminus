@@ -117,6 +117,23 @@ pub fn begin<'r>(
         .iter()
         .map(|sym| ctx.text(*sym).to_string())
         .collect();
+    // An earlier attempt found an order of measures, which is the measure
+    // now: its search has nothing left to choose.
+    if let Some(order) = ctx.order_of(written).filter(|order| order.len() >= 2) {
+        let was = ctx.set_position(Position::Erased);
+        let made = ordered(ctx, head, &order, (loc, at_hole, origin));
+        ctx.set_position(was);
+        let (built, meta) = made?;
+        let search = ctx.register_search(Search {
+            meta,
+            origin: at_hole,
+            is_loop,
+            params,
+            candidates: Vec::new(),
+            sites: Vec::new(),
+        });
+        return Ok((built, search));
+    }
     let nat = measure::nat_value(ctx, loc)?;
     // A measure is erased (`lang.md` 2.14), and so is everything it is made
     // of.
@@ -141,6 +158,38 @@ pub fn begin<'r>(
         sites: Vec::new(),
     });
     Ok((built, search))
+}
+
+/// The measure over an order of candidates an earlier attempt found, the
+/// first counting most: the unknown of the measure, solved with the nested
+/// pairs of the candidates, and its fuel (`lang.md` 2.14).
+fn ordered<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    head: &Head,
+    order: &[u32],
+    (loc, at_hole, origin): (lus_diag::span::Loc, Origin, Origin),
+) -> Elab<'r, (Built, MetaId)> {
+    let found = candidate_terms(ctx, head)?;
+    let mut values = Vec::with_capacity(order.len());
+    for place in order {
+        let Some((_, term)) = usize::try_from(*place).ok().and_then(|at| found.get(at)) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        values.push(ctx.eval(*term)?);
+    }
+    let (suffixes, value) = measure::ordered(ctx, &values, loc, origin)?;
+    let Some(&(ty, _)) = suffixes.last() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let ty = ctx.eval(ty)?;
+    let (term, unknown) = ctx.fresh_meta(&ty, at_hole)?;
+    let Value::Flex(meta, _) = unknown else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (solved, written) = ctx.solution_here(meta, &value)?;
+    ctx.cx_mut().metas_mut().solve(meta, solved, written)?;
+    let built = measure::of_order(ctx, suffixes, term, loc, origin)?;
+    Ok((built, meta))
 }
 
 /// Runs every search of the definition, in the order their recursions were
@@ -230,6 +279,12 @@ fn choose<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
     if let Some(found) = at_a_limit {
         return Err(ElabError::of(found));
     }
+    // No one candidate goes down at every call: an order of them may, where
+    // each call keeps the ones before the one that goes down there. The
+    // statement is elaborated again with the measure over that order.
+    if let Some(order) = lexicographic(ctx, search)? {
+        ctx.set_order(search.origin, order);
+    }
     // A loop is what cannot be shown to end. In a function it is the first
     // call the first candidate does not go down at, or the first call at all
     // when the list is empty.
@@ -254,6 +309,105 @@ fn choose<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
         &search.params,
         &tried,
     ))
+}
+
+/// An order of the candidates of a search under which every decrease holds
+/// lexicographically, found as GuessLex finds one (Bulwahn, Krauss and
+/// Nipkow): a candidate that goes down at some of the calls left and stays
+/// at the others is taken, the calls it goes down at are dropped, and so on
+/// until none is left. A candidate stays at a call when its two sides there
+/// are one value by conversion. Taking any such candidate never keeps an
+/// order from being found, so the first one is taken. `None` when no order
+/// of two or more is found.
+///
+/// # Cost
+///
+/// At most one decision of one decrease and one conversion for each
+/// candidate and each call, each kept once found.
+fn lexicographic<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, Option<Vec<u32>>> {
+    let calls = search.sites.len();
+    let mut below: Vec<Vec<Option<bool>>> = vec![vec![None; calls]; search.candidates.len()];
+    let mut same: Vec<Vec<Option<bool>>> = below.clone();
+    let mut left: Vec<usize> = (0..calls).collect();
+    let mut order = Vec::new();
+    while !left.is_empty() {
+        let mut taken = None;
+        for (place, candidate) in search.candidates.iter().enumerate() {
+            if order.contains(&u32::try_from(place).unwrap_or(u32::MAX)) {
+                continue;
+            }
+            let (value, term) = candidate.solution;
+            ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
+            let read = column(ctx, search, &left, place, (&mut below, &mut same));
+            ctx.cx_mut().metas_mut().unsolve(search.meta)?;
+            if let Some(down) = read? {
+                taken = Some((place, down));
+                break;
+            }
+        }
+        let Some((place, down)) = taken else {
+            return Ok(None);
+        };
+        order.push(u32::try_from(place).unwrap_or(u32::MAX));
+        left.retain(|call| !down.contains(call));
+    }
+    Ok((order.len() >= 2).then_some(order))
+}
+
+/// The calls of `left` the candidate at `place` goes down at, when it goes
+/// down at one and stays at every other; `None` otherwise. The unknown of the
+/// measure holds the candidate.
+fn column<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    search: &Search<'r>,
+    left: &[usize],
+    place: usize,
+    (below, same): (&mut [Vec<Option<bool>>], &mut [Vec<Option<bool>>]),
+) -> Elab<'r, Option<Vec<usize>>> {
+    let mut down = Vec::new();
+    for &call in left {
+        let Some(&site) = search.sites.get(call) else {
+            continue;
+        };
+        let known = below
+            .get(place)
+            .and_then(|row| row.get(call))
+            .copied()
+            .flatten();
+        let goes_down = match known {
+            Some(answer) => answer,
+            None => {
+                let answer = ctx.attempt_sites(&[site])?.is_none();
+                if let Some(slot) = below.get_mut(place).and_then(|row| row.get_mut(call)) {
+                    *slot = Some(answer);
+                }
+                answer
+            }
+        };
+        if goes_down {
+            down.push(call);
+            continue;
+        }
+        let known = same
+            .get(place)
+            .and_then(|row| row.get(call))
+            .copied()
+            .flatten();
+        let stays = match known {
+            Some(answer) => answer,
+            None => {
+                let answer = ctx.site_sides_convert(site)?;
+                if let Some(slot) = same.get_mut(place).and_then(|row| row.get_mut(call)) {
+                    *slot = Some(answer);
+                }
+                answer
+            }
+        };
+        if !stays {
+            return Ok(None);
+        }
+    }
+    Ok((!down.is_empty()).then_some(down))
 }
 
 /// What LUS5005 says about one candidate: the hole that failed with it.
@@ -299,6 +453,23 @@ pub fn candidates<'r>(
     head: &Head,
     meta: MetaId,
 ) -> Elab<'r, Vec<Candidate<'r>>> {
+    let mut made: Vec<Candidate> = Vec::new();
+    for (text, term) in candidate_terms(ctx, head)? {
+        let value = ctx.eval(term)?;
+        let solution = ctx.solution_here(meta, &value)?;
+        made.push(Candidate {
+            text,
+            term,
+            solution,
+        });
+    }
+    Ok(made)
+}
+
+/// The candidates of [`candidates`], each as a reader would write it and as
+/// a term where the head stands, in the same order: an order an earlier
+/// attempt found names them by their places.
+fn candidate_terms<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(String, TermId)>> {
     let mut terms: Vec<TermId> = Vec::new();
     for (lower, upper) in tests(ctx, head) {
         if let Some(term) = width(ctx, lower, upper) {
@@ -313,23 +484,17 @@ pub fn candidates<'r>(
             }
         }
     }
-    let mut made: Vec<Candidate> = Vec::new();
+    let mut made: Vec<(String, TermId)> = Vec::new();
     for term in terms {
         if !is_a_nat(ctx, term)? {
             continue;
         }
         let names = ctx.names();
         let text = ctx.print(term, &names);
-        if made.iter().any(|candidate| candidate.text == text) {
+        if made.iter().any(|(taken, _)| *taken == text) {
             continue;
         }
-        let value = ctx.eval(term)?;
-        let solution = ctx.solution_here(meta, &value)?;
-        made.push(Candidate {
-            text,
-            term,
-            solution,
-        });
+        made.push((text, term));
     }
     Ok(made)
 }

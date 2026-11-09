@@ -2848,7 +2848,7 @@ pub fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> 
 /// This is what the order of its binders asks for: the body stands under the
 /// binders and then the function itself, and no closure can extend
 /// an environment with the arguments and then one value more.
-fn fix_value<'r>(
+pub(crate) fn fix_value<'r>(
     cx: &Cx<'r>,
     id: FixId,
     env: &Env<'r>,

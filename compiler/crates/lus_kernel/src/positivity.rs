@@ -155,6 +155,47 @@ fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// A definition the walk has opened: a global with a body, or a local
+/// function, whatever values it was made with.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Opened {
+    Global(GlobalId),
+    Fix(lus_term::ids::FixId),
+}
+
+/// A definition that calls itself, which rule 9 reads at a call met in its
+/// own body: a global, or a local function with the values it was made with
+/// (`lang.md` 2.4).
+#[derive(Clone, Debug)]
+enum Callee {
+    Global(GlobalId),
+    Fix(lus_term::ids::FixId, Env),
+}
+
+impl Callee {
+    /// The definition, as the walk keeps the ones it opened.
+    fn opened(&self) -> Opened {
+        match self {
+            Callee::Global(id) => Opened::Global(*id),
+            Callee::Fix(id, _) => Opened::Fix(*id),
+        }
+    }
+}
+
+/// The checker's table of the parameters the local function `id` uses
+/// positively, one flag for each of its `arity` parameters, no where it says
+/// nothing.
+fn fix_polarity_entry(info: &CheckInfo, id: lus_term::ids::FixId, arity: usize) -> Vec<bool> {
+    let given = info
+        .fix_certificates
+        .get(id.index() as usize)
+        .map(|given| given.polarity.as_slice())
+        .unwrap_or_default();
+    (0..arity)
+        .map(|place| given.get(place).copied().unwrap_or(false))
+        .collect()
+}
+
 /// The checker's table of the parameters the global `id` uses positively,
 /// one flag for each of its `arity` parameters, no where it says nothing.
 ///
@@ -239,7 +280,7 @@ pub fn check_polarity<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
     };
     let failed = tables::check_greatest(&table, |place| {
         let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
-        walker.probe(id, Target::Param(level))
+        walker.probe(&Callee::Global(id), Target::Param(level))
     })?;
     match failed {
         None => Ok(()),
@@ -430,7 +471,7 @@ struct Walker<'k, 'a, S: Terms> {
     /// The globals whose bodies the walk stands in, each unfolded at a call
     /// it read. A call of one of them is read by the parameters the global
     /// uses positively, and not unfolded again (`lang.md` 2.4).
-    inside: Vec<GlobalId>,
+    inside: Vec<Opened>,
     /// What the walk found of the globals that call themselves, shared by
     /// the walks of one type former.
     tables: Tables,
@@ -440,9 +481,12 @@ struct Walker<'k, 'a, S: Terms> {
 /// (`lang.md` 2.4).
 #[derive(Default)]
 struct Tables {
+    /// The local functions whose table of the checker the walks read, each
+    /// checked once (`compiler.md` 3.4).
+    checked: BTreeSet<lus_term::ids::FixId>,
     /// Whether the body of each global, read with its parameters as
     /// variables, holds a self only where it may stand.
-    bodies: BTreeMap<GlobalId, bool>,
+    bodies: BTreeMap<Opened, bool>,
     /// How many tables and bodies are being found: what is found while one
     /// is rests on what it assumes, and is kept only when none is.
     busy: u32,
@@ -984,12 +1028,18 @@ impl<S: Terms> Walker<'_, '_, S> {
 
     fn positive_value(&mut self, value: Value) -> Result<bool, Refusal> {
         let (value, opened) = self.unfolded(value)?;
-        // A call of a global whose body the walk stands in is read by what
-        // the global uses positively (`lang.md` 2.4).
-        if let ValueKind::Global(id, spine, ..) = value.kind()
-            && (opened.contains(id) || self.inside.contains(id))
+        // A call of a definition whose body the walk stands in, a global or
+        // a local function, is read by what it uses positively (`lang.md`
+        // 2.4).
+        let callee = match value.kind() {
+            ValueKind::Global(id, spine, ..) => Some((Callee::Global(*id), spine)),
+            ValueKind::Fix(id, env, spine) => Some((Callee::Fix(*id, env.clone()), spine)),
+            _ => None,
+        };
+        if let Some((callee, spine)) = callee
+            && (opened.contains(&callee.opened()) || self.inside.contains(&callee.opened()))
         {
-            return self.through_itself(*id, spine);
+            return self.through_itself(callee, spine);
         }
         let before = self.inside.len();
         self.inside.extend(opened);
@@ -1003,7 +1053,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// in already, or one unfolded on the way, is not unfolded: it is given
     /// back as it stands. Only a call of a global with a body or of a `Fix`
     /// is computed at all, as the rules read every other head as it is.
-    fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
+    fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<Opened>), Refusal> {
         let signature = self.kernel.signature;
         let unfolds = match value.kind() {
             ValueKind::Global(id, ..) => signature.global(*id).is_some_and(|decl| decl.has_body()),
@@ -1016,13 +1066,20 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let mut value = value;
         loop {
-            if let ValueKind::Global(id, ..) = value.kind()
-                && signature.global(*id).is_some_and(|decl| decl.has_body())
-            {
-                if opened.contains(id) || self.inside.contains(id) {
+            let what = match value.kind() {
+                ValueKind::Global(id, ..)
+                    if signature.global(*id).is_some_and(|decl| decl.has_body()) =>
+                {
+                    Some(Opened::Global(*id))
+                }
+                ValueKind::Fix(id, ..) => Some(Opened::Fix(*id)),
+                _ => None,
+            };
+            if let Some(what) = what {
+                if opened.contains(&what) || self.inside.contains(&what) {
                     return Ok((value, opened));
                 }
-                opened.push(*id);
+                opened.push(what);
             }
             self.enter(None)?;
             let step = unfold_once(self.kernel, &value);
@@ -1034,21 +1091,21 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
     }
 
-    /// A call of a global whose body the walk stands in, as `Tuple(m, T)` in
-    /// the body of `Tuple`: an argument for a parameter the global uses
-    /// positively is positive, and every other one holds no self, read as a
-    /// scrutinee is. A global whose body reaches a self has that body read
-    /// once more with its parameters as variables, so that every branch a
-    /// call may take is read (`lang.md` 2.4).
-    fn through_itself(&mut self, id: GlobalId, spine: &[Elim]) -> Result<bool, Refusal> {
-        let arity = self.arity_of(id)?;
+    /// A call of a definition whose body the walk stands in, as `Tuple(m, T)`
+    /// in the body of `Tuple`: an argument for a parameter the definition
+    /// uses positively is positive, and every other one holds no self, read
+    /// as a scrutinee is. A definition whose body reaches a self has that
+    /// body read once more with its parameters as variables, so that every
+    /// branch a call may take is read (`lang.md` 2.4).
+    fn through_itself(&mut self, callee: Callee, spine: &[Elim]) -> Result<bool, Refusal> {
+        let arity = self.arity_of(&callee)?;
         let args = match applied(spine) {
             Some(args) if Some(args.len()) == arity => args,
-            // A call applied to fewer or more arguments than the global
+            // A call applied to fewer or more arguments than the definition
             // takes: the walk cannot see where an occurrence stands.
             _ => return Ok(!self.occurs_spine(spine)?),
         };
-        let table = self.polarity_of(id)?;
+        let table = self.polarity_of(&callee)?;
         for (place, arg) in args.into_iter().enumerate() {
             let fine = if table.get(place).copied().unwrap_or(false) {
                 self.positive(arg)?
@@ -1060,52 +1117,102 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(false);
             }
         }
-        if let Target::Selves(_) = self.target
-            && self.reaches(id)?
-        {
-            return self.body_of(id);
+        if let Target::Selves(_) = self.target {
+            let reaches = match &callee {
+                Callee::Global(id) => self.reaches(*id)?,
+                // What a local function reaches is read off the values it
+                // was made with.
+                Callee::Fix(..) => true,
+            };
+            if reaches {
+                return self.body_of(callee);
+            }
         }
         Ok(true)
     }
 
-    /// The number of parameters of a global whose type is a function type,
-    /// `None` for any other.
-    fn arity_of(&self, id: GlobalId) -> Result<Option<usize>, Refusal> {
+    /// The number of parameters of a definition: of the function type of a
+    /// global, `None` for a global of any other type, or of the telescope of
+    /// a local function.
+    fn arity_of(&self, callee: &Callee) -> Result<Option<usize>, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self
-            .kernel
-            .signature
-            .global(id)
-            .ok_or_else(|| malformed.clone())?
-            .ty;
-        Ok(match store.term(ty).ok_or_else(|| malformed.clone())? {
-            Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
-            _ => None,
-        })
+        match callee {
+            Callee::Global(id) => {
+                let ty = self
+                    .kernel
+                    .signature
+                    .global(*id)
+                    .ok_or_else(|| malformed.clone())?
+                    .ty;
+                Ok(match store.term(ty).ok_or_else(|| malformed.clone())? {
+                    Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
+                    _ => None,
+                })
+            }
+            Callee::Fix(id, _) => {
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
+                Ok(Some(store.telescope_len(data.telescope) as usize))
+            }
+        }
     }
 
-    /// Which parameters a global that calls itself uses positively, as the
-    /// checker's table has it ([`check_polarity`] checks the table). A
-    /// table it does not have says no of every parameter, which only
-    /// refuses more (`lang.md` 2.4).
-    fn polarity_of(&mut self, id: GlobalId) -> Result<Vec<bool>, Refusal> {
-        let arity = self.arity_of(id)?.unwrap_or(0);
-        Ok(polarity_entry(self.kernel.info, id, arity))
+    /// Which parameters a definition that calls itself uses positively, as
+    /// the checker's table has it. A table it does not have says no of every
+    /// parameter, which only refuses more (`lang.md` 2.4). The table of a
+    /// global is checked by [`check_polarity`]; that of a local function is
+    /// checked here, the first time a walk reads it, as a post-fixpoint
+    /// ([`tables::check_greatest`]): its body, made with a variable for each
+    /// value it was made with, holds each marked parameter only where a
+    /// type may stand. Those values hold no parameter, so the table holds at
+    /// whatever values the function is made with.
+    fn polarity_of(&mut self, callee: &Callee) -> Result<Vec<bool>, Refusal> {
+        let arity = self.arity_of(callee)?.unwrap_or(0);
+        let Callee::Fix(id, made_in) = callee else {
+            let Callee::Global(id) = callee else {
+                return Ok(Vec::new());
+            };
+            return Ok(polarity_entry(self.kernel.info, *id, arity));
+        };
+        let table = fix_polarity_entry(self.kernel.info, *id, arity);
+        if self.tables.checked.insert(*id) {
+            let captured = made_in.len();
+            let fresh = Callee::Fix(*id, fresh_env(captured));
+            // The probe is a walk of its own, whose variables start at the
+            // values the function was made with.
+            let outer = std::mem::replace(&mut self.next, captured);
+            let failed = tables::check_greatest(&table, |place| {
+                let level = Lvl(captured.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+                self.probe(&fresh, Target::Param(level))
+            });
+            self.next = outer;
+            let failed = failed?;
+            if let Some(place) = failed {
+                return Err(self.kernel.refuse(
+                    Origin::CHECKER,
+                    Why::Polarity(u32::try_from(place).unwrap_or(u32::MAX)),
+                ));
+            }
+        }
+        Ok(table)
     }
 
-    /// Whether the body of a global that calls itself, read with its
+    /// Whether the body of a definition that calls itself, read with its
     /// parameters as variables, holds a self only where one may stand. While
-    /// it is read, a call of itself in it is taken to be.
-    fn body_of(&mut self, id: GlobalId) -> Result<bool, Refusal> {
+    /// it is read, a call of itself in it is taken to be. A local function's
+    /// body is read with the values it was made with, so what is found of it
+    /// is kept only while it is read.
+    fn body_of(&mut self, callee: Callee) -> Result<bool, Refusal> {
+        let id = callee.opened();
         if let Some(found) = self.tables.bodies.get(&id) {
             return Ok(*found);
         }
         self.tables.bodies.insert(id, true);
         self.tables.busy = self.tables.busy.saturating_add(1);
-        let found = self.probe(id, self.target)?;
+        let found = self.probe(&callee, self.target)?;
         self.tables.busy = self.tables.busy.saturating_sub(1);
-        if self.tables.busy == 0 || !found {
+        let local = matches!(callee, Callee::Fix(..));
+        if (self.tables.busy == 0 && !local) || !found {
             self.tables.bodies.insert(id, found);
         } else {
             self.tables.bodies.remove(&id);
@@ -1113,36 +1220,74 @@ impl<S: Terms> Walker<'_, '_, S> {
         Ok(found)
     }
 
-    /// The walk of a call of `id` on a variable for each parameter, each in
-    /// scope with the type of its binder, asking `target`. The walk has a
-    /// scope, a stack and a depth of its own, and the tables of this one.
-    fn probe(&mut self, id: GlobalId, target: Target<'_>) -> Result<bool, Refusal> {
+    /// The walk of a call of a definition on a variable for each parameter,
+    /// each in scope with the type of its binder, asking `target`. A local
+    /// function is made with the values its callee carries; its parameters
+    /// stand after them. The walk has a scope, a stack and a depth of its
+    /// own, and the tables of this one.
+    fn probe(&mut self, callee: &Callee, target: Target<'_>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self
-            .kernel
-            .signature
-            .global(id)
-            .ok_or_else(|| malformed.clone())?
-            .ty;
-        let binders = match store.term(ty).ok_or_else(|| malformed.clone())? {
-            Term::Pi(binders, _, _) => store.telescope(binders).ok_or_else(|| malformed.clone())?,
-            _ => return Ok(false),
+        let (binders, made_in) = match callee {
+            Callee::Global(id) => {
+                let ty = self
+                    .kernel
+                    .signature
+                    .global(*id)
+                    .ok_or_else(|| malformed.clone())?
+                    .ty;
+                match store.term(ty).ok_or_else(|| malformed.clone())? {
+                    Term::Pi(binders, _, _) => (
+                        store.telescope(binders).ok_or_else(|| malformed.clone())?,
+                        None,
+                    ),
+                    _ => return Ok(false),
+                }
+            }
+            Callee::Fix(id, env) => {
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
+                (
+                    store
+                        .telescope(data.telescope)
+                        .ok_or_else(|| malformed.clone())?,
+                    Some(env.clone()),
+                )
+            }
+        };
+        // The parameters stand above every variable the values a local
+        // function was made with may name: those of the walk that made it.
+        let base = match &made_in {
+            Some(env) => env.len().max(self.next),
+            None => 0,
         };
         let mut scope = BTreeMap::new();
         let mut args = Vec::with_capacity(binders.len());
-        for (level, binder) in (0u32..).zip(binders) {
-            scope.insert(level, InScope::Typed(fresh_env(level), binder.ty));
+        for (level, binder) in (base..).zip(binders) {
+            // The type of a binder stands under the values the definition was
+            // made with and the binders before it.
+            let under = match &made_in {
+                Some(env) => env.extend(&args),
+                None => fresh_env(level),
+            };
+            scope.insert(level, InScope::Typed(under, binder.ty));
             args.push(Value::new(ValueKind::Var(Lvl(level), Few::new())));
         }
-        let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
-        let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None));
+        let next = base.saturating_add(u32::try_from(args.len()).unwrap_or(u32::MAX));
+        let call = match (callee, made_in) {
+            (Callee::Fix(id, _), Some(env)) => {
+                Value::new(ValueKind::Fix(*id, env, few![Elim::App(args.into())]))
+            }
+            (Callee::Global(id), _) => {
+                Value::new(ValueKind::Global(*id, few![Elim::App(args.into())], None))
+            }
+            _ => return Err(malformed),
+        };
         let mut walker = Walker {
             kernel: &mut *self.kernel,
             target,
             reach: BTreeMap::new(),
             reach_typed: BTreeMap::new(),
-            next: arity,
+            next,
             depth: Depth::default(),
             skip_params: false,
             scope,

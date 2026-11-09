@@ -1,4 +1,4 @@
-error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and none of the 2 candidate measures goes down at every call
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and none of the 2 candidate measures goes down at every call, nor any order of them
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:9:5
   |
 9 |     loop (n: u64 = 0) {   //~ ERROR LUS5005

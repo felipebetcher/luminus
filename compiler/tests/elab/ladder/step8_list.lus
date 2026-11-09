@@ -1783,6 +1783,27 @@ public lexicographic_pairs_are_accessible = function (
     lexicographic_accessible(all_b, all_a(), all_b(), objective_a, objective_b)
 };
 
+// What makes every measure of an order accessible, a Natural first and an
+// order `less_b` after it: the pairs whose first part is a Natural, as a
+// function of the pair. The checker nests an order of three measures or more
+// as (first = m1, second = (first = m2, ...)), so a part that stays is always
+// a Natural, and gives `all_b` of the rest with this (lang.md 2.14).
+public natural_first_pairs_are_accessible = function (
+    B: Type = _,
+    less_b: function (small: B, big: B) -> ghost Type = _,
+    all_b: function (b: B = _) -> Accessible(less_b, b),
+    objective_b: Objective(B),
+) -> {
+    function (pair: (first: Natural, second: B) = _) -> Accessible(
+        function (small, big) { Lexicographic(Less, less_b, small, big) },
+        pair,
+    )
+} {
+    function (pair = pair) {
+        lexicographic_pairs_are_accessible(every_natural_is_accessible, all_b, _, objective_b, pair)
+    }
+};
+
 // ---- Lists -----------------------------------------------------------------
 // Like Natural, List is specification only. Its constructors hold types that are in
 // the program, so `ghost` before `type` declares it erased. A binder that writes

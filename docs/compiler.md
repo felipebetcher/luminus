@@ -488,8 +488,14 @@ recursion it refuses is given a fuel, the context goes back to a checkpoint
 taken before the statement, and the statement is elaborated again, until the
 check refuses nothing new. The fuel of a measure `m` is `Accessible(Natural, NaturalLess, m)`,
 started at `every_natural_is_accessible(m)`. `measure_search` tries a fixed list of candidates
-and takes the first that goes down at every self call. No candidate is
-LUS5005.
+and takes the first that goes down at every self call. When none does, it
+fills a table, lazily, of each candidate at each call: goes down (the
+decrease hole of that call alone, under the candidate) or stays (its two
+sides convert), and picks columns greedily as GuessLex does. An order of two
+or more is kept by its candidates' places, and the statement is elaborated
+again; that attempt's `measure_search::begin` makes the measure over the
+order (`measure::ordered`) and solves its unknown at once. No candidate and
+no order is LUS5005.
 
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
@@ -648,7 +654,7 @@ and `NoMask` read the formation of a type through one walk
 and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
 `CheckInfo` holds the tables of the passes: the kind of each definition, what may not end, which
-definitions are records that hold what may not end, which fields of a
+definitions hold what may not end in their value or in what they give back, which fields of a
 constructor only code that runs calls, and the positive parameters of each
 type former; and the certificates of each definition and of each local
 function and loop (below). The two tables of what may not end are filled
@@ -680,7 +686,10 @@ reads, with one general checker (`lus_kernel::tables`).
   refuses more. These are the positive parameters of a type former and the
   polarity of a definition that calls itself and gives a type (rule 9 of
   `lang.md` 2.4), which the checker writes when it checks the definition's
-  own group (`positivity::fill_polarity`).
+  own group (`positivity::fill_polarity`), and the polarity of each local
+  function that gives a type (`FixCertificates::polarity`), read with the
+  values it was made with as variables; the kernel checks a local
+  function's table the first time a walk reads it.
 - **The positions a recursion decreases on** (`lang.md` 2.8), a list for
   each member of a cycle (`Certificates::decreasing`) and for each local
   function or loop (`FixCertificates::decreasing`), in lexicographic order.

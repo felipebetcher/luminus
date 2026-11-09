@@ -321,6 +321,14 @@ pub struct Context {
     /// fields are held there and run nothing, and the definition's name
     /// stands for it (`lang.md` 2.8). Typing clears it for any other term.
     held: bool,
+    /// The records the body of the global being typed gives back: each is
+    /// held as the value of a definition is (`lang.md` 2.8).
+    results: Option<std::rc::Rc<crate::fx::FxSet<TermId>>>,
+    /// True for the call whose field a projection reads, where the fields of
+    /// what its callee gives back are known: the callee's name is read for
+    /// that field alone, and is no mention (`lang.md` 2.8). Typing clears
+    /// it past the head of the call.
+    projected: bool,
 }
 
 impl Context {
@@ -365,6 +373,8 @@ impl Context {
             opens: None,
             asked: None,
             held: false,
+            results: self.results.clone(),
+            projected: false,
         }
     }
 
@@ -760,6 +770,8 @@ impl Context {
             opens: None,
             asked: None,
             held: false,
+            results: self.results.clone(),
+            projected: false,
         }
     }
 
@@ -789,8 +801,34 @@ impl Context {
     fn unheld(&self) -> Self {
         Context {
             held: false,
+            projected: false,
             ..self.clone()
         }
+    }
+
+    /// The same locals, for the body of a global that gives back the records
+    /// `results`: each is held where it stands (`lang.md` 2.8).
+    fn giving_back(&self, results: crate::fx::FxSet<TermId>) -> Self {
+        Context {
+            results: Some(std::rc::Rc::new(results)),
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, for a call whose field a projection reads off what
+    /// its callee gives back: the callee's name is no mention there.
+    fn projecting(&self) -> Self {
+        Context {
+            projected: true,
+            ..self.clone()
+        }
+    }
+
+    /// True for a record the global being typed gives back.
+    fn gives_back(&self, term: TermId) -> bool {
+        self.results
+            .as_ref()
+            .is_some_and(|results| results.contains(&term))
     }
 
     /// This context with the local at `lvl` no longer held `tracked`.
@@ -1070,14 +1108,21 @@ fn type_of_term<S: Terms>(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     // Only a record is held: what any other term holds is typed as it
-    // stands.
-    let unheld;
-    let cx = match cx.held && !ending::is_record(store, term) {
-        true => {
-            unheld = cx.unheld();
-            &unheld
-        }
-        false => cx,
+    // stands. A record the global gives back is held as the value of a
+    // definition is (`lang.md` 2.8). Only the head of a projected call is
+    // projected.
+    let record = ending::is_record(store, term);
+    let changed;
+    let cx = if record && cx.gives_back(term) && !cx.held {
+        changed = cx.holding_record();
+        &changed
+    } else if (cx.held && !record)
+        || (cx.projected && !matches!(node, Term::App(..) | Term::Global(..)))
+    {
+        changed = cx.unheld();
+        &changed
+    } else {
+        cx
     };
     match node {
         Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
@@ -1095,7 +1140,12 @@ fn type_of_term<S: Terms>(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Global(id, written) => {
-            ending::mention_in(kernel, cx, id, at)?;
+            match cx.projected {
+                // What the callee gives back is read field by field by the
+                // projection; the callee itself still has to end.
+                true => ending::callee_in(kernel, cx, id, at)?,
+                false => ending::mention_in(kernel, cx, id, at)?,
+            }
             global_type(kernel, id, written, at)
         }
         Term::TypeCon(id, written) => {
@@ -2979,6 +3029,7 @@ fn app_type<S: Terms>(
     // given, and the records written in its fields are held too (`lang.md`
     // 2.8). Nothing else of the call is.
     let held = cx.held && matches!(store.term(fun), Some(Term::Ctor(..)));
+    let projected = cx.projected;
     let cx = &cx.unheld();
     // A decided hole applied to the locals of its site has its evidence
     // checked there, with the arguments in its goal and hypotheses, so the
@@ -3008,6 +3059,7 @@ fn app_type<S: Terms>(
             let at = place(kernel, fun);
             crate::bound::as_they_are(kernel, |kernel| decided_goal(kernel, id, at))?
         }
+        (None, _) if projected => type_of(kernel, &cx.projecting(), fun)?,
         (None, _) => type_of(kernel, cx, fun)?,
     };
     // A goal that is a type over its own binders is one at any arguments,
@@ -3392,14 +3444,25 @@ fn let_body<S: Terms>(
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
+    // A projection off a call, `{ _ = make(x); _.size }`, reads one field
+    // of what the callee gives back: where its fields are known, the
+    // callee's name is read for that field alone (`lang.md` 2.8).
+    let projected = match lus_term::children::projected_let(kernel.store, &data) {
+        Some((call, field)) => ending::projection_in(kernel, cx, call, field, at)?,
+        None => false,
+    };
+    let value_of_cx = match projected {
+        true => cx.projecting(),
+        false => cx.clone(),
+    };
     if data.written != Written::Ghost
-        && (action::is_action_call(kernel, cx, data.value)?
-            || action::calls_tracked(kernel, cx, data.value)?
+        && (action::is_action_call(kernel, &value_of_cx, data.value)?
+            || action::calls_tracked(kernel, &value_of_cx, data.value)?
             || action::runs_code(kernel, data.value)?)
     {
         kernel.code_bindings.insert((kernel.global, id));
     }
-    let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
+    let class = binding_scale(kernel, &value_of_cx, data.written, &ty, data.value)?;
     // A binding in the program holds no function type with a binder chosen
     // at compile time (`lang.md` 2.15).
     if cx.position() == Position::Runtime
@@ -3413,7 +3476,11 @@ fn let_body<S: Terms>(
         return Err(held_choice(kernel, here, Some(data.ty)));
     }
     let value_cx = cx.under(class);
-    check_in(kernel, &value_cx, data.value, &ty, true)?;
+    let checked_cx = match projected {
+        true => value_cx.projecting(),
+        false => value_cx.clone(),
+    };
+    check_in(kernel, &checked_cx, data.value, &ty, true)?;
     // The frame mark of a cell is taken by the end of that cell alone, in
     // the body of the binding (`lang.md` 2.10).
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
@@ -4147,6 +4214,9 @@ fn proj_type<S: Terms>(
         kernel.store.term(base),
     ) {
         (true, Some(Term::Global(id, written))) => global_type(kernel, id, written, at)?,
+        // A call whose callee gives back records whose fields are known:
+        // the callee's name is read for that field alone (`lang.md` 2.8).
+        (true, Some(Term::App(..))) => type_of(kernel, &cx.projecting(), base)?,
         _ => type_of(kernel, cx, base)?,
     };
     // A proof of an equality of tuples is projected as the tuple of
@@ -4632,6 +4702,15 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
     let body_cx = match ending::is_record(kernel.store, body) {
         true => body_cx.holding_record(),
         false => body_cx,
+    };
+    // So are the records a function gives back.
+    let results: crate::fx::FxSet<TermId> = lus_term::children::result_leaves(kernel.store, body)
+        .into_iter()
+        .filter(|leaf| ending::is_record(kernel.store, *leaf))
+        .collect();
+    let body_cx = match results.is_empty() {
+        true => body_cx,
+        false => body_cx.giving_back(results),
     };
     check(kernel, &body_cx, body, &ty)
 }

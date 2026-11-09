@@ -2720,7 +2720,7 @@ fn applied_fix<'r>(
                 ctx.quote(&value)?
             }
         };
-        let (term, found) = measure::first_fuel(ctx, at_firsts, plan.loc, plan.origin)?;
+        let (term, found) = measure::first_fuel(ctx, built, at_firsts, plan.loc, plan.origin)?;
         // What the `Fix` asks for at the first values is what the first fuel
         // has to prove, so a fuel that does not fit is an error here and no
         // ill-typed term downstream.

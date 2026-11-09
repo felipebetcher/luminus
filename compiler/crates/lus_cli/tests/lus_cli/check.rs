@@ -601,10 +601,7 @@ fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
     let (status, out, dump) = check_on_the_library("pattern_payload_compared", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: Option(u64) = Some(u64, n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
@@ -615,10 +612,7 @@ fn a_payload_that_a_pattern_drops_makes_its_binding_many() {
     let (status, out, dump) = check_on_the_library("pattern_payload_dropped", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: Option(u64) = Some(u64, n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
@@ -630,10 +624,7 @@ fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
     let (status, out, dump) = check_on_the_library("pattern_field_once", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("held: Option(Flag) = pick(n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("held: Option(Flag) = pick(n)"), "{dump}");
 }
 
 #[test]
@@ -698,10 +689,7 @@ fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     let (status, out, dump) = check_on_the_library("pattern_in_a_loop", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: Option(u64) = Some(u64, i'1)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, i'1)"), "{dump}");
 }
 
 // ---- a loop state not used once on every path --------------------------------
@@ -754,10 +742,7 @@ fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
         "{out}"
     );
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(
-        dump.contains("a'1: Flag, b'1: Flag"),
-        "{dump}"
-    );
+    assert!(dump.contains("a'1: Flag, b'1: Flag"), "{dump}");
 }
 
 /// `total` is read on the way out only, and its values are data, so it is

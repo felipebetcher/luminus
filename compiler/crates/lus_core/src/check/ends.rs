@@ -128,6 +128,16 @@ pub fn fill_may_not_end<'r>(
         let ranks = &mut info.of_global_mut(id).ranks;
         (ranks.may_not_end, ranks.holds_all, ranks.holds_ending) = (0, 0, 0);
     }
+    // What each member gives back, held as the value of a definition is.
+    let results: Vec<IdSet<TermId>> = bodies
+        .iter()
+        .map(|&(_, body, _)| {
+            lus_term::children::result_leaves(store, body)
+                .into_iter()
+                .collect()
+        })
+        .collect();
+    let none = IdSet::default();
     // Each entry that turns to yes takes the next rank, so what it rests on
     // in the group was set before it (`compiler.md` 3.4).
     let mut next: u32 = 1;
@@ -161,7 +171,17 @@ pub fn fill_may_not_end<'r>(
                 }
             }
             if !global_may_not_end(info, id)
-                && walk(store, signature, info, body, 0, fields, true)?.is_some()
+                && walk(
+                    store,
+                    signature,
+                    info,
+                    results.get(at).unwrap_or(&none),
+                    body,
+                    0,
+                    fields,
+                    true,
+                )?
+                .is_some()
             {
                 set(info, id, true);
                 info.of_global_mut(id).ranks.may_not_end = rank();
@@ -258,7 +278,16 @@ pub fn term_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    walk(store, signature, info, term, rec, Fields::All, true)
+    walk(
+        store,
+        signature,
+        info,
+        &IdSet::default(),
+        term,
+        rec,
+        Fields::All,
+        true,
+    )
 }
 
 /// The same walk for a term in an erased position or in a `constant`, where
@@ -289,7 +318,16 @@ pub fn erased_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    walk(store, signature, info, term, rec, Fields::Ending, false)
+    walk(
+        store,
+        signature,
+        info,
+        &IdSet::default(),
+        term,
+        rec,
+        Fields::Ending,
+        false,
+    )
 }
 
 /// The walk of [`term_may_not_end_at`] and [`erased_may_not_end_at`].
@@ -302,6 +340,7 @@ fn walk(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
+    results: &IdSet<TermId>,
     term: TermId,
     rec: u32,
     fields: Fields,
@@ -311,6 +350,7 @@ fn walk(
         store,
         signature,
         info,
+        results,
         term,
         rec,
         fields,
@@ -328,6 +368,7 @@ fn walk_in(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
+    results: &IdSet<TermId>,
     term: TermId,
     rec: u32,
     fields: Fields,
@@ -337,11 +378,64 @@ fn walk_in(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
+    // What a function gives back is held as the value of a definition is
+    // (`lang.md` 2.8).
+    let given_back = results.contains(&term);
+    let held = held || (given_back && is_record(store, term));
     if !seen.insert((term, held)) {
         return Ok(None);
     }
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
+    // A projection off a call of a global, `{ _ = make(x); _.size }`, reads
+    // the field of what the call gives back, as one off a record whose
+    // fields are known does (`lang.md` 2.8).
+    if let Some((call, field)) = lus_term::children::projected_call(store, term)
+        && let Some(held) = held_fields(store, signature, call, field)
+        && let Some(Term::App(head, args)) = store.term(call)
+        && let Some(Term::Global(id, ..)) = store.term(head)
+    {
+        if global_may_not_end(info, id) {
+            return Ok(Some(origin_of(store, term)?));
+        }
+        let holds = |id| holds_at(info, id, fields);
+        for held in held {
+            let endless = match store.term(held) {
+                Some(Term::Global(other, ..)) => global_may_not_end(info, other) || holds(other),
+                _ => is_record(store, held) && record_holds(store, signature, info, held, fields),
+            };
+            if endless {
+                return Ok(Some(origin_of(store, term)?));
+            }
+        }
+        for &arg in store.terms(args) {
+            if let Some(origin) = walk_in(
+                store, signature, info, results, arg, next, fields, false, seen,
+            )? {
+                return Ok(Some(origin));
+            }
+        }
+        return Ok(None);
+    }
+    // A call of a global the function gives back gives back what that
+    // global's result holds, which the table reads: the name is a mention of
+    // what may not end only by its own entry.
+    if given_back
+        && let Term::App(head, args) = node
+        && let Some(Term::Global(id, ..)) = store.term(head)
+    {
+        if global_may_not_end(info, id) {
+            return Ok(Some(origin_of(store, term)?));
+        }
+        for &arg in store.terms(args) {
+            if let Some(origin) = walk_in(
+                store, signature, info, results, arg, next, fields, false, seen,
+            )? {
+                return Ok(Some(origin));
+            }
+        }
+        return Ok(None);
+    }
     if may_not_end_here(store, info, node)? {
         return Ok(Some(origin_of(store, term)?));
     }
@@ -367,16 +461,18 @@ fn walk_in(
                     continue;
                 }
                 let inner = held && record(arg);
-                if let Some(origin) =
-                    walk_in(store, signature, info, arg, next, fields, inner, seen)?
-                {
+                if let Some(origin) = walk_in(
+                    store, signature, info, results, arg, next, fields, inner, seen,
+                )? {
                     return Ok(Some(origin));
                 }
             }
             return Ok(None);
         }
         Term::Tuple(ty, items) => {
-            if let Some(origin) = walk_in(store, signature, info, ty, next, fields, false, seen)? {
+            if let Some(origin) = walk_in(
+                store, signature, info, results, ty, next, fields, false, seen,
+            )? {
                 return Ok(Some(origin));
             }
             for &item in store.terms(items) {
@@ -384,9 +480,9 @@ fn walk_in(
                     continue;
                 }
                 let inner = held && record(item);
-                if let Some(origin) =
-                    walk_in(store, signature, info, item, next, fields, inner, seen)?
-                {
+                if let Some(origin) = walk_in(
+                    store, signature, info, results, item, next, fields, inner, seen,
+                )? {
                     return Ok(Some(origin));
                 }
             }
@@ -401,9 +497,9 @@ fn walk_in(
                 {
                     continue;
                 }
-                if let Some(origin) =
-                    walk_in(store, signature, info, arg, next, fields, false, seen)?
-                {
+                if let Some(origin) = walk_in(
+                    store, signature, info, results, arg, next, fields, false, seen,
+                )? {
                     return Ok(Some(origin));
                 }
             }
@@ -413,17 +509,35 @@ fn walk_in(
         // the field that may not end is a mention of it, and any other reads
         // nothing of the rest.
         Term::Proj(base, field, _) => {
-            if let Some(held) = held_field(store, signature, base, field) {
-                let endless = match store.term(held) {
-                    Some(Term::Global(id, ..)) => global_may_not_end(info, id) || holds(id),
-                    // A record written in the field is held there, and what
-                    // takes it may project it.
-                    _ => {
-                        is_record(store, held) && record_holds(store, signature, info, held, fields)
+            if let Some(held) = held_fields(store, signature, base, field) {
+                for held in held {
+                    let endless = match store.term(held) {
+                        Some(Term::Global(id, ..)) => global_may_not_end(info, id) || holds(id),
+                        // A record written in the field is held there, and
+                        // what takes it may project it.
+                        _ => {
+                            is_record(store, held)
+                                && record_holds(store, signature, info, held, fields)
+                        }
+                    };
+                    if endless {
+                        return Ok(Some(origin_of(store, term)?));
                     }
-                };
-                if endless {
-                    return Ok(Some(origin_of(store, term)?));
+                }
+                // A call is given its arguments, and its callee has to end.
+                if let Some(Term::App(head, args)) = store.term(base) {
+                    if let Some(Term::Global(id, ..)) = store.term(head)
+                        && global_may_not_end(info, id)
+                    {
+                        return Ok(Some(origin_of(store, term)?));
+                    }
+                    for &arg in store.terms(args) {
+                        if let Some(origin) = walk_in(
+                            store, signature, info, results, arg, next, fields, false, seen,
+                        )? {
+                            return Ok(Some(origin));
+                        }
+                    }
                 }
                 return Ok(None);
             }
@@ -441,9 +555,9 @@ fn walk_in(
             let parts =
                 std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
             for part in parts {
-                if let Some(origin) =
-                    walk_in(store, signature, info, part, next, fields, false, seen)?
-                {
+                if let Some(origin) = walk_in(
+                    store, signature, info, results, part, next, fields, false, seen,
+                )? {
                     return Ok(Some(origin));
                 }
             }
@@ -458,7 +572,7 @@ fn walk_in(
             continue;
         }
         if let Some(origin) = walk_in(
-            store, signature, info, child.term, next, fields, false, seen,
+            store, signature, info, results, child.term, next, fields, false, seen,
         )? {
             return Ok(Some(origin));
         }
@@ -605,6 +719,40 @@ pub fn held_field(
     }
 }
 
+/// What a projection of the field `field` off `base` reads, when the fields
+/// of `base` are known: the one term [`held_field`] finds, or, for a call of
+/// a global function every result of which is a record written in place,
+/// the field of each (`lang.md` 2.8). `None` for any other base.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::held_fields`.
+pub fn held_fields(
+    store: &TermStore,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<Vec<TermId>> {
+    if let Some(held) = held_field(store, signature, base, field) {
+        return Some(vec![held]);
+    }
+    let Term::App(head, _) = store.term(base)? else {
+        return None;
+    };
+    let Term::Global(id, ..) = store.term(head)? else {
+        return None;
+    };
+    let body = signature.global(id)?.body()?;
+    let leaves = lus_term::children::result_leaves(store, body);
+    if leaves.is_empty() {
+        return None;
+    }
+    leaves
+        .into_iter()
+        .map(|leaf| held_field(store, signature, leaf, field))
+        .collect()
+}
+
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
 /// another such record, named or written in the field.
@@ -663,19 +811,32 @@ fn body_holds(store: &TermStore, signature: &Signature, info: &CheckInfo, id: Gl
     let Some(body) = signature.global(id).and_then(|decl| decl.body()) else {
         return 0;
     };
-    // A function is no record, and that is all a function's body is read
-    // for here.
-    if signature.body_is_function(store, id) != Some(false) {
-        return 0;
+    // What the definition holds: its value, or what it gives back when it is
+    // a function (`lang.md` 2.8).
+    let leaves = match signature.body_is_function(store, id) {
+        Some(false) => vec![body],
+        Some(true) => lus_term::children::result_leaves(store, body),
+        None => return 0,
+    };
+    let mut bits = 0;
+    for leaf in leaves {
+        bits |= match store.term(leaf) {
+            Some(Term::Global(other, ..)) => holds_bits(info, other),
+            // A call of a global gives back what its result holds.
+            Some(Term::App(head, _)) if !is_record(store, leaf) => match store.term(head) {
+                Some(Term::Global(other, ..)) => holds_bits(info, other),
+                _ => 0,
+            },
+            _ if is_record(store, leaf) => {
+                [(Fields::All, HOLDS_ALL), (Fields::Ending, HOLDS_ENDING)]
+                    .into_iter()
+                    .filter(|&(counted, _)| record_holds(store, signature, info, leaf, counted))
+                    .fold(0, |bits, (_, bit)| bits | bit)
+            }
+            _ => 0,
+        };
     }
-    match store.term(body) {
-        Some(Term::Global(other, ..)) => holds_bits(info, other),
-        _ if is_record(store, body) => [(Fields::All, HOLDS_ALL), (Fields::Ending, HOLDS_ENDING)]
-            .into_iter()
-            .filter(|&(counted, _)| record_holds(store, signature, info, body, counted))
-            .fold(0, |bits, (_, bit)| bits | bit),
-        _ => 0,
-    }
+    bits
 }
 
 /// Whether the record `record`, a constructor applied or a tuple, holds in a
