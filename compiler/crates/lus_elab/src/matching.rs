@@ -1798,8 +1798,9 @@ fn probe<'r>(
         // The two values mention the fields, which go out of scope below, so
         // they are written out here.
         Ok(match answer {
+            // The constructor's side first, as the error shows them.
             Answer::No(left, right, trace) => {
-                Probed::No(written(ctx, &left)?.0, written(ctx, &right)?.0, trace)
+                Probed::No(written(ctx, &right)?.0, written(ctx, &left)?.0, trace)
             }
             Answer::Yes { stuck: false, .. } => Probed::Yes,
             Answer::Yes { .. } => {

@@ -391,11 +391,12 @@ fn type_body<'r>(
     let ctors = add_constructors(ctx, type_con, &made, (kept, is_pub))?;
     // Which constructors may meet is decided once, here, by the unification
     // of their results, and kept with the type (`lang.md` 3.3).
+    // The question is the declaration's own, so the level edges a comparison
+    // of sorts records go to a graph of their own: what is checked is the
+    // trace, and the kernel checks it.
     let base = ctx.depth();
-    let tags = {
-        let (cx, levels) = ctx.core_mut();
-        lus_core::index_unify::pair_traces(cx, levels, base, type_con)?
-    };
+    let mut levels = lus_core::level::LevelGraph::new();
+    let tags = lus_core::index_unify::pair_traces(ctx.cx_mut(), &mut levels, base, type_con)?;
     ctx.cx_mut()
         .signature_mut()
         .set_type_con_tags(type_con, tags)?;

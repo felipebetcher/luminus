@@ -417,7 +417,14 @@ fn run<'r>(
     let mut open = Vec::new();
     for entry in list.into_iter().flatten() {
         let one_type = match &entry.equation.types {
-            Some((left, right)) => same_type(cx, levels, depth, origin, (left, right), rec)?,
+            Some((left, right)) => same_type(
+                cx,
+                &mut LevelGraph::new(),
+                depth,
+                origin,
+                (left, right),
+                rec,
+            )?,
             None => true,
         };
         open.push(Open {
@@ -697,8 +704,12 @@ fn one<'r>(
     }
     // A variable is solved only at its own type: a definition equates two
     // values of one type (`lang.md` 2.6).
+    // The question is the unifier's own: a level it would record for it is
+    // no constraint of the program.
     let homogeneous = match &equation.types {
-        Some((one, other)) => same_type(cx, levels, depth, origin, (one, other), rec)?,
+        Some((one, other)) => {
+            same_type(cx, &mut LevelGraph::new(), depth, origin, (one, other), rec)?
+        }
         None => true,
     };
     let sides = [
