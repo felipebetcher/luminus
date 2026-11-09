@@ -22,7 +22,7 @@ const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
 const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defined";
 const STUCK: &str = "under a term that is stuck, so the checker cannot see where it stands";
 const IN_A_PARAMETER_OF_ITSELF: &str =
-    "in parameter `p` of `f`, a definition that calls itself and does not use it positively";
+    "in a parameter of a definition that calls itself and does not use it positively";
 
 // ---- helpers ----------------------------------------------------------------
 
