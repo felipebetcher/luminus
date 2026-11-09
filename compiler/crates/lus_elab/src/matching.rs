@@ -1939,7 +1939,7 @@ fn open_declared<'r>(
 }
 
 /// The binders of a constructor's fields, under the parameters of its type.
-fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
+pub(crate) fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };

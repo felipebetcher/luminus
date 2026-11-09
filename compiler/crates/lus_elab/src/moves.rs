@@ -2550,7 +2550,7 @@ fn constructed<'r>(
             if decl.own_result_indices.is_empty() {
                 return Ok((value, tokens));
             }
-            let value = at_the_index_of_the_cell(ctx, value, (cell, params), origin, place)?;
+            let value = at_the_index_of_the_cell(ctx, value, (cell, params), kept, origin, place)?;
             Ok((value, tokens))
         }
         Value::TupleTy(closure, _) => {
@@ -2638,6 +2638,7 @@ fn at_the_index_of_the_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
     value: Value<'r>,
     (cell, params): (&Value<'r>, usize),
+    kept: Option<&Value<'r>>,
     origin: Origin,
     place: &str,
 ) -> Elab<'r, Value<'r>> {
@@ -2677,7 +2678,16 @@ fn at_the_index_of_the_cell<'r>(
             eq,
             ctx.cx().region().run(vec![index_ty, from, to]),
         );
-        let proof = match ctx.ask(&goal, origin)? {
+        let asked = match ctx.ask(&goal, origin)? {
+            crate::holes::Asked::Proved(proof) => crate::holes::Asked::Proved(proof),
+            // The content the shell holds is of the type of the cell: its
+            // one constructor fixes the index (`lang.md` 2.10).
+            other => match index_by_its_one_case(ctx, kept, (at, &from, &to), origin)? {
+                Some(proof) => crate::holes::Asked::Proved(proof),
+                None => other,
+            },
+        };
+        let proof = match asked {
             crate::holes::Asked::Proved(proof) => proof,
             crate::holes::Asked::Waits(_) => {
                 let term = crate::expr::check_against(ctx, term, &ty, cell, origin)?;
@@ -2701,6 +2711,271 @@ fn at_the_index_of_the_cell<'r>(
         ty = made_ty;
     }
     ctx.eval(term)
+}
+
+/// The proof of the equation of the index `at` that a mend owes, `from`
+/// at the cell's `to` (`lang.md` 2.10), where `held`, the content of the
+/// shell, is a local that nothing took apart and `from` is the index its
+/// one constructor fixes at its fields. `held` is of the type of the cell,
+/// so the equation holds by cases with one case, as Lean's `cases` and
+/// Rocq's `dependent destruction` give it. The indices are generalized
+/// first, so that index unification defines each in the branch:
+///
+/// `(function (i..., y: T(params, i...)) { match y return
+/// Equal(f(y.fields), i) { .C(fields) { proof } } })(indices, held)`
+///
+/// and the branch is decided by 3.1 and 3.2 there. `None` where `held` is
+/// not such a local, or the branch is not decided.
+///
+/// # Cost
+///
+/// One `match` with one branch and the decision of its goal, at a mend
+/// whose equation the hypotheses in scope do not prove.
+fn index_by_its_one_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    held: Option<&Value<'r>>,
+    (at, from, to): (usize, &Value<'r>, &Value<'r>),
+    origin: Origin,
+) -> Elab<'r, Option<TermId>> {
+    let Some(held) = held else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Var(level), spine) = ctx.force(held)? else {
+        return Ok(None);
+    };
+    if !spine.is_empty() {
+        return Ok(None);
+    }
+    let Some(local) = ctx.local_at(level).cloned() else {
+        return Ok(None);
+    };
+    let Value::TypeCon(type_con, applied, mention) = ctx.force(&local.ty)? else {
+        return Ok(None);
+    };
+    let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
+        return Ok(None);
+    };
+    let [ctor] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let ctor = *ctor;
+    let params = ctx.cx().store().telescope_len(decl.own_params) as usize;
+    let (Some(index), Some(place)) = (applied.get(at).copied(), at.checked_sub(params)) else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, &index, to)? {
+        return Ok(None);
+    }
+    let Some(index_ty) = crate::equal_types::argument_type(ctx, &local.ty, at)? else {
+        return Ok(None);
+    };
+    let given: Vec<Value<'r>> = applied.iter().take(params).copied().collect();
+    let indices: Vec<Value<'r>> = applied.iter().skip(params).copied().collect();
+    let binders = crate::matching::field_binders(ctx, ctor)?;
+    let Some(term) = ctx.cx().signature().ctor(ctor).and_then(|decl| {
+        ctx.cx()
+            .store()
+            .terms(decl.own_result_indices)
+            .get(place)
+            .copied()
+    }) else {
+        return Ok(None);
+    };
+    let Some(index_binders) = ctx
+        .cx()
+        .store()
+        .telescope(decl.own_indices)
+        .map(<[_]>::to_vec)
+    else {
+        return Ok(None);
+    };
+    // The index the constructor fixes at `fields`.
+    let fixed_at = |ctx: &mut Ctx<'_, 'r>, fields: Vec<Value<'r>>| -> Elab<'r, Value<'r>> {
+        let env = lus_core::eval::former_env(ctx.cx(), type_con, mention)
+            .extend(ctx.cx().region(), given.iter().cloned())
+            .extend(ctx.cx().region(), fields);
+        ctx.eval_in(&env, term)
+    };
+    // The same at the fields of `of`, read by projection.
+    let by_projection = |ctx: &mut Ctx<'_, 'r>, of: Value<'r>| -> Elab<'r, Value<'r>> {
+        let mut fields = Vec::with_capacity(binders.len());
+        for (number, binder) in binders.iter().enumerate() {
+            let number = u32::try_from(number).unwrap_or(u32::MAX);
+            fields.push(lus_core::eval::project(ctx.cx(), of, number, binder.name)?);
+        }
+        fixed_at(ctx, fields)
+    };
+    let here_fixed = by_projection(ctx, *held)?;
+    if !crate::call::converts_as_is(ctx, &here_fixed, from)? {
+        return Ok(None);
+    }
+    let eq = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    // The binders of the function: each index, then a value of the type
+    // at them. They are opened once to write the type of the function,
+    // which stands outside them, and once more for its body.
+    let depth = ctx.depth();
+    let here = ctx.locals_len();
+    let name = ctx.made_name(&format!("{}.case", ctx.text_of(local.name)));
+    let open = |ctx: &mut Ctx<'_, 'r>| -> Elab<'r, (Vec<lus_term::term::Binder>, Lvl, Value<'r>)> {
+        let mut env = lus_core::eval::former_env(ctx.cx(), type_con, mention)
+            .extend(ctx.cx().region(), given.iter().cloned());
+        let mut telescope = Vec::with_capacity(index_binders.len().saturating_add(1));
+        let mut opened = Vec::with_capacity(index_binders.len());
+        for binder in &index_binders {
+            let ty = ctx.eval_in(&env, binder.ty)?;
+            let ty_term = ctx.quote(&ty)?;
+            let level = ctx.push_bound(None, binder.name, ty, None);
+            telescope.push(lus_term::term::Binder::new(
+                binder.name,
+                ty_term,
+                Written::Ghost,
+                false,
+            ));
+            env = env.push(ctx.cx().region(), Value::var(level));
+            opened.push(Value::var(level));
+        }
+        let index = opened
+            .get(place)
+            .copied()
+            .ok_or(ElabError::Core(CoreError::Malformed))?;
+        let mut args = given.clone();
+        args.extend(opened.iter().copied());
+        let value_ty = Value::TypeCon(type_con, ctx.cx().region().run(args), mention);
+        let value_ty_term = ctx.quote(&value_ty)?;
+        let value = ctx.push_bound(None, name, value_ty, None);
+        telescope.push(lus_term::term::Binder::new(
+            name,
+            value_ty_term,
+            Written::Ghost,
+            false,
+        ));
+        Ok((telescope, value, index))
+    };
+    // What the function proves of a value `of` at the index `index`.
+    let says = |ctx: &mut Ctx<'_, 'r>, fixed: Value<'r>, index: Value<'r>| -> Value<'r> {
+        lus_core::make::type_con_value(
+            ctx.cx(),
+            eq,
+            ctx.cx().region().run(vec![index_ty, fixed, index]),
+        )
+    };
+    let made: Elab<'r, Option<TermId>> = (|ctx: &mut Ctx<'_, 'r>| {
+        let (telescope, value, index) = open(ctx)?;
+        let of_value = by_projection(ctx, Value::var(value))?;
+        let result = says(ctx, of_value, index);
+        let result = ctx.quote(&result)?;
+        ctx.truncate_locals(here);
+        let telescope = ctx.cx_mut().store_mut().add_telescope(&telescope);
+        let pi = ctx.add(
+            Term::Pi(telescope, result, lus_term::term::PiClass::Zero),
+            origin,
+        );
+        let pi = ctx.eval(pi)?;
+        let (_, value, index) = open(ctx)?;
+        let itself = ctx.no_name();
+        ctx.push_self_function(None, itself, pi, crate::ctx::SelfFunction::Local);
+        let under = ctx.depth();
+        // The motive, under the value taken apart.
+        let of_x = by_projection(ctx, Value::var(under))?;
+        let motive = says(ctx, of_x, index);
+        let motive = lus_core::quote::quote(
+            ctx.cx_mut(),
+            Lvl(under.0.saturating_add(1)),
+            &motive,
+            lus_core::quote::QuoteMode::Folded,
+        )?;
+        let count = binders.len();
+        let mut inside = |ctx: &mut Ctx<'_, 'r>| -> Elab<'r, Option<TermId>> {
+            // The fields of the branch come first after `under`.
+            let fields = (0..count)
+                .map(|at| Value::var(Lvl(under.0.saturating_add(at as u32))))
+                .collect();
+            let fixed = fixed_at(ctx, fields)?;
+            let goal = says(ctx, fixed, index);
+            Ok(match ctx.ask(&goal, origin)? {
+                crate::holes::Asked::Proved(proof) => Some(proof),
+                _ => None,
+            })
+        };
+        let Some(branch) = crate::matching::checker_branch(ctx, value, ctor, origin, &mut inside)?
+        else {
+            return Ok(None);
+        };
+        let crate::matching::CheckerBranch {
+            names,
+            hypotheses,
+            trace,
+            made,
+        } = branch;
+        let Some(body) = made else {
+            return Ok(None);
+        };
+        let names = ctx.cx_mut().store_mut().add_names(&names);
+        let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+        let trace = ctx.cx_mut().store_mut().add_steps(&trace);
+        let branches = ctx
+            .cx_mut()
+            .store_mut()
+            .add_branches(&[lus_term::term::BranchData {
+                trace,
+                ctor: Some(ctor),
+                names,
+                hypotheses,
+                body,
+            }]);
+        // The value taken apart is the last binder; the function itself
+        // comes after it.
+        let scrutinee = ctx.add(Term::Var(lus_term::ids::Ix(1)), origin);
+        let motive_name = ctx.no_name();
+        let id = ctx
+            .cx_mut()
+            .store_mut()
+            .add_match(lus_term::term::MatchData {
+                omitted: lus_term::term::Range::empty(),
+                scrutinee,
+                type_con: Some(type_con),
+                motive_name,
+                motive,
+                branches,
+                default: None,
+                place: None,
+                of: None,
+                respects: None,
+                invert: None,
+            });
+        let body = ctx.add(Term::Match(id), origin);
+        let fix = ctx.cx_mut().store_mut().add_fix(lus_term::term::FixData {
+            name,
+            kind: lus_term::term::FixKind::Function,
+            telescope,
+            result,
+            body,
+            unfold: lus_term::term::Unfold::Transparent,
+        });
+        Ok(Some(fix_term(ctx, fix, origin)))
+    })(ctx);
+    ctx.truncate_locals(here);
+    debug_assert_eq!(ctx.depth(), depth);
+    let Some(function) = made? else {
+        return Ok(None);
+    };
+    let mut args = Vec::with_capacity(indices.len().saturating_add(1));
+    for one in &indices {
+        args.push(ctx.quote(one)?);
+    }
+    args.push(ctx.quote(held)?);
+    let args = ctx.cx_mut().store_mut().add_terms(&args);
+    Ok(Some(ctx.add(Term::App(function, args), origin)))
+}
+
+/// The term of the local function `fix`.
+fn fix_term<'r>(ctx: &mut Ctx<'_, 'r>, fix: lus_term::ids::FixId, origin: Origin) -> TermId {
+    ctx.add(Term::Fix(fix), origin)
 }
 
 /// The erased fields of the record a mend builds that the shell keeps
