@@ -520,6 +520,14 @@ members call it with `below(y, p)`, and `define` makes the member's `Fix`
 its body (`cycle_order::lifted_body`). A cycle with no order is elaborated
 once more as written, and the structural check reports it (LUS5001).
 
+The cache keeps the orders of a run whose cycles passed, by the cycles the
+text has (`cache::keep_cycle_orders`), and the first run of a later check
+asks for them (`Cycles::from_hints`), so it is the run that gives the fuel.
+A hint the run refutes, a cycle still refused or a member that failed, is
+dropped and the three runs are made. Each run tells the cache what it adds
+to a member's statement (`Ctx::statement_mode`), which the statement's key
+reads, so no run takes the record of another.
+
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
 `Type` and family binders, read with `check::chosen`): an edge at each

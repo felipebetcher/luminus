@@ -6475,6 +6475,24 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
     }
 }
 
+/// The orders an earlier run found for the cycle of forward declarations of
+/// `members`, the items of a cycle the text has: one for each member, empty
+/// for one no order holds (`lang.md` 2.14). A hint: the run that gives the
+/// fuel checks it. The cache keeps none yet, so there is none.
+pub(crate) fn cycle_orders(_ctx: &mut Ctx<'_, '_>, _members: &[ItemRef]) -> Option<Vec<Vec<u32>>> {
+    None
+}
+
+/// Keeps the orders a run found for the cycle of forward declarations of
+/// `members`, as [`cycle_orders`] gives them back. The cache keeps none
+/// yet.
+pub(crate) fn keep_cycle_orders(
+    _ctx: &mut Ctx<'_, '_>,
+    _members: &[ItemRef],
+    _orders: &[Vec<u32>],
+) {
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

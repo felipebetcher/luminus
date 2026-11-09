@@ -445,19 +445,41 @@ fn elaborate_all<'s>(
         // again twice: once to fill the table of its calls, once with the
         // fuel over the order the table gives (`lang.md` 2.14).
         let learned = run.ctx.cycles().clone();
+        // A hint of the cache that the run refutes, a cycle still refused or
+        // a member that failed, costs the runs it would have saved, no more.
+        let refuted = learned.hinted
+            && (!learned.found.is_empty()
+                || learned
+                    .cycles
+                    .iter()
+                    .flatten()
+                    .any(|item| run.failed.contains(item)));
+        if refuted {
+            cycles = crate::cycle_order::Cycles {
+                no_hints: true,
+                ..crate::cycle_order::Cycles::default()
+            };
+            given = run.fuels.clone();
+            continue;
+        }
         let again = match learned.found.is_empty() {
             false => {
-                cycles.cycles.extend(learned.found);
+                cycles.cycles.extend(learned.found.iter().cloned());
                 true
             }
             true => {
-                cycles.tables.extend(learned.tables);
+                cycles.tables.extend(learned.tables.clone());
                 cycles.solve()
             }
         };
         if again {
             given = run.fuels.clone();
             continue;
+        }
+        // The orders that held are kept, so the next check of the same
+        // sources gives the fuel in its first run.
+        if !learned.orders.is_empty() && learned.found.is_empty() {
+            learned.keep(&mut run.ctx);
         }
         if run.late_actions.is_subset(&actions) {
             crate::cache::finish_run(&mut run.ctx, &run.check);
@@ -495,10 +517,12 @@ fn elaborate_once<'s>(
     };
     prepare(&mut run.ctx);
     let known_cycles = !cycles.cycles.is_empty();
+    let no_hints = cycles.no_hints;
     *run.ctx.cycles_mut() = crate::cycle_order::Cycles {
         found: Vec::new(),
         fuelled: BTreeMap::new(),
         functions: BTreeMap::new(),
+        hinted: false,
         ..cycles
     };
     // A run that reports its holes says what each hole is, which only
@@ -511,6 +535,13 @@ fn elaborate_once<'s>(
     // A run made again from fuels or actions an earlier attempt found does
     // not elaborate as a first one does: it keeps and takes no record of a
     // module.
+    // A run that starts with no cycle known asks the cache for the orders
+    // of the cycles of the text, and is then the run that gives the fuel.
+    if !known_cycles && !no_hints {
+        let mut cycles = std::mem::take(run.ctx.cycles_mut());
+        cycles.from_hints(&mut run.ctx);
+        *run.ctx.cycles_mut() = cycles;
+    }
     let first = run.given.0.is_empty() && run.given_actions.is_empty() && !known_cycles;
     crate::cache::begin_run(&mut run.ctx, first);
     for module in session.modules() {
@@ -2324,24 +2355,7 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 /// off the text, of two members or more, all defined, whose recursion the
 /// structural check refuses. The run after this one fills their tables.
 fn found_cycles<'r>(run: &mut Elaboration<'_, 'r>) {
-    let session = run.ctx.session();
-    let mut groups: BTreeMap<(ModuleId, u32), Vec<ItemRef>> = BTreeMap::new();
-    for module in session.modules() {
-        if module.state != ModuleState::Ok {
-            continue;
-        }
-        for (index, item) in session.items(module.id).iter().enumerate() {
-            let Some(cycle) = item.cycle else {
-                continue;
-            };
-            let index = u32::try_from(index).unwrap_or(u32::MAX);
-            groups.entry((module.id, cycle)).or_default().push(ItemRef {
-                module: module.id,
-                index,
-            });
-        }
-    }
-    for members in groups.into_values() {
+    for members in crate::cycle_order::text_cycles(run.ctx.session()) {
         if members.len() < 2
             || members
                 .iter()

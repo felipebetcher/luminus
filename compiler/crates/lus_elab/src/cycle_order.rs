@@ -40,6 +40,10 @@ pub struct Cycles {
     pub fuelled: BTreeMap<GlobalId, GlobalId>,
     /// The same, by the member's item, from where it is declared.
     pub functions: BTreeMap<ItemRef, GlobalId>,
+    /// Whether the orders came from the cache, unchecked by any run yet.
+    pub hinted: bool,
+    /// Whether a hint of the cache was refuted, so no other is asked.
+    pub no_hints: bool,
 }
 
 impl Cycles {
@@ -247,6 +251,8 @@ pub(crate) fn begin_member<'r>(
         }
         None => Mode::Table,
     };
+    let order = ctx.cycles().orders.get(&item).cloned();
+    ctx.set_statement_mode(statement_mode(mode, place, order.as_deref()));
     if declaration {
         return Ok(None);
     }
@@ -288,10 +294,91 @@ pub(crate) fn begin_member<'r>(
 /// `crate::top::item_statement`.
 pub(crate) fn end_member(ctx: &mut crate::ctx::Ctx<'_, '_>, item: ItemRef) {
     ctx.set_member(None);
+    ctx.set_statement_mode(0);
     if let Some(function) = ctx.cycles().functions.get(&item).copied()
         && let Some(global) = ctx.global_of_item(item)
     {
         ctx.cycles_mut().fuelled.insert(global, function);
+    }
+}
+
+/// What a run that orders a cycle adds to the statement of one of its
+/// members, as [`crate::ctx::Ctx::statement_mode`] gives it: never 0.
+fn statement_mode(mode: Mode, place: u32, order: Option<&[u32]>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (mode == Mode::Fuel, place, order).hash(&mut hasher);
+    hasher.finish().max(1)
+}
+
+/// The cycles of forward declarations the items of the run read off the
+/// text, each by its items in the order of the text: what a cycle the
+/// structural check refuses is a part of (`lang.md` 2.2).
+pub(crate) fn text_cycles(session: &crate::session::Session) -> Vec<Vec<ItemRef>> {
+    let mut groups: BTreeMap<(crate::session::ModuleId, u32), Vec<ItemRef>> = BTreeMap::new();
+    for module in session.modules() {
+        if module.state != crate::session::ModuleState::Ok {
+            continue;
+        }
+        for (index, item) in session.items(module.id).iter().enumerate() {
+            let Some(cycle) = item.cycle else {
+                continue;
+            };
+            let index = u32::try_from(index).unwrap_or(u32::MAX);
+            groups.entry((module.id, cycle)).or_default().push(ItemRef {
+                module: module.id,
+                index,
+            });
+        }
+    }
+    groups
+        .into_values()
+        .filter(|members| members.len() >= 2)
+        .collect()
+}
+
+impl Cycles {
+    /// The cycles an earlier run ordered, read from the cache for each
+    /// cycle the text has: a hint, which the run that gives the fuel checks
+    /// (`lang.md` 2.14). Each member the order holds is in the cycle, at the
+    /// place it has in the text. Gives whether any hint was found.
+    pub fn from_hints(&mut self, ctx: &mut crate::ctx::Ctx<'_, '_>) -> bool {
+        let mut any = false;
+        for members in text_cycles(ctx.session()) {
+            let Some(orders) = crate::cache::cycle_orders(ctx, &members) else {
+                continue;
+            };
+            let ordered: Vec<(ItemRef, Vec<u32>)> = members
+                .iter()
+                .zip(orders)
+                .filter(|(_, order)| !order.is_empty())
+                .map(|(item, order)| (*item, order))
+                .collect();
+            if ordered.len() < 2 {
+                continue;
+            }
+            self.cycles
+                .push(ordered.iter().map(|(item, _)| *item).collect());
+            self.orders.extend(ordered);
+            any = true;
+        }
+        self.hinted = any;
+        any
+    }
+
+    /// Keeps the orders of the cycles this run gave a fuel, for each cycle
+    /// the text has, in the cache: a later run starts from them.
+    pub fn keep(&self, ctx: &mut crate::ctx::Ctx<'_, '_>) {
+        for members in text_cycles(ctx.session()) {
+            if !members.iter().any(|item| self.orders.contains_key(item)) {
+                continue;
+            }
+            let orders: Vec<Vec<u32>> = members
+                .iter()
+                .map(|item| self.orders.get(item).cloned().unwrap_or_default())
+                .collect();
+            crate::cache::keep_cycle_orders(ctx, &members, &orders);
+        }
     }
 }
 
