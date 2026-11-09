@@ -16,8 +16,9 @@ use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{GlobalId, Ix, LevelId, Origin, TermId, TypeConId};
 use lus_term::term::{Binder, Form, Term};
 
-/// Records the constraints of the type of every binding and of every cell
-/// in the bodies of `group`: an argument for a binder declared at a `Type`
+/// Records the constraints of the type of every binding and of every cell,
+/// and of every application, function type and tuple type, in the types and
+/// the bodies of `group`: an argument for a binder declared at a `Type`
 /// is a type at that level or below, and a tuple or a function type is at a
 /// level at least that of each of its parts (`lang.md` 1.4).
 ///
@@ -38,17 +39,20 @@ pub fn check_group<'r>(
     group: &[GlobalId],
 ) -> Result<(), CoreError> {
     for &id in group {
-        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
+        let Some(decl) = cx.signature().global(id) else {
             continue;
         };
-        let mut walk = Walk {
-            cx,
-            levels,
-            bound: Vec::new(),
-            scope: None,
-            outer: &|_| None,
-        };
-        walk.body(body)?;
+        let roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
+        for root in roots {
+            let mut walk = Walk {
+                cx,
+                levels,
+                bound: Vec::new(),
+                scope: None,
+                outer: &|_| None,
+            };
+            walk.body(root)?;
+        }
     }
     Ok(())
 }
@@ -122,6 +126,9 @@ enum Of {
     Sort(LevelId),
     /// A type of this former: the variable is a value of it.
     Former(TypeConId),
+    /// A function whose result is a `Type` at this level: the variable
+    /// applied is a type at it.
+    Family(LevelId),
 }
 
 impl<'r> Walk<'_, 'r> {
@@ -276,6 +283,14 @@ impl<'r> Walk<'_, 'r> {
                 self.result_level(id, 0)?
                     .map(|level| renamed_level(&renamed, level))
             }
+            // A variable that is a function into `Type`, applied, is a type
+            // at the level of that `Type`.
+            Term::App(head, _)
+                if let Some(Term::Var(ix)) = store.term(head)
+                    && let Some(Of::Family(level)) = self.of_var(ix)? =>
+            {
+                Some(level)
+            }
             Term::App(head, args) => {
                 let args = store.terms(args).to_vec();
                 let renamed = self.mention(head)?;
@@ -401,9 +416,9 @@ impl<'r> Walk<'_, 'r> {
 
     /// The levels the mention `head` stands at, as a renaming of the levels
     /// of its declaration: the instance it writes (`lang.md` 1.4). The walk
-    /// reads the terms of a statement before its scheme is read, so a mention
-    /// of a declaration with a scheme is of another statement, and writes an
-    /// instance: one that writes none is [`CoreError::NoInstance`].
+    /// reads the terms of a block before its context is read, so a mention
+    /// of a declaration with a context is of another block; one that writes
+    /// no instance stands at a new one.
     fn mention(&mut self, head: TermId) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
         let signature = self.cx.signature();
         let store = self.cx.store();
@@ -419,8 +434,10 @@ impl<'r> Walk<'_, 'r> {
         let Some(scheme) = scheme.filter(|scheme| !scheme.levels.is_empty()) else {
             return Ok(BTreeMap::new());
         };
+        // A mention of another block that writes no instance stands at a
+        // new instance at each reading, as the kernel reads it.
         if instance.is_empty() {
-            return Err(CoreError::NoInstance);
+            return crate::instance::mention(self.levels, scheme, None, Origin::CHECKER);
         }
         let mut written = Vec::with_capacity(instance.len() as usize);
         for &sort in store.terms(instance) {
@@ -470,6 +487,16 @@ impl<'r> Walk<'_, 'r> {
         match (store.term(ty), store.term(head)) {
             (Some(Term::Sort(level, _)), _) => Some(Of::Sort(level)),
             (_, Some(Term::TypeCon(id, ..))) => Some(Of::Former(id)),
+            (Some(Term::Pi(_, result, _)), _) => {
+                let mut at = result;
+                while let Some(Term::Pi(_, inner, _)) = store.term(at) {
+                    at = inner;
+                }
+                match store.term(at) {
+                    Some(Term::Sort(level, _)) => Some(Of::Family(level)),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }

@@ -1052,17 +1052,14 @@ fn one_definition<S: Terms>(
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
     // Only the levels its body names tell two mentions of a definition
     // apart: elsewhere the two bodies are one (`lang.md` 1.4).
-    let told: Option<BTreeSet<lus_term::ids::LevelId>> =
-        kernel.levels.told_apart(one).cloned().or_else(|| {
-            kernel
-                .signature
-                .level_context(one)
-                .map(|scheme| scheme.relevant().collect())
-        });
+    let told: Option<BTreeSet<lus_term::ids::LevelId>> = kernel
+        .signature
+        .level_context(one)
+        .map(|scheme| scheme.relevant().collect());
     let places = eval::places(kernel, one).unwrap_or_default();
     // The mark is one where the two are one term: their inner levels are
     // then one (`lang.md` 1.4).
-    let mark = kernel.levels.within(one).and_then(|within| within.mark);
+    let mark = eval::within_of(kernel, one).and_then(|within| within.mark);
     let levels: Vec<_> = left
         .into_iter()
         .zip(right)
@@ -1103,23 +1100,17 @@ fn same_kept<S: Terms>(
     let Some(places) = eval::former_places(kernel, id) else {
         return true;
     };
-    let kept = kernel
-        .levels
-        .former_kept(id)
-        .cloned()
-        .or_else(|| {
-            kernel
-                .signature
-                .former_context(id)
-                .map(|scheme| scheme.relevant().collect())
-        })
+    let kept: BTreeSet<lus_term::ids::LevelId> = kernel
+        .signature
+        .former_context(id)
+        .map(|scheme| scheme.relevant().collect())
         .unwrap_or_default();
     // The mark is one where the two are one type: their inner levels are
     // then one (`lang.md` 1.4).
     let mark = kernel
         .signature
         .former_global(id)
-        .and_then(|global| kernel.levels.within(global))
+        .and_then(|global| eval::within_of(kernel, global))
         .and_then(|within| within.mark);
     let mut pairs = Vec::new();
     for (place, &level) in places.iter().enumerate() {

@@ -213,9 +213,6 @@ pub struct LevelGraph {
     links: BTreeMap<LevelId, Vec<LevelId>>,
     /// The pairs in the order they were linked, to take back.
     links_log: Vec<(LevelId, LevelId)>,
-    /// Where the inner levels given a level in the statement being checked
-    /// begin in `inners_log`.
-    statement_inners: usize,
     /// The level of the graph each level of an instance the checker wrote
     /// stands at, by its place among those [`crate::eval::Cx`] named
     /// (`crate::make`), once the graph read it.
@@ -577,8 +574,8 @@ impl LevelGraph {
         }
     }
 
-    /// The marks noted from the level `first` on, which the statement of
-    /// `global` wrote: they are its now.
+    /// The marks noted from the level `first` on that no other block wrote,
+    /// which the block of `global` wrote: they are its now.
     ///
     /// # Cost
     ///
@@ -594,7 +591,9 @@ impl LevelGraph {
     ) -> Vec<(LevelId, Marked)> {
         let mut found = Vec::new();
         for (&mark, marked) in self.marks.range(LevelId::new(first)..) {
-            if marked.inner_of.is_none() {
+            // A mark another block wrote is that block's.
+            let other = marked.written_by.is_some_and(|writer| writer != global);
+            if marked.inner_of.is_none() && !other {
                 found.push((mark, marked.clone()));
             }
         }
@@ -622,9 +621,9 @@ impl LevelGraph {
     /// # Cost
     ///
     /// One lookup for each inner level made since the statement began.
-    pub fn inners_from(&self, first: u32) -> Vec<((LevelId, LevelId), LevelId)> {
+    pub fn inners_from(&self, first: u32, logged: usize) -> Vec<((LevelId, LevelId), LevelId)> {
         self.inners_log
-            .get(self.statement_inners.min(self.inners_log.len())..)
+            .get(logged.min(self.inners_log.len())..)
             .unwrap_or(&[])
             .iter()
             .filter_map(|key| self.inners.get(key).map(|&node| (*key, node)))
@@ -903,6 +902,12 @@ impl LevelGraph {
         index
     }
 
+    /// How many inner levels the graph made so far: where
+    /// [`LevelGraph::inners_from`] reads from for a block that begins now.
+    pub fn inners_count(&self) -> usize {
+        self.inners_log.len()
+    }
+
     /// Begins a statement: a level [`LevelGraph::above`] made before now is
     /// not given again.
     ///
@@ -911,7 +916,6 @@ impl LevelGraph {
     /// `lus_elab::top::attempts_short`.
     pub fn begin_statement(&mut self) {
         self.statement = self.level_count();
-        self.statement_inners = self.inners_log.len();
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is

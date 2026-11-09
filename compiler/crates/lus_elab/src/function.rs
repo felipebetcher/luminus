@@ -272,11 +272,10 @@ fn under_first_root<'r>(
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
-    let Some(ty) = ctx.cx().signature().global(root).map(|decl| decl.ty) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let ty_value = ctx.eval_in(&Env::empty(), ty)?;
-    let value = ctx.add_mention(lus_core::make::Head::Global(root), origin);
+    // The root stands at an instance of the context of its block, and its
+    // type is read there (`lang.md` 1.4).
+    let (value, ty_value) = crate::generalize::mention(ctx, root, origin)?;
+    let ty = ctx.quote(&ty_value)?;
     let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);

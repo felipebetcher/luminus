@@ -221,7 +221,9 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
 /// to the level that stands for it, and so is one other level of the class
 /// where an own level stands for it. What stays below a class is below the
 /// level that stands for it. An edge between two levels that are not own
-/// holds at every mention already, and is left out.
+/// holds at every mention already: it is left out, but with `program`,
+/// where it is kept as a constraint the check put between levels of the
+/// program (`lang.md` 1.4).
 ///
 /// # Cost
 ///
@@ -234,6 +236,7 @@ pub fn scheme(
     first_level: u32,
     first_edge: usize,
     kept: &BTreeSet<LevelId>,
+    program: bool,
 ) -> LevelContext {
     let mine: BTreeSet<LevelId> = own.iter().copied().collect();
     // The lowest level is one at every use, even where the check made it.
@@ -258,18 +261,19 @@ pub fn scheme(
         for (&from, &steps) in below {
             // That the lowest level is below is no constraint.
             let holds = Some(from) == bottom && steps == 0;
-            if !holds && (mine.contains(&from) || mine.contains(&head)) {
+            if !holds && (program || mine.contains(&from) || mine.contains(&head)) {
                 edges.push((from, head, steps));
             }
         }
         // Where the head is own, one level of the class that is not own ties
-        // it to the others, which are one already.
+        // it to the others, which are one already; with `program` each is
+        // tied.
         let mut other = mine.contains(&head);
         for &level in members {
             if level == head || through(level) {
                 continue;
             }
-            if mine.contains(&level) || std::mem::take(&mut other) {
+            if program || mine.contains(&level) || std::mem::take(&mut other) {
                 edges.push((level, head, 0));
                 edges.push((head, level, 0));
             }
@@ -519,7 +523,7 @@ mod tests {
         for (from, to) in [(o1, x), (x, o2), (o2, o1), (w, t), (t, o1)] {
             assert_eq!(graph.add_le(from, to, Origin(1)), Ok(()));
         }
-        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new());
+        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new(), false);
         let mut edges = scheme.edges.clone();
         edges.sort_unstable();
         let mut expected = vec![(o1, x, 0), (x, o1, 0), (o2, x, 0), (x, o2, 0)];

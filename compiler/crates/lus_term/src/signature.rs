@@ -738,6 +738,7 @@ pub struct SignatureMark {
     type_cons: usize,
     ctors: usize,
     contexts: usize,
+    lowest: Option<LevelId>,
     builtins: Shared,
     some_value: Option<Name>,
     undo: usize,
@@ -914,6 +915,8 @@ pub struct Signature {
     /// The level context of each closed block, by id (`lang.md` 1.4). A
     /// rewind drops the contexts added since its mark.
     contexts: Vec<LevelContext>,
+    /// The lowest level (`lang.md` 1.4), once the checker made it.
+    lowest: Option<LevelId>,
 }
 
 impl Signature {
@@ -2148,6 +2151,7 @@ impl Signature {
             type_cons: self.type_cons.len(),
             ctors: self.ctors.len(),
             contexts: self.contexts.len(),
+            lowest: self.lowest,
             builtins: self.builtins.clone(),
             some_value: self.some_value,
             undo: self.undo.len(),
@@ -2250,6 +2254,7 @@ impl Signature {
         self.formers
             .retain(|id, _| (id.index() as usize) < mark.type_cons);
         self.contexts.truncate(mark.contexts);
+        self.lowest = mark.lowest;
         if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
             self.touch(Touched::Builtins);
         }
@@ -2266,6 +2271,16 @@ impl Signature {
 
     // ---- levels ------------------------------------------------------------
 
+    /// Says which level is the lowest one (`lang.md` 1.4).
+    pub fn set_lowest(&mut self, level: LevelId) {
+        self.lowest = Some(level);
+    }
+
+    /// The lowest level, once the checker made it (`lang.md` 1.4).
+    pub fn lowest(&self) -> Option<LevelId> {
+        self.lowest
+    }
+
     /// Keeps the level context of a block, and names it.
     ///
     /// # Cost
@@ -2274,6 +2289,11 @@ impl Signature {
     pub fn add_context(&mut self, context: LevelContext) -> ContextId {
         self.contexts.push(context);
         ContextId::new(crate::count(self.contexts.len()).saturating_sub(1))
+    }
+
+    /// How many level contexts the signature holds.
+    pub fn context_count(&self) -> u32 {
+        crate::count(self.contexts.len())
     }
 
     /// The level context `id` names.
@@ -2379,6 +2399,7 @@ impl Signature {
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
             && self.contexts.get(..earlier.contexts.len()) == Some(earlier.contexts.as_slice())
+            && (earlier.lowest.is_none() || self.lowest == earlier.lowest)
             && same_keys_below(&self.statics, &earlier.statics, old_global)
             && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
             && same_keys_below(&self.devices, &earlier.devices, old_global)

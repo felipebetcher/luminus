@@ -159,6 +159,48 @@ pub struct Elaboration<'s, 'r> {
     /// The forward declarations that turned out actions at their definition
     /// while a definition elaborated in between mentions them.
     late_actions: BTreeSet<ItemRef>,
+    /// The blocks of the module being elaborated (`lang.md` 1.4).
+    blocks: Blocks,
+}
+
+/// The blocks of one module (`lang.md` 1.4) as its statements are
+/// elaborated: a block of more than one statement is closed at its last,
+/// over the window its first opened.
+#[derive(Default)]
+struct Blocks {
+    /// For each block of more than one statement, by its first item: the
+    /// statement it begins at and the one it ends at, by their places.
+    spans: BTreeMap<u32, (u32, u32)>,
+    /// The blocks begun and not closed yet, by their first item, with what
+    /// their statements made so far.
+    open: BTreeMap<u32, crate::generalize::Block>,
+    /// The place of the statement being elaborated.
+    at: u32,
+}
+
+impl Blocks {
+    /// The blocks of `items`, the items of a module whose statements are
+    /// `stmts`, in order.
+    fn of(items: &[crate::items::Item], stmts: &[StmtId]) -> Blocks {
+        let place: BTreeMap<StmtId, u32> = stmts
+            .iter()
+            .enumerate()
+            .map(|(at, stmt)| (*stmt, u32::try_from(at).unwrap_or(u32::MAX)))
+            .collect();
+        let mut spans: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+        for item in items {
+            let first = item.in_scope_after;
+            let last = place.get(&item.definition).copied().unwrap_or(first);
+            let span = spans.entry(item.block).or_insert((first, last));
+            *span = (span.0.min(first), span.1.max(last));
+        }
+        spans.retain(|_, (first, last)| first != last);
+        Blocks {
+            spans,
+            open: BTreeMap::new(),
+            at: 0,
+        }
+    }
 }
 
 impl<'s> Elaboration<'s, 'static> {
@@ -179,6 +221,7 @@ impl<'s> Elaboration<'s, 'static> {
             rewinds: 0,
             given_actions: BTreeSet::new(),
             late_actions: BTreeSet::new(),
+            blocks: Blocks::default(),
         }
     }
 }
@@ -206,6 +249,7 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             rewinds: self.rewinds,
             given_actions: self.given_actions,
             late_actions: self.late_actions,
+            blocks: self.blocks,
         }
     }
 
@@ -468,8 +512,13 @@ fn elaborate_once<'s>(
         rewinds: 0,
         given_actions,
         late_actions: BTreeSet::new(),
+        blocks: Blocks::default(),
     };
     prepare(&mut run.ctx);
+    // The lowest level is made first, so that every context and the kernel
+    // read it as one (`lang.md` 1.4).
+    let lowest = run.ctx.levels_mut().bottom();
+    run.ctx.cx_mut().signature_mut().set_lowest(lowest);
     // A run that reports its holes says what each hole is, which only
     // deciding it says: it takes nothing.
     if let Some(cache) = cache
@@ -528,9 +577,11 @@ fn module_items<'s>(
         None => return,
     };
     let stmts = run.ctx.stmt_list(top);
+    run.blocks = Blocks::of(run.ctx.session().items(module), &stmts);
     for (at, stmt) in stmts.into_iter().enumerate() {
         let at = u32::try_from(at).unwrap_or(u32::MAX);
         run.ctx.set_statement(at);
+        run.blocks.at = at;
         let Some(item) = item_of(run.ctx.session(), module, stmt) else {
             // A statement that phase 1 refused is no item, and it was
             // reported already.
@@ -540,12 +591,39 @@ fn module_items<'s>(
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             let defined = run.definitions.len();
+            // A block of more than one statement opens its window at its
+            // first; its statements are kept with it, not whole.
+            let span = block_span(run, item);
+            if let Some((block, (first, _))) = span
+                && first == at
+            {
+                let block_record = crate::generalize::Block {
+                    window: crate::generalize::Window::open(&run.ctx),
+                    globals: Vec::new(),
+                    formers: Vec::new(),
+                };
+                run.blocks.open.insert(block, block_record);
+            }
+            let made_from = made_counts(&run.ctx);
             // A statement an earlier run kept whole, whose reads read the
             // same, is made again from what it left.
             let definition = statement_definition(&mut run.ctx, item, stmt);
-            let taken = crate::cache::take_whole(run, definition);
+            let taken = span.is_none() && crate::cache::take_whole(run, definition);
             if !taken {
                 item_statement(run, item, stmt);
+            }
+            match span {
+                Some((block, (_, last))) if last == at => {
+                    run.blocks.open.remove(&block);
+                }
+                Some((block, _)) => {
+                    let (globals, formers) = made_since(&run.ctx, item, made_from);
+                    if let Some(open) = run.blocks.open.get_mut(&block) {
+                        open.globals.extend(globals);
+                        open.formers.extend(formers);
+                    }
+                }
+                None => {}
             }
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
@@ -560,6 +638,43 @@ fn module_items<'s>(
             left(run, &so_far, false);
         });
     }
+}
+
+/// The block of `item` and its span, where it is a block of more than one
+/// statement.
+fn block_span(run: &Elaboration<'_, '_>, item: ItemRef) -> Option<(u32, (u32, u32))> {
+    let block = run
+        .ctx
+        .session()
+        .items(item.module)
+        .get(item.index as usize)?
+        .block;
+    run.blocks.spans.get(&block).map(|span| (block, *span))
+}
+
+/// How many globals and formers the run made so far.
+fn made_counts(ctx: &Ctx<'_, '_>) -> (u32, u32) {
+    let signature = ctx.cx().signature();
+    (signature.global_count(), signature.type_con_count())
+}
+
+/// The globals and the formers made since `from`, as [`made_counts`] gave
+/// it, by the statement of `item`: each former with the global it is the
+/// `type` of, where it is the `type` of `item`.
+fn made_since(
+    ctx: &Ctx<'_, '_>,
+    item: ItemRef,
+    (globals, formers): (u32, u32),
+) -> (Vec<GlobalId>, Vec<(TypeConId, Option<GlobalId>)>) {
+    let (globals_now, formers_now) = made_counts(ctx);
+    let named = ctx.type_of_item(item);
+    let global = ctx.global_of_item(item);
+    let made_globals = (globals..globals_now).map(GlobalId::new).collect();
+    let made_formers = (formers..formers_now)
+        .map(TypeConId::new)
+        .map(|id| (id, global.filter(|_| named == Some(id))))
+        .collect();
+    (made_globals, made_formers)
 }
 
 /// Runs `work` on the run in a region of its own: every value it makes is
@@ -922,6 +1037,7 @@ fn attempts_short<'r>(
         let first_term = run.ctx.cx().store().term_count();
         run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
+        let made_from = made_counts(&run.ctx);
         let outcome = once(run, attempt);
         // The fuels an entry gave were not those of a body that holds: the
         // attempts start again from the fuels given, as with no entry.
@@ -950,10 +1066,38 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
-        // The global a statement made keeps the scheme of its levels
-        // (`lang.md` 1.4).
+        // The globals of a block share the context of its levels, read
+        // when its last statement ends (`lang.md` 1.4).
         if wanted.is_empty() && outcome.is_ok() {
-            crate::generalize::close(&mut run.ctx, attempt.item, window)?;
+            let (globals, formers) = made_since(&run.ctx, attempt.item, made_from);
+            let block = match block_span(run, attempt.item) {
+                Some((block, (_, last))) if last == run.blocks.at => {
+                    Some(match run.blocks.open.get(&block) {
+                        Some(open) => crate::generalize::Block {
+                            window: open.window,
+                            globals: open.globals.iter().copied().chain(globals).collect(),
+                            formers: open.formers.iter().copied().chain(formers).collect(),
+                        },
+                        // A block whose first statement made no item closes
+                        // over its last alone.
+                        None => crate::generalize::Block {
+                            window,
+                            globals,
+                            formers,
+                        },
+                    })
+                }
+                // A statement of a block that ends later is closed with it.
+                Some(_) => None,
+                None => Some(crate::generalize::Block {
+                    window,
+                    globals,
+                    formers,
+                }),
+            };
+            if let Some(block) = block {
+                crate::generalize::close(&mut run.ctx, &block)?;
+            }
         }
         if wanted.is_empty() {
             let again =

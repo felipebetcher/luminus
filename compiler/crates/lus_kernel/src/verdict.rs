@@ -19,17 +19,16 @@
 //!   (`lus_term::read_set::capture`), and a check that reads the answer
 //!   notes those reads again, so a check that keeps its verdict notes what
 //!   another check found for it.
-//! - What later checks read: the constraints between universe levels, which
-//!   the end of the check reads whole (`lang.md` 1.4), and the calls with
-//!   keys of each global typed, which the walk of the orders of a later
-//!   global reads (`lang.md` 4.10). The constraints are in the [`Left`], by
-//!   the levels of the core they name and by the nodes the check made. The
-//!   calls with keys hold values, which no record holds, so they are made
-//!   again from the terms: a global taken is not typed, and the walk that
-//!   reaches it types it then, as it types a global the run was not given.
-//!   A check that read the calls of a global an earlier check had typed
-//!   depends on that global, and its verdict holds only where that global
-//!   was itself taken.
+//! - What later checks read: the calls with keys of each global typed,
+//!   which the walk of the orders of a later global reads (`lang.md` 4.10).
+//!   They hold values, which no record holds, so they are made again from
+//!   the terms: a global taken is not typed, and the walk that reaches it
+//!   types it then, as it types a global the run was not given. A check
+//!   that read the calls of a global an earlier check had typed depends on
+//!   that global, and its verdict holds only where that global was itself
+//!   taken. The levels a check needs are checked against the context of
+//!   its block, which no other check reads (`docs/compiler.md` 3.5), so
+//!   a verdict holds none.
 //!
 //! What typing learned in the branches of a global, the tracked functions
 //! it met, its bindings in code and whether it calls through a function
@@ -41,21 +40,17 @@
 //! is `main` (`lang.md` 4.2), and each answer of the checker about a
 //! constructor or a type former the check read, which no read of the record
 //! checks, so the kernel checks it again when it is offered. What the
-//! checker says of a global is a read of its own, checked with the others. The places of the
-//! terms that asked for each constraint are not kept: a place is read only
-//! by a refusal, and a run that refuses is checked again with no verdict
-//! taken ([`crate::check_program_offered`]).
+//! checker says of a global is a read of its own, checked with the others.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
-use lus_term::ids::{CtorId, GlobalId, LevelId, Origin, Relocate, TypeConId};
+use lus_term::ids::{CtorId, GlobalId, Relocate, TypeConId};
 use lus_term::read_set::{self, Packed, Read};
 use lus_term::store::Terms;
 
 use crate::ending::Cycles;
-use crate::level::{Constraint, Graph, Level};
 use crate::{Kernel, Refusal};
 
 /// A verdict an earlier run kept, offered for globals of this run.
@@ -105,61 +100,6 @@ struct Member {
     /// Whether it was `main` (`lang.md` 4.2): only `main` may start with
     /// the `Mask` of the first thread.
     main: bool,
-    /// The constraints its typing recorded, in order.
-    typing: Vec<Step>,
-    /// The constraints the rest of its check recorded, in order.
-    rest: Vec<Step>,
-}
-
-/// One constraint between two levels.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Step {
-    /// The level below.
-    lower: Node,
-    /// The level above.
-    upper: Node,
-    /// How many levels `upper` is at least above `lower`.
-    steps: u32,
-    /// The global whose check asked for it.
-    global: GlobalId,
-}
-
-/// A node of the level graph, as a verdict names it, in one word: the index
-/// of a level of the core, or with [`OWN`] set, the order of a node the
-/// check made.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-struct Node(u32);
-
-/// The bit of a [`Node`] the check made.
-const OWN: u32 = 1 << 31;
-
-/// What a [`Node`] stands for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum NodeIs {
-    /// The node of a level of the core, the same at every use.
-    Core(LevelId),
-    /// A node the check made for itself, by the order it was made in.
-    Own(u32),
-}
-
-impl Node {
-    /// The node of a level of the core; `None` past the levels a word holds.
-    fn core(id: LevelId) -> Option<Node> {
-        (id.index() < OWN).then_some(Node(id.index()))
-    }
-
-    /// The node the check made in the order `at`; `None` past the nodes a
-    /// word holds.
-    fn own(at: u32) -> Option<Node> {
-        (at < OWN).then_some(Node(at | OWN))
-    }
-
-    fn is(self) -> NodeIs {
-        match self.0 & OWN {
-            0 => NodeIs::Core(LevelId::new(self.0)),
-            _ => NodeIs::Own(self.0 & !OWN),
-        }
-    }
 }
 
 /// One answer of the checker a check read.
@@ -182,19 +122,7 @@ lus_image::image_struct!(Left {
     depends,
     answers
 });
-lus_image::image_struct!(Member {
-    global,
-    main,
-    typing,
-    rest
-});
-lus_image::image_struct!(Step {
-    lower,
-    upper,
-    steps,
-    global
-});
-lus_image::image_tuple!(Node(0: word));
+lus_image::image_struct!(Member { global, main });
 lus_image::image_enum!(Answer {
     0 = Ctor { id, fields },
     1 = Former { id, params },
@@ -218,8 +146,6 @@ impl Left {
             members.push(Member {
                 global: map.global(member.global)?,
                 main: member.main,
-                typing: relocate_steps(&member.typing, map)?,
-                rest: relocate_steps(&member.rest, map)?,
             });
         }
         let mut depends = Vec::with_capacity(self.depends.len());
@@ -307,34 +233,6 @@ impl Left {
 }
 
 /// The steps with each id moved through `map`.
-fn relocate_steps(steps: &[Step], map: &mut dyn Relocate) -> Option<Vec<Step>> {
-    let mut moved = Vec::with_capacity(steps.len());
-    for step in steps {
-        moved.push(Step {
-            lower: relocate_node(step.lower, map)?,
-            upper: relocate_node(step.upper, map)?,
-            steps: step.steps,
-            global: map.global(step.global)?,
-        });
-    }
-    Some(moved)
-}
-
-/// The node with its level of the core moved through `map`. A node the
-/// check made is named by its order, which does not move.
-fn relocate_node(node: Node, map: &mut dyn Relocate) -> Option<Node> {
-    match node.is() {
-        NodeIs::Core(id) => Node::core(map.level(id)?),
-        NodeIs::Own(_) => Some(node),
-    }
-}
-
-/// The answers of the checker that `reads` read, as `info` gives them: for a
-/// constructor, its fields only code that runs calls; for a type former, its
-/// positive parameters. A read of a constructor or a former of the signature
-/// is counted too, which only asks more of a later run. A read of what the
-/// checker says of a global is not here: the record of the verdict holds it
-/// as a read, and checks it with the others.
 fn answers_of(info: &CheckInfo, reads: &Packed) -> Vec<Answer> {
     reads
         .iter()
@@ -358,11 +256,6 @@ fn answers_of(info: &CheckInfo, reads: &Packed) -> Vec<Answer> {
 pub(crate) struct Run {
     /// What it read, each once, in order.
     reads: Packed,
-    /// The nodes of the level graph it made: from the first to before the
-    /// second.
-    nodes: (u32, u32),
-    /// The constraints it recorded: from the first to before the second.
-    constraints: (usize, usize),
     /// The globals whose calls with keys it read where an earlier check
     /// had typed them.
     depends: BTreeSet<GlobalId>,
@@ -399,76 +292,27 @@ pub(crate) fn traced<'a, S: Terms, T>(
     kernel.start_global();
     kernel.depends.clear();
     kernel.typed_here.clear();
-    let (nodes, constraints) = kernel.levels.mark();
     read_set::start();
     let answer = check(kernel);
     let reads = Packed::new(read_set::finish());
-    let (nodes_end, constraints_end) = kernel.levels.mark();
     let run = Run {
         reads,
-        nodes: (nodes, nodes_end),
-        constraints: (constraints, constraints_end),
         depends: std::mem::take(&mut kernel.depends),
         typed_here: std::mem::take(&mut kernel.typed_here),
     };
     (answer, run)
 }
 
-/// A verdict taken in place of a check, and the nodes of the level graph
-/// made for it so far.
+/// A verdict taken in place of a check.
 pub(crate) struct Taking {
     /// What its check left, in the ids of this run.
     left: Left,
-    /// The node made for each node its check made, by order.
-    own: BTreeMap<u32, Level>,
 }
 
 impl Taking {
     /// The globals it is for.
     pub(crate) fn globals(&self) -> Vec<GlobalId> {
         self.left.globals()
-    }
-
-    /// Puts back what the typing of the member `id` left, at the place its
-    /// typing has among the globals of the module.
-    ///
-    /// # Cost
-    ///
-    /// A scan of the members, then one constraint for each the typing left.
-    pub(crate) fn typed(&mut self, graph: &mut Graph, id: GlobalId) {
-        if let Some(member) = self.left.members.iter().find(|member| member.global == id) {
-            replay(graph, &member.typing, &mut self.own);
-        }
-    }
-
-    /// Puts back what the rest of the check of the member `id` left.
-    ///
-    /// # Cost
-    ///
-    /// As [`Taking::typed`].
-    pub(crate) fn rested(&mut self, graph: &mut Graph, id: GlobalId) {
-        if let Some(member) = self.left.members.iter().find(|member| member.global == id) {
-            replay(graph, &member.rest, &mut self.own);
-        }
-    }
-}
-
-/// Records `steps` in `graph`, each node of the check a node of its own made
-/// at its first use. The constraints stand at no place: only a refusal
-/// reads one, and a refusal is found again with no verdict taken.
-fn replay(graph: &mut Graph, steps: &[Step], own: &mut BTreeMap<u32, Level>) {
-    for step in steps {
-        let lower = node_in(graph, step.lower, own);
-        let upper = node_in(graph, step.upper, own);
-        graph.steps(lower, upper, step.steps, step.global, Origin::CHECKER);
-    }
-}
-
-/// The node of the graph `node` stands for.
-fn node_in(graph: &mut Graph, node: Node, own: &mut BTreeMap<u32, Level>) -> Level {
-    match node.is() {
-        NodeIs::Core(id) => graph.of_core(id),
-        NodeIs::Own(at) => *own.entry(at).or_insert_with(|| graph.fresh()),
     }
 }
 
@@ -550,26 +394,16 @@ pub(crate) fn choose<S: Terms>(
             break;
         }
     }
-    chosen
-        .into_iter()
-        .map(|left| Taking {
-            left,
-            own: BTreeMap::new(),
-        })
-        .collect()
+    chosen.into_iter().map(|left| Taking { left }).collect()
 }
 
 /// What was checked and accepted in one module: one for each cycle of
 /// `cycles`, or global in no cycle, whose members were all checked here, in
-/// both parts, and none refused, in the order of `globals`. A cycle whose
-/// check made a constraint on a node that neither its check made nor a level
-/// of the core names is not kept: it read a level another check made.
+/// both parts, and none refused, in the order of `globals`.
 ///
 /// # Cost
 ///
-/// One map of the nodes of the levels of the core, then for each cycle the
-/// constraints its check recorded, each node looked up among the parts of
-/// the check, and the union of what its parts read.
+/// For each cycle, the union of what its parts read.
 ///
 /// # Called by
 ///
@@ -581,7 +415,6 @@ pub(crate) fn accepted<S: Terms>(
     refusals: &[Refusal],
     runs: &BTreeMap<GlobalId, Runs>,
 ) -> Vec<Accepted> {
-    let core = kernel.levels.core_nodes();
     let mut seen: BTreeSet<GlobalId> = BTreeSet::new();
     let mut found = Vec::new();
     for &id in globals {
@@ -593,7 +426,7 @@ pub(crate) fn accepted<S: Terms>(
             cycle => cycle.to_vec(),
         };
         seen.extend(unit.iter().copied());
-        if let Some(accepted) = accept(kernel, &core, &unit, refusals, runs) {
+        if let Some(accepted) = accept(kernel, &unit, refusals, runs) {
             found.push(accepted);
         }
     }
@@ -603,7 +436,6 @@ pub(crate) fn accepted<S: Terms>(
 /// What one cycle, `unit`, left and read, when it can be kept.
 fn accept<S: Terms>(
     kernel: &Kernel<'_, S>,
-    core: &BTreeMap<Level, LevelId>,
     unit: &[GlobalId],
     refusals: &[Refusal],
     runs: &BTreeMap<GlobalId, Runs>,
@@ -619,11 +451,6 @@ fn accept<S: Terms>(
         let runs = runs.get(id)?;
         parts.push((*id, runs.typing.as_ref()?, runs.rest.as_ref()?));
     }
-    let made: Vec<(u32, u32)> = parts
-        .iter()
-        .flat_map(|(_, typing, rest)| [typing.nodes, rest.nodes])
-        .collect();
-    let constraints = kernel.levels.constraints();
     let mut members = Vec::with_capacity(parts.len());
     let mut depends: BTreeSet<GlobalId> = BTreeSet::new();
     let mut typed_here: BTreeSet<GlobalId> = BTreeSet::new();
@@ -631,8 +458,6 @@ fn accept<S: Terms>(
         members.push(Member {
             global: *id,
             main: kernel.is_main(*id),
-            typing: steps_of(constraints, typing, core, &made)?,
-            rest: steps_of(constraints, rest, core, &made)?,
         });
         for run in [*typing, *rest] {
             depends.extend(run.depends.iter().copied());
@@ -660,49 +485,12 @@ fn accept<S: Terms>(
     })
 }
 
-/// The constraints `run` recorded, each node named as a verdict names it;
-/// `None` when one names a node neither a level of the core nor made in one
-/// of the parts `made`.
-fn steps_of(
-    constraints: &[Constraint],
-    run: &Run,
-    core: &BTreeMap<Level, LevelId>,
-    made: &[(u32, u32)],
-) -> Option<Vec<Step>> {
-    let recorded = constraints.get(run.constraints.0..run.constraints.1)?;
-    let mut steps = Vec::with_capacity(recorded.len());
-    for constraint in recorded {
-        steps.push(Step {
-            lower: node_of(constraint.lower, core, made)?,
-            upper: node_of(constraint.upper, core, made)?,
-            steps: constraint.steps,
-            global: constraint.global,
-        });
-    }
-    Some(steps)
-}
-
-/// The node `level` as a verdict names it: by its level of the core, or by
-/// its order among the nodes made in the parts `made`, taken in turn.
-fn node_of(level: Level, core: &BTreeMap<Level, LevelId>, made: &[(u32, u32)]) -> Option<Node> {
-    if let Some(id) = core.get(&level) {
-        return Node::core(*id);
-    }
-    let mut before = 0u32;
-    for &(start, end) in made {
-        if (start..end).contains(&level.0) {
-            return Node::own(before.saturating_add(level.0 - start));
-        }
-        before = before.saturating_add(end.saturating_sub(start));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use lus_core::testing::Same;
 
     use super::*;
+    use lus_term::ids::{LevelId, Origin};
 
     /// A map that moves every id but the global it keeps out.
     struct Without(GlobalId);
@@ -743,9 +531,8 @@ mod tests {
         }
     }
 
-    /// A share of every kind: two members, constraints on levels of the
-    /// core and of the check's own, a dependency, and an answer of each
-    /// kind.
+    /// A share of every kind: two members, a dependency, and an answer of
+    /// each kind.
     fn sample() -> Left {
         let (one, two) = (GlobalId::new(1), GlobalId::new(2));
         Left {
@@ -753,24 +540,10 @@ mod tests {
                 Member {
                     global: one,
                     main: false,
-                    typing: vec![Step {
-                        lower: Node(0),
-                        upper: Node(OWN),
-                        steps: 1,
-                        global: one,
-                    }],
-                    rest: Vec::new(),
                 },
                 Member {
                     global: two,
                     main: true,
-                    typing: Vec::new(),
-                    rest: vec![Step {
-                        lower: Node(OWN),
-                        upper: Node(OWN | 1),
-                        steps: 0,
-                        global: two,
-                    }],
                 },
             ],
             depends: vec![GlobalId::new(0)],
@@ -810,14 +583,12 @@ mod tests {
     }
 
     #[test]
-    fn every_id_moves_and_the_check_s_own_nodes_stay() {
+    fn every_id_moves() {
         let moved = sample()
             .relocate(&mut Without(GlobalId::new(99)))
             .expect("every id moves");
         assert_eq!(moved.globals(), vec![GlobalId::new(11), GlobalId::new(12)]);
         assert_eq!(moved.depends, vec![GlobalId::new(10)]);
-        assert_eq!(moved.members[0].typing[0].lower, Node(10));
-        assert_eq!(moved.members[1].rest[0].upper, Node(OWN | 1));
         assert_eq!(
             moved.answers[0],
             Answer::Ctor {
@@ -882,8 +653,6 @@ mod tests {
                 .map(|global| Member {
                     global: *global,
                     main: false,
-                    typing: Vec::new(),
-                    rest: Vec::new(),
                 })
                 .collect(),
             depends: depends.to_vec(),
@@ -1009,32 +778,5 @@ mod tests {
         let mut left = left_of(&[g[0]], &[], Vec::new());
         left.members[0].main = true;
         assert!(chosen(&program, &g, &[], &[left]).is_empty());
-    }
-
-    #[test]
-    fn a_node_is_named_by_the_part_of_the_check_that_made_it() {
-        let core: BTreeMap<Level, LevelId> = [(Level(3), LevelId::new(7))].into_iter().collect();
-        let made = [(2, 5), (9, 11)];
-        assert_eq!(node_of(Level(3), &core, &made), Node::core(LevelId::new(7)));
-        assert_eq!(node_of(Level(2), &core, &made), Some(Node(OWN)));
-        assert_eq!(node_of(Level(10), &core, &made), Node::own(4));
-        // Made by another check.
-        assert_eq!(node_of(Level(6), &core, &made), None);
-    }
-
-    #[test]
-    fn a_share_put_back_makes_its_own_nodes_once() {
-        let mut graph = Graph::new();
-        let mut own = BTreeMap::new();
-        let left = sample();
-        replay(&mut graph, &left.members[0].typing, &mut own);
-        replay(&mut graph, &left.members[1].rest, &mut own);
-        let constraints = graph.constraints();
-        assert_eq!(constraints.len(), 2);
-        // `Own(0)` is one node in both.
-        assert_eq!(constraints[0].upper, constraints[1].lower);
-        assert_ne!(constraints[1].lower, constraints[1].upper);
-        assert!(constraints[0].steps == 1 && constraints[1].steps == 0);
-        assert!(constraints.iter().all(|c| c.origin == Origin::CHECKER));
     }
 }

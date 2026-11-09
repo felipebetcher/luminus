@@ -295,7 +295,10 @@ impl fmt::Display for Why {
                  found for"
             }
             Why::Universe => "the universe levels form a cycle",
-            Why::Instance => "the levels a mention writes are no instance of its global",
+            Why::Instance => {
+                "the levels a term names, or a constraint its check needs between them, are not \
+                 those the level context of its block declares"
+            }
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
@@ -1122,28 +1125,14 @@ impl Checking {
         let mut runs: BTreeMap<GlobalId, verdict::Runs> = BTreeMap::new();
         let refusals = &mut self.refusals;
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
-        level::note_names(&mut kernel, globals);
-        let typing_order = level::typing_order(&kernel, globals);
+        kernel.levels.read_contexts(signature);
         // Typing comes first for every global: the rules of recursion of a
         // cycle read what typing learned in the branches of every member of
         // it.
-        for &id in &typing_order {
-            if let Some(&at) = taken_at.get(&id) {
-                if let Some(take) = taking.get_mut(at) {
-                    // The scheme is read off the constraints the typing
-                    // left, as off a typing run now.
-                    let first = kernel.levels.constraints().len();
-                    let made = kernel.levels.nodes();
-                    take.typed(&mut kernel.levels, id);
-                    level::note_scheme(&mut kernel, id, first, made);
-                }
+        for &id in globals {
+            if taken_at.contains_key(&id) || refused(refusals, id) {
                 continue;
             }
-            if refused(refusals, id) {
-                continue;
-            }
-            let first = kernel.levels.constraints().len();
-            let made = kernel.levels.nodes();
             let checked = if keeping {
                 let (checked, run) = verdict::traced(&mut kernel, |kernel| check_types(kernel, id));
                 runs.entry(id).or_default().typing = Some(run);
@@ -1152,10 +1141,7 @@ impl Checking {
                 check_types(&mut kernel, id)
             };
             match checked {
-                Ok(()) => {
-                    level::pin_content(&mut kernel, id);
-                    level::note_scheme(&mut kernel, id, first, made);
-                }
+                Ok(()) => level::pin_content(&mut kernel, id),
                 Err(refusal) => refusals.push(refusal),
             }
         }
@@ -1164,22 +1150,23 @@ impl Checking {
             None => cycles_of(&kernel, globals, refusals),
         };
         for &id in globals {
-            if let Some(&at) = taken_at.get(&id) {
-                if let Some(take) = taking.get_mut(at) {
-                    take.rested(&mut kernel.levels, id);
-                }
+            if taken_at.contains_key(&id) {
                 continue;
             }
             if refused(refusals, id) {
                 continue;
             }
             let checked = if keeping {
-                let (checked, run) =
-                    verdict::traced(&mut kernel, |kernel| check_rest(kernel, &cycles, id));
+                let (checked, run) = verdict::traced(&mut kernel, |kernel| {
+                    check_rest(kernel, &cycles, id).and_then(|()| level::check_global(kernel, id))
+                });
                 runs.entry(id).or_default().rest = Some(run);
                 checked
             } else {
+                // The levels its check needed are those the context of its
+                // block declares (`docs/compiler.md` 3.5).
                 check_rest(&mut kernel, &cycles, id)
+                    .and_then(|()| level::check_global(&mut kernel, id))
             };
             if let Err(refusal) = checked {
                 refusals.push(refusal);
@@ -1191,6 +1178,7 @@ impl Checking {
         }
         self.taken.extend(taken_at.keys().copied());
         self.globals.extend_from_slice(globals);
+        kernel.levels.end_module();
         self.kept = Some(kernel.keep());
     }
 
@@ -1239,7 +1227,8 @@ impl Checking {
             }
         }
         kernel.cache.clear();
-        if let Err(refusal) = level::check_levels(&kernel)
+        if let Some(&last) = globals.last()
+            && let Err(refusal) = level::check_program(&mut kernel, last)
             && !refused(&refusals, refusal.global)
         {
             refusals.push(refusal);

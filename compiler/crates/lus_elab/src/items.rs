@@ -60,6 +60,11 @@ pub struct Item {
     /// (`lang.md` 2.2). A call inside the cycle asks the checker for a
     /// default it leaves out (2.3).
     pub cycle: Option<u32>,
+    /// The block the item is in (`lang.md` 1.4), by the index of its first
+    /// item: the items whose levels are generalized together, over one
+    /// level context. An item with no forward declaration that no earlier
+    /// definition mentions ahead of it is a block of its own.
+    pub block: u32,
 }
 
 /// One item of one module, which is what a lookup gives back.
@@ -134,6 +139,73 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
     }
     for (item, cycle) in items.iter_mut().zip(cycle_of) {
         item.cycle = cycle;
+    }
+}
+
+/// Gives every item the index of the first item of its block (`lang.md`
+/// 1.4). A definition that mentions an item declared ahead whose own
+/// definition comes later stands at levels that item's block names before
+/// they are generalized, so the two are one block. That covers each cycle
+/// of forward declarations, and each statement between a declaration and
+/// its definition that mentions the declared name, directly or through
+/// another such statement. Mentions are read off the text, as the cycles
+/// are, so a block is never smaller than it must be.
+///
+/// # Cost
+///
+/// One walk of the names of each definition, and a union for each mention
+/// of a name defined later, with path halving.
+fn blocks(ast: &Ast, items: &mut [Item]) {
+    let place: BTreeMap<StmtId, usize> = ast
+        .stmt_list(ast.top)
+        .iter()
+        .enumerate()
+        .map(|(at, stmt)| (*stmt, at))
+        .collect();
+    let defined_at = |item: &Item| place.get(&item.definition).copied().unwrap_or(usize::MAX);
+    let by_name: BTreeMap<Symbol, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| (item.name.sym, at))
+        .collect();
+    let mut parent: Vec<usize> = (0..items.len()).collect();
+    let root = |parent: &mut Vec<usize>, mut at: usize| {
+        while let Some(&up) = parent.get(at)
+            && up != at
+        {
+            let above = parent.get(up).copied().unwrap_or(up);
+            if let Some(slot) = parent.get_mut(at) {
+                *slot = above;
+            }
+            at = above;
+        }
+        at
+    };
+    for (at, item) in items.iter().enumerate() {
+        let names = ast.bare_names(vec![NodeId::Stmt(item.definition)]);
+        for name in names {
+            let Some(&target) = by_name.get(&name.sym) else {
+                continue;
+            };
+            let Some(other) = items.get(target) else {
+                continue;
+            };
+            if other.declaration.is_none() || defined_at(other) <= defined_at(item) {
+                continue;
+            }
+            let (one, two) = (root(&mut parent, at), root(&mut parent, target));
+            // The smaller index stands for the block, so it is its first item.
+            let (low, high) = (one.min(two), one.max(two));
+            if let Some(slot) = parent.get_mut(high) {
+                *slot = low;
+            }
+        }
+    }
+    for at in 0..items.len() {
+        let first = root(&mut parent, at);
+        if let Some(item) = items.get_mut(at) {
+            item.block = u32::try_from(first).unwrap_or(u32::MAX);
+        }
     }
 }
 
@@ -608,6 +680,7 @@ impl<'a> Collector<'a> {
         }
         collector.declarations_with_no_definition();
         cycles(&me.ast, &mut collector.out.items);
+        blocks(&me.ast, &mut collector.out.items);
         let unmentioned = labels_never_mentioned(session, &me.ast, me.file);
         collector.out.diags.extend(unmentioned);
         let misfits = attributes_that_do_not_fit(session, &me.ast, me.file);
@@ -895,6 +968,7 @@ impl<'a> Collector<'a> {
                 definition: stmt,
                 in_scope_after: scope,
                 cycle: None,
+                block: 0,
             });
             self.set_state(name.sym, State::Taken);
             return;
@@ -932,6 +1006,7 @@ impl<'a> Collector<'a> {
             definition: stmt,
             in_scope_after: at,
             cycle: None,
+            block: 0,
         });
         self.slots.insert(
             name.sym,
