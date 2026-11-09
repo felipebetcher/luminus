@@ -47,7 +47,11 @@ impl Lowering<'_, '_> {
         origin: Origin,
         rec: u32,
     ) -> Result<Closed, LowerError> {
-        if env.is_empty() {
+        // A lambda that names no binder around it is the same wherever it
+        // is written, so its environment says nothing of it: a record of
+        // functions a constant gives, written back at each of its calls, is
+        // one term at every place.
+        if env.is_empty() || !self.names_outside(telescope, body, origin)? {
             if let Some(found) = self.closed_lambdas.get(&body) {
                 return Ok(found.clone());
             }
@@ -69,6 +73,37 @@ impl Lowering<'_, '_> {
         self.consts = outer_consts;
         self.local_selves = outer_selves;
         closed
+    }
+
+    /// Whether the lambda whose binders are `telescope` and whose body is
+    /// `body` names a binder around it: the type of a binder or the body
+    /// names a local past the binders of the lambda before it.
+    ///
+    /// # Cost
+    ///
+    /// One `lus_kernel::eval::loose` of the type of each binder and of the
+    /// body, each a walk of the term the first time in the run.
+    fn names_outside(
+        &mut self,
+        telescope: TelescopeId,
+        body: TermId,
+        origin: Origin,
+    ) -> Result<bool, LowerError> {
+        let types: Vec<TermId> = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect();
+        for (before, ty) in (0u32..).zip(&types) {
+            if lus_kernel::eval::loose(self.cx, *ty).at(origin)? > before {
+                return Ok(true);
+            }
+        }
+        let inside = u32::try_from(types.len()).unwrap_or(u32::MAX);
+        Ok(lus_kernel::eval::loose(self.cx, body).at(origin)? > inside)
     }
 
     /// The scope of the binders around the lambda whose body is `body`, as

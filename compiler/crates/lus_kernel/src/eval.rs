@@ -2714,6 +2714,21 @@ pub fn binder_type<S: Terms>(
     eval(kernel, &telescope.env.extend(earlier), binder.ty)
 }
 
+/// One past the highest de Bruijn index `term` names past its own binders:
+/// zero where it names no local of the scope it stands in.
+///
+/// # Cost
+///
+/// One [`facts`] of the term: a walk of it the first time in the run, and a
+/// lookup after.
+///
+/// # Called by
+///
+/// `lus_backend::lower::body::lambda::Lowering::names_outside`.
+pub fn loose<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<u32, Refusal> {
+    Ok(facts(kernel, term)?.loose)
+}
+
 /// What `term` names past its own binders, and whether it makes a
 /// closure, read off the term once for the run.
 fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
