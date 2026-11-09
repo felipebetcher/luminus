@@ -1048,7 +1048,7 @@ fn a_stuck_loop_or_a_decided_hole_is_one() {
     let fix = Value::Rigid(Head::Fix(FixId::new(0), Env::empty()), Spine::new());
     assert_eq!(ok(class_of(&cx, Locals::closed(), &fix)), Class4::One);
     let decided = ok(eval(&cx, &Env::empty(), hole));
-    assert!(matches!(decided, Value::Rigid(Head::Decided(_), _)));
+    assert!(matches!(decided, Value::Rigid(Head::Decided(..), _)));
     assert_eq!(ok(class_of(&cx, Locals::closed(), &decided)), Class4::One);
 }
 

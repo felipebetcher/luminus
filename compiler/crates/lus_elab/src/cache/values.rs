@@ -988,6 +988,7 @@ mod tests {
             mark: Some(mark),
             within: vec![(own, above, 1)],
             aliases: Vec::new(),
+            block: None,
         };
         let (one, named) = hashed(&scheme(inner.0));
         let (other, _) = hashed(&scheme(inner.1));
