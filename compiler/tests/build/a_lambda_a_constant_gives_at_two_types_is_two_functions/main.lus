@@ -1,0 +1,34 @@
+// A constant that holds a lambda is written back at each call, and the two
+// lambdas `same()` gives at `u8` and at `u64` are `function (x) { x }` both:
+// one body over binders of two types. Each is a function of its own, so the
+// word keeps its high bits (lang.md 2.15, 5). Every input is read from an
+// array in the frame, so no call is a closed computation.
+
+(Host, puts) = std.effects;
+
+Change = free type (T: free Type) {
+    Change(apply: function (x: T) -> T),
+};
+
+run = function (T: free Type = _, change: constant Change(T), x: T) -> T {
+    change.apply(x)
+};
+
+same = function (T: free Type = _) -> Change(T) {
+    .Change(apply = function (x) { x })
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    words: Array(u64, 1) = [4294967298];
+    bytes: Array(u8, 1) = [7];
+    small = run(change = same(), x = bytes[0]);
+    large = run(change = same(), x = words[0]);
+    match small == 7 {
+        .Yes { puts(text = "the byte is 7"); }
+        .No { puts(text = "the byte is wrong"); }
+    };
+    match large == 4294967298 {
+        .Yes { puts(text = "the word is 4294967298"); }
+        .No { puts(text = "the word is wrong"); }
+    };
+};

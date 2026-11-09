@@ -105,8 +105,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_kernel::class::Class4;
 use lus_term::check::CheckInfo;
 use lus_term::error::MAX_DEPTH;
-use lus_term::ids::TermId;
 use lus_term::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
+use lus_term::ids::{TelescopeId, TermId};
 use lus_term::integer::Width;
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
@@ -276,6 +276,7 @@ fn lower_walk<'r>(
         values: Vec::new(),
         consts: BTreeSet::new(),
         closed_lambdas: BTreeMap::new(),
+        closed_values: BTreeMap::new(),
         lambda_owners: None,
         sized: Vec::new(),
         roles: Roles::new(),
@@ -1231,11 +1232,13 @@ struct Lowering<'a, 'r> {
     consts: BTreeSet<u32>,
     /// The functions of lambdas that stand under no variable, as in the
     /// value of a top-level definition: one function for each, whoever
-    /// mentions it. A lambda written is found by its term, and a lambda a
-    /// value holds closed over nothing by its body.
+    /// mentions it, found by its term.
     closed_lambdas: BTreeMap<TermId, Closed>,
-    /// The definition each lambda is written in, by its body, once a value
-    /// holds a lambda closed over a binder.
+    /// The functions of lambdas a value holds that name no binder around
+    /// them, by their binders and their body: one function for each.
+    closed_values: BTreeMap<(TelescopeId, TermId), Closed>,
+    /// Where each lambda is written, once a value holds a lambda closed
+    /// over a binder.
     lambda_owners: Option<lambda::Owners>,
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.

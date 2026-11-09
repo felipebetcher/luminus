@@ -11,11 +11,12 @@
 //! term to read the value back into.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lus_kernel::eval::{binder_type, binders, eval, whnf};
 use lus_term::children::{Child, branch_fields, children};
 use lus_term::error::MAX_DEPTH;
-use lus_term::ids::{GlobalId, Origin, TelescopeId, TermId};
+use lus_term::ids::{GlobalId, IdMap, IdSet, Origin, TelescopeId, TermId};
 use lus_term::signature::GlobalKind;
 use lus_term::term::Term;
 
@@ -26,10 +27,26 @@ use super::super::leaves::Leaves;
 use super::Reads;
 use super::{Closed, Lowering, internal};
 
-/// The lambdas of the program by their body: the definition each is
-/// written in. Made the first time a value holds a lambda that is closed
-/// over a binder.
-pub(super) type Owners = BTreeMap<TermId, GlobalId>;
+/// A lambda as the store holds it: its binders and its body. The store
+/// gives each lambda the checker writes a node of its own and never shares
+/// one, and a closure carries the binders and the body of the node it was
+/// made from, so the two name that node.
+type Key = (TelescopeId, TermId);
+
+/// How many times each lambda stands in a term, at any depth.
+type Counts = BTreeMap<Key, u32>;
+
+/// Where each lambda of the program is written. Made the first time a
+/// value holds a lambda that is closed over a binder.
+pub(super) struct Owners {
+    /// The definition each lambda is written in, where it is written once
+    /// in the whole program; `None` for one that stands at more places.
+    owner: BTreeMap<Key, Option<GlobalId>>,
+    /// The lambdas each term holds, for a term that holds one. A term the
+    /// store shares is counted once and read here at each place that holds
+    /// it, so a lambda inside it counts once for each.
+    inside: IdMap<TermId, Rc<Counts>>,
+}
 
 /// One step of the walk from the body of a definition down to a lambda: a
 /// term and the child of it the walk goes into.
@@ -52,16 +69,16 @@ impl Lowering<'_, '_> {
         // functions a constant gives, written back at each of its calls, is
         // one term at every place.
         if env.is_empty() || !self.names_outside(telescope, body, origin)? {
-            if let Some(found) = self.closed_lambdas.get(&body) {
+            if let Some(found) = self.closed_values.get(&(telescope, body)) {
                 return Ok(found.clone());
             }
             // The body mentions its binders alone, so it is lowered at any
             // depth.
             let closed = self.closed_of(leaves, (telescope, body), None, ty, origin, rec)?;
-            self.closed_lambdas.insert(body, closed.clone());
+            self.closed_values.insert((telescope, body), closed.clone());
             return Ok(closed);
         }
-        let scope = self.lambda_scope(body, env, origin)?;
+        let scope = self.lambda_scope((telescope, body), env, origin)?;
         // The binders around the lambda are the whole scope while its body
         // is lowered: each is a key, closed, and none has leaves.
         let consts = (0..scope.depth().0).collect();
@@ -109,13 +126,8 @@ impl Lowering<'_, '_> {
     /// The scope of the binders around the lambda whose body is `body`, as
     /// the definition it is written in has them, each defined to its value
     /// in `env`.
-    fn lambda_scope(
-        &mut self,
-        body: TermId,
-        env: &Env,
-        origin: Origin,
-    ) -> Result<Scope, LowerError> {
-        let steps = self.steps_to(body, origin)?;
+    fn lambda_scope(&mut self, key: Key, env: &Env, origin: Origin) -> Result<Scope, LowerError> {
+        let steps = self.steps_to(key, origin)?;
         let values = env.values();
         // The term reads the binders it is written under and none before
         // them: the values of those are the last ones of the environment,
@@ -271,72 +283,74 @@ impl Lowering<'_, '_> {
         Ok(types)
     }
 
-    /// The steps from the body of the definition the lambda whose body is
-    /// `body` is written in, down to that lambda.
-    fn steps_to(&mut self, body: TermId, origin: Origin) -> Result<Vec<Step>, LowerError> {
+    /// The steps from the body of the definition the lambda `key` is
+    /// written in down to that lambda. Each step goes into the one child
+    /// that holds it, so nothing is searched. A lambda that names a binder
+    /// around it and stands at more than one place is refused: its places
+    /// may give its binders other types, and a closure does not say which
+    /// one made it.
+    fn steps_to(&mut self, key: Key, origin: Origin) -> Result<Vec<Step>, LowerError> {
         if self.lambda_owners.is_none() {
             self.lambda_owners = Some(self.owners(origin)?);
         }
-        let owner = self
+        let owners = self
             .lambda_owners
             .as_ref()
-            .and_then(|owners| owners.get(&body).copied())
-            .ok_or_else(|| internal(origin, "a lambda written in no definition"))?;
-        let root = self
+            .ok_or_else(|| internal(origin, "no table of the places of lambdas"))?;
+        let owner = match owners.owner.get(&key) {
+            Some(Some(owner)) => *owner,
+            Some(None) => {
+                return Err(internal(
+                    origin,
+                    "a lambda closed over a binder, written at more than one place",
+                ));
+            }
+            None => return Err(internal(origin, "a lambda written in no definition")),
+        };
+        let mut at = self
             .cx
             .signature()
             .global(owner)
             .and_then(|decl| decl.body())
             .ok_or_else(|| internal(origin, "a definition with no body"))?;
-        let mut steps = Vec::new();
-        if self.path_to(root, body, &mut steps, 0, origin)? {
-            Ok(steps)
-        } else {
-            Err(internal(origin, "a lambda its definition does not hold"))
-        }
-    }
-
-    /// True when `at` holds the lambda whose body is `body`, with the steps
-    /// down to that lambda pushed onto `steps`.
-    fn path_to(
-        &self,
-        at: TermId,
-        body: TermId,
-        steps: &mut Vec<Step>,
-        rec: u32,
-        origin: Origin,
-    ) -> Result<bool, LowerError> {
-        if rec >= MAX_DEPTH {
-            return Err(LowerError::TooDeep { origin });
-        }
         let store = self.cx.store();
-        let Some(term) = store.term(at) else {
-            return Ok(false);
-        };
-        if let Term::Lam(_, inner) = term
-            && inner == body
-        {
-            return Ok(true);
-        }
-        let list = children(store, self.cx.signature(), term)
-            .map_err(|error| core_error(origin, error))?;
-        for child in list.iter().filter(|child| !child.default) {
-            steps.push((at, *child));
-            if self.path_to(child.term, body, steps, rec.saturating_add(1), origin)? {
-                return Ok(true);
+        let mut steps = Vec::new();
+        for _ in 0..MAX_DEPTH {
+            let term = store
+                .term(at)
+                .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
+            if let Term::Lam(telescope, body) = term
+                && (telescope, body) == key
+            {
+                return Ok(steps);
             }
-            steps.pop();
+            let list = children(store, self.cx.signature(), term)
+                .map_err(|error| core_error(origin, error))?;
+            let next = list.iter().find(|child| {
+                !child.default
+                    && owners
+                        .inside
+                        .get(&child.term)
+                        .is_some_and(|counts| counts.contains_key(&key))
+            });
+            let Some(child) = next else {
+                return Err(internal(origin, "a lambda its definition does not hold"));
+            };
+            steps.push((at, *child));
+            at = child.term;
         }
-        Ok(false)
+        Err(LowerError::TooDeep { origin })
     }
 
-    /// The definition each lambda of the program is written in, by its body.
+    /// Where each lambda of the program is written: one walk of the body of
+    /// each definition, which reads a term the store shares once.
     fn owners(&self, origin: Origin) -> Result<Owners, LowerError> {
         let signature = self.cx.signature();
-        let store = self.cx.store();
-        let mut owners = Owners::new();
-        // A term is shared by the terms that hold it: it is read once.
-        let mut seen = std::collections::BTreeSet::new();
+        let mut owners = Owners {
+            owner: BTreeMap::new(),
+            inside: IdMap::default(),
+        };
+        let mut done = IdSet::default();
         for at in 0..signature.global_count() {
             let global = GlobalId::new(at);
             let Some(decl) = signature.global(global) else {
@@ -345,22 +359,66 @@ impl Lowering<'_, '_> {
             let (GlobalKind::Def, Some(root)) = (decl.kind, decl.body()) else {
                 continue;
             };
-            let mut stack = vec![root];
-            while let Some(at) = stack.pop() {
-                if !seen.insert(at) {
-                    continue;
-                }
-                let Some(term) = store.term(at) else {
-                    continue;
-                };
-                if let Term::Lam(_, inner) = term {
-                    owners.entry(inner).or_insert(global);
-                }
-                let list =
-                    children(store, signature, term).map_err(|error| core_error(origin, error))?;
-                stack.extend(list.iter().map(|child| child.term));
+            let Some(counts) = self.lambdas_in(root, &mut owners.inside, &mut done, 0, origin)?
+            else {
+                continue;
+            };
+            for (key, times) in counts.iter() {
+                owners
+                    .owner
+                    .entry(*key)
+                    .and_modify(|owner| *owner = None)
+                    .or_insert((*times == 1).then_some(global));
             }
         }
         Ok(owners)
+    }
+
+    /// The lambdas `at` holds, each with how many times it stands there;
+    /// `None` for a term that holds none. Each term is read once: `done`
+    /// holds those read, and `inside` what each that holds a lambda holds.
+    /// A default of a binder is passed over, as the steps down to a lambda
+    /// do.
+    fn lambdas_in(
+        &self,
+        at: TermId,
+        inside: &mut IdMap<TermId, Rc<Counts>>,
+        done: &mut IdSet<TermId>,
+        rec: u32,
+        origin: Origin,
+    ) -> Result<Option<Rc<Counts>>, LowerError> {
+        if !done.insert(at) {
+            return Ok(inside.get(&at).cloned());
+        }
+        if rec >= MAX_DEPTH {
+            return Err(LowerError::TooDeep { origin });
+        }
+        let store = self.cx.store();
+        let Some(term) = store.term(at) else {
+            return Ok(None);
+        };
+        let mut counts = Counts::new();
+        if let Term::Lam(telescope, body) = term {
+            counts.insert((telescope, body), 1);
+        }
+        let list = children(store, self.cx.signature(), term)
+            .map_err(|error| core_error(origin, error))?;
+        for child in list.iter().filter(|child| !child.default) {
+            let Some(held) =
+                self.lambdas_in(child.term, inside, done, rec.saturating_add(1), origin)?
+            else {
+                continue;
+            };
+            for (key, times) in held.iter() {
+                let count = counts.entry(*key).or_insert(0);
+                *count = count.saturating_add(*times);
+            }
+        }
+        if counts.is_empty() {
+            return Ok(None);
+        }
+        let counts = Rc::new(counts);
+        inside.insert(at, Rc::clone(&counts));
+        Ok(Some(counts))
     }
 }
