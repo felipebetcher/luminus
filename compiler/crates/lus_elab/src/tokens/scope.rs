@@ -647,8 +647,8 @@ fn spent<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) {
 /// of the scope.
 /// Each local is a lookup in what was kept of it, or one read of its record
 /// with `walk` when none holds, which forces the type of each field under it
-/// and compares each with the types above it on the path, so quadratic in the
-/// depth of a record; the read is kept with the local. Each candidate it keeps
+/// and looks each up among the types above it on the path, so linear in the
+/// records it reads; the read is kept with the local. Each candidate it keeps
 /// is cloned, and its use is looked up among the uses of its local, linear in
 /// them. A request pays this on each asking, so a call of `r` requests reads
 /// the scope `r` times, and what was kept makes each read after the first cost
@@ -878,7 +878,13 @@ fn read_under<'r>(
         former: Former::Other,
     };
     let mut found = Scan::default();
-    walk(ctx, node, held, &mut found, &mut Vec::new())?;
+    walk(
+        ctx,
+        node,
+        held,
+        &mut found,
+        &mut crate::path::Seen::default(),
+    )?;
     Ok(found)
 }
 

@@ -7617,12 +7617,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   compiler and not of the language. It reads the fields of records along a
   path as deep as they go. At a record of the same type as one the path
   went through, its fields say again what the earlier one's said: the path
-  stops there, and nothing is cut. At other indices it goes on, through at
-  most 64 records of one type former, since a type that holds itself at
-  indices that never come back would make the path endless: that is the
-  limit, and it bites where a field of the record it stopped at is of a
-  goal form, or is a record whose fields could be, at any depth. And it
-  reads no
+  stops there, and nothing is cut. At other indices it goes on, each record
+  charged to the work of the definition, and a fact of a type the path found
+  before is read once. A type that holds itself at indices that never come
+  back would make the path endless: the depth the checker goes to, and the
+  work of the definition, are the limit there. And it reads no
   value that computes deeper than the checker goes (LUS9002): the closure
   of 3.2 leaves such a value out, and the reading modulo evaluation
   (below) does not make such a call equal to a value. A limit never answers

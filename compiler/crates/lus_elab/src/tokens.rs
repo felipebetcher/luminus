@@ -2012,21 +2012,21 @@ fn everything<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> Elab<'r, Scan
 /// be.
 ///
 /// Every field is read, however deep. A field whose type is the type of a
-/// value above it on the path holds itself, and its fields would have no
-/// end: it is a candidate, and the walk does not go into it. Only a declared
-/// `type` can hold itself: a tuple type is what a term computes, and a term
-/// that computes a type ends, so its fields end too. A `Filled` of a closed
-/// array of `n` cells is a tuple `n` deep. A declared `type` met at other
-/// indices [`crate::path::MAX_SELF`] times on the path is not gone into
-/// either: indices that never come back would make the walk endless.
+/// record above it on the path holds itself, and its fields would say again
+/// what that record's fields said: it is a candidate, and the walk does not
+/// go into it. Only a declared `type` can hold itself: a tuple type is what a
+/// term computes, and a term that computes a type ends, so its fields end
+/// too. A `Filled` of a closed array of `n` cells is a tuple `n` deep. A
+/// `type` that holds itself at indices that never come back is read until
+/// the depth of the checker or the work of the definition is spent
+/// ([`crate::path::Seen`]), and the scan is then cut.
 ///
 /// # Cost
 ///
-/// One forcing of the type, and for a record one [`crate::path::fields_of`]
-/// and a walk of each field. A declared `type` is compared by conversion with
-/// each value above it on the path that is of the same former, at most
-/// [`crate::path::MAX_SELF`] of them; a tuple type is compared with none, so
-/// a chain of tuples `n` deep costs `n` steps and no conversion.
+/// One forcing of the type, and for a record one [`crate::path::Seen::enter`]
+/// (a quote of a declared type and a look-up, and one step of the work), one
+/// [`crate::path::fields_of`] and a walk of each field: linear in the
+/// records read.
 ///
 /// # Called by
 ///
@@ -2036,12 +2036,8 @@ fn walk<'r>(
     node: Candidate<'r>,
     held: Option<Held>,
     out: &mut Scan<'r>,
-    above: &mut Vec<Value<'r>>,
+    seen: &mut crate::path::Seen<'r>,
 ) -> Elab<'r, ()> {
-    if above.len() >= lus_term::error::MAX_DEPTH as usize {
-        out.cut = true;
-        return Ok(());
-    }
     let forced = ctx.force(&node.ty)?;
     let mut node = node;
     node.former = former_of(&forced);
@@ -2057,36 +2053,29 @@ fn walk<'r>(
         }
         return Ok(());
     };
-    if let Value::TypeCon(former, ..) = &forced {
-        let mut met = 0;
-        for one in above.iter() {
-            if !matches!(one, Value::TypeCon(other, ..) if other == former) {
-                continue;
-            }
-            met += 1;
-            if met >= crate::path::MAX_SELF || crate::call::converts_as_is(ctx, one, &forced)? {
-                out.cut = true;
-                return Ok(());
-            }
-        }
-    }
     let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
         return Ok(());
     };
-    above.push(forced);
-    let walked = fields_of_node(ctx, &node, held, (&binders, fields), out, above);
-    above.pop();
+    let key = match seen.enter(ctx, &forced)? {
+        crate::path::Entered::New(key) => key,
+        crate::path::Entered::Again | crate::path::Entered::Spent => {
+            out.cut = true;
+            return Ok(());
+        }
+    };
+    let walked = fields_of_node(ctx, &node, held, (&binders, fields), out, seen);
+    seen.leave(key);
     walked
 }
 
-/// The walk of each field of a record `node`, under `above`.
+/// The walk of each field of a record `node`, under the records `seen`.
 fn fields_of_node<'r>(
     ctx: &mut Ctx<'_, 'r>,
     node: &Candidate<'r>,
     held: Option<Held>,
     (binders, fields): (&[Binder], Vec<crate::path::Field<'r>>),
     out: &mut Scan<'r>,
-    above: &mut Vec<Value<'r>>,
+    seen: &mut crate::path::Seen<'r>,
 ) -> Elab<'r, ()> {
     for (binder, field) in binders.iter().zip(fields) {
         let inner = match held {
@@ -2105,7 +2094,7 @@ fn fields_of_node<'r>(
             used: None,
             former: Former::Other,
         };
-        walk(ctx, next, inner, out, above)?;
+        walk(ctx, next, inner, out, seen)?;
     }
     Ok(())
 }
