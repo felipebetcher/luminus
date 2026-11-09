@@ -1896,6 +1896,7 @@ impl NotesOut {
                 level(&out.mark)?,
                 lus_core::level::Marked {
                     global: GlobalId::new(id(&out.global)?),
+                    former: None,
                     levels,
                     written_by: match &out.written_by {
                         Some(global) => Some(GlobalId::new(id(global)?)),

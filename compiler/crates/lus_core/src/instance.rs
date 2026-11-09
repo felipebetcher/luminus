@@ -302,6 +302,24 @@ pub fn mention(
     global: Option<lus_term::ids::GlobalId>,
     origin: lus_term::ids::Origin,
 ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    mention_of(graph, scheme, (global, None), origin)
+}
+
+/// [`mention`] of the former `former` where it is given, whose context the
+/// mark reads, with `global` the global of its statement.
+///
+/// # Cost
+///
+/// As [`mention`].
+pub fn mention_of(
+    graph: &mut LevelGraph,
+    scheme: &LevelContext,
+    (global, former): (
+        Option<lus_term::ids::GlobalId>,
+        Option<lus_term::ids::TypeConId>,
+    ),
+    origin: lus_term::ids::Origin,
+) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
     let levels: BTreeMap<LevelId, LevelId> = scheme
         .levels
         .iter()
@@ -314,7 +332,7 @@ pub fn mention(
     if let (Some(mark), Some(global)) = (scheme.mark, global) {
         graph.note_mark(
             at(mark),
-            global,
+            (global, former),
             scheme.levels.iter().map(|&level| at(level)).collect(),
         );
     }

@@ -479,16 +479,21 @@ impl<'r> Walk<'_, 'r> {
     fn mention(&mut self, head: TermId) -> Result<Reading, CoreError> {
         let signature = self.cx.signature();
         let store = self.cx.store();
-        let (scheme, instance, owner) = match store.term(head) {
-            Some(Term::TypeCon(id, instance)) => {
-                (signature.former_context(id), instance, signature.former_global(id))
-            }
+        let (scheme, instance, owner, former) = match store.term(head) {
+            Some(Term::TypeCon(id, instance)) => (
+                signature.former_context(id),
+                instance,
+                signature.former_global(id),
+                Some(id),
+            ),
             Some(Term::Ctor(id, instance)) => {
                 let former = signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
                 let owner = signature.former_global(former);
-                (signature.former_context(former), instance, owner)
+                (signature.former_context(former), instance, owner, Some(former))
             }
-            Some(Term::Global(id, instance)) => (signature.level_context(id), instance, Some(id)),
+            Some(Term::Global(id, instance)) => {
+                (signature.level_context(id), instance, Some(id), None)
+            }
             _ => return Ok(Reading::default()),
         };
         let Some(scheme) = scheme.filter(|scheme| !scheme.levels.is_empty()) else {
@@ -498,7 +503,7 @@ impl<'r> Walk<'_, 'r> {
         // new instance at each reading, as the kernel reads it.
         let written: Vec<LevelId> = match instance.is_empty() {
             true => {
-                let fresh = crate::instance::mention(self.levels, scheme, owner, Origin::CHECKER)?;
+                let fresh = crate::instance::mention_of(self.levels, scheme, (owner, former), Origin::CHECKER)?;
                 scheme.levels.iter().map(|level| fresh.get(level).copied().unwrap_or(*level)).collect()
             }
             false => {

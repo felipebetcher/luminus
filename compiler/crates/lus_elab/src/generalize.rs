@@ -295,6 +295,14 @@ fn per_member<'r>(
         let named = lus_core::instance::levels_of(store, signature, &member.typed, Skip::Nothing)?.0;
         written.push(named.intersection(&block_levels).copied().collect());
     }
+    let sorted: Vec<TypeConId> = block
+        .formers
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let globals = block.globals.len();
     let without_mark: BTreeSet<LevelId> = block_levels
         .iter()
         .copied()
@@ -360,16 +368,8 @@ fn per_member<'r>(
         places.push(contexts.len());
         contexts.push(context);
     }
-    let globals = block.globals.len();
     let of_global = places.get(..globals).map(<[usize]>::to_vec).unwrap_or_default();
     // `members` gives the formers by id; the block lists them in its order.
-    let sorted: Vec<TypeConId> = block
-        .formers
-        .iter()
-        .map(|(id, _)| *id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
     let of_former = block
         .formers
         .iter()

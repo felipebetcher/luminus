@@ -978,6 +978,15 @@ fn check_context<S: Terms>(
     };
     let all = context.edges.iter().chain(&context.within);
     if !all.clone().all(|&(from, to, _)| closed(from) && closed(to)) {
+        if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            let open: Vec<(u32, Option<u32>)> = all
+                .clone()
+                .flat_map(|&(from, to, _)| [from, to])
+                .filter(|&level| !closed(level))
+                .map(|level| (level.index(), kernel.levels.owned.get(&level).map(|c| c.index())))
+                .collect();
+            eprintln!("LUSNOTCLOSED {} block={} {:?}", global.index(), block.index(), open);
+        }
         return Err(refuse(Why::Instance));
     }
     let program = &kernel.levels.program;
@@ -1032,6 +1041,9 @@ fn check_context<S: Terms>(
             return Err(refuse(Why::Malformed));
         };
         if !asked.entail(lower, upper, steps) {
+            if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+                eprintln!("LUSINNEREXIST {} {:?} {:?} {}", global.index(), lower, upper, steps);
+            }
             return Err(refuse(Why::Instance));
         }
     }
