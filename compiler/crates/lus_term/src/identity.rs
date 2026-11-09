@@ -20,6 +20,7 @@ use lus_image::hash::{Hash, Hasher};
 
 use crate::error::CoreError;
 use crate::ids::{CtorId, DecidedId, GlobalId, IdMap, LevelId, Name, TypeConId};
+use crate::level::LevelContext;
 use crate::signature::{GlobalMarks, Signature, Visible};
 use crate::store::TermStore;
 use crate::store::portable::{Export, Outside};
@@ -143,7 +144,8 @@ pub struct Block<'a> {
     pub type_cons: &'a [TypeConId],
     /// The qualified name of the item of each type former, by place.
     pub type_con_names: &'a [String],
-    /// The levels of its context, in order.
+    /// The levels of its context (`crate::level::LevelContext`): those a
+    /// mention writes, in order, then its inner levels.
     pub levels: &'a [LevelId],
     /// The text of a name.
     pub name_text: &'a dyn Fn(Name) -> String,
@@ -293,7 +295,7 @@ fn hash_block(
             }
         }
         if let Some(marks) = signature.marks_of(id) {
-            hash_marks(marks, block, &mut hasher, &mut level);
+            hash_marks(marks, signature, block, &mut hasher, &mut level);
         }
         match (block.derived)(id) {
             Some(derived) => hasher.u8(1).hash(&derived),
@@ -302,6 +304,7 @@ fn hash_block(
         members.push(hasher.finish_hash());
     }
     let mut ctors = Vec::new();
+    let mut formers_known = true;
     for (at, &id) in block.type_cons.iter().enumerate() {
         let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
         let params = export.telescope(decl.own_params)?;
@@ -312,6 +315,33 @@ fn hash_block(
             .hash(&export.hash_of(params).ok_or(CoreError::BadId)?)
             .hash(&export.hash_of(indices).ok_or(CoreError::BadId)?);
         level(decl.own_level, &mut hasher);
+        match signature.former_global(id) {
+            Some(global) => {
+                hasher.u8(1);
+                match identify(Outside::Global(global)) {
+                    Some(identity) => hasher.hash(&identity),
+                    None => {
+                        formers_known = false;
+                        &mut hasher
+                    }
+                };
+            }
+            None => {
+                hasher.u8(0);
+            }
+        }
+        match signature
+            .former_context_id(id)
+            .and_then(|context| signature.context(context))
+        {
+            Some(context) => {
+                hasher.u8(1);
+                hash_context(context, &mut hasher, &mut level);
+            }
+            None => {
+                hasher.u8(0);
+            }
+        }
         hasher
             .of(&decl.class)
             .u8(u8::from(decl.claim))
@@ -336,7 +366,7 @@ fn hash_block(
         }
         members.push(hasher.finish_hash());
     }
-    if export.unidentified() || !levels_known {
+    if export.unidentified() || !levels_known || !formers_known {
         return Ok(None);
     }
 
@@ -372,10 +402,11 @@ fn hash_block(
 }
 
 /// What the signature says of a global beside its declaration, into
-/// `hasher`: its module and its C symbol by their text, its scheme with each
-/// level by `level`.
+/// `hasher`: its module and its C symbol by their text, its level context
+/// with each level by `level`.
 fn hash_marks(
     marks: &GlobalMarks,
+    signature: &Signature,
     block: &Block<'_>,
     hasher: &mut Hasher,
     level: &mut impl FnMut(LevelId, &mut Hasher),
@@ -392,21 +423,37 @@ fn hash_marks(
         .u8(u8::from(marks.lemma))
         .of(&marks.compile)
         .of(&marks.objective);
-    let Some(scheme) = &marks.scheme else {
-        hasher.u8(0);
-        return;
-    };
-    hasher.u8(1);
+    match marks.context.and_then(|id| signature.context(id)) {
+        Some(context) => {
+            hasher.u8(1);
+            hash_context(context, hasher, level);
+        }
+        None => {
+            hasher.u8(0);
+        }
+    }
+}
+
+/// A level context into `hasher`, each level by `level`: a level of the
+/// block by its place, so the context is hashed by position.
+fn hash_context(
+    context: &LevelContext,
+    hasher: &mut Hasher,
+    level: &mut impl FnMut(LevelId, &mut Hasher),
+) {
     let mut levels = |list: &[LevelId], hasher: &mut Hasher| {
         hasher.u64(list.len() as u64);
         for &id in list {
             level(id, hasher);
         }
     };
-    levels(&scheme.own, hasher);
-    levels(&scheme.kept, hasher);
-    levels(&scheme.inner, hasher);
-    match scheme.mark {
+    levels(&context.levels, hasher);
+    levels(&context.inner, hasher);
+    hasher.u64(context.variance.len() as u64);
+    for variance in &context.variance {
+        hasher.u8(*variance as u8);
+    }
+    match context.mark {
         Some(mark) => {
             hasher.u8(1);
             level(mark, hasher);
@@ -415,7 +462,7 @@ fn hash_marks(
             hasher.u8(0);
         }
     }
-    for edges in [&scheme.edges, &scheme.within] {
+    for edges in [&context.edges, &context.within] {
         hasher.u64(edges.len() as u64);
         for &(from, to, steps) in edges {
             level(from, hasher);
@@ -423,8 +470,8 @@ fn hash_marks(
             hasher.u32(steps);
         }
     }
-    hasher.u64(scheme.aliases.len() as u64);
-    for (path, inner) in &scheme.aliases {
+    hasher.u64(context.aliases.len() as u64);
+    for (path, inner) in &context.aliases {
         hasher.u64(path.len() as u64);
         for &id in path {
             level(id, hasher);
