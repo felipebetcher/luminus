@@ -21,13 +21,12 @@ use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
 use lus_term::identity::Thing;
 use lus_term::ids::{
-    CtorId, DecidedId, FixId, GlobalId, IdMap, LetId, LevelId, MatchId, Name, Relocate,
-    TelescopeId, TermId, TypeConId,
+    CtorId, DecidedId, FixId, GlobalId, IdMap, LetId, LevelId, MatchId, Relocate, TelescopeId,
+    TermId, TypeConId,
 };
 use lus_term::read_set::{self, Read};
-use lus_term::store::portable::{Export, Outside};
 
-use super::known::{Known, Node, equations, lowest_identity, name_text, names};
+use super::known::{Known, names};
 use crate::ctx::Ctx;
 
 /// What the run knows of the identities the kernel reads, and of the
@@ -59,106 +58,23 @@ struct KeptVerdict {
     things: Vec<(u8, Hash)>,
     /// The kernel's bytes.
     payload: lus_image::Bytes,
+    /// The identity of each global and type former the kernel read: a read
+    /// through a memo filled in another check names what the key does not.
+    /// The verdict is offered only where each is in the run.
+    read: Vec<Hash>,
 }
 
 lus_image::image_struct!(KeptVerdict {
     members,
     things,
-    payload
+    payload,
+    read
 });
 
 const GLOBAL: u8 = 0;
 const FORMER: u8 = 1;
 const CTOR: u8 = 2;
 const LEVEL: u8 = 3;
-
-impl Verdicts {
-    /// The hash of the tables of the signature as the kernel reads them now:
-    /// the names of the table of builtins, the equations, the first thread
-    /// and the some-type, the cells of static memory, the devices and
-    /// whether the program declares an action, each thing by its identity.
-    /// `None` when one has none.
-    fn tables(&self, ctx: &Ctx<'_, '_>) -> Option<Hash> {
-        let paused = read_set::pause();
-        let found = self.tables_unnoted(ctx);
-        read_set::resume(paused);
-        found
-    }
-
-    fn tables_unnoted(&self, ctx: &Ctx<'_, '_>) -> Option<Hash> {
-        let store = ctx.cx().store();
-        let signature = ctx.cx().signature();
-        let builtins = signature.builtins();
-        let global = |id: GlobalId| self.kernel.things.of(Thing::Global(id));
-        let mut hasher = Hasher::new("luminus verdict tables");
-        for known in lus_term::library::Known::ALL {
-            match builtins.found_unnoted(*known) {
-                None => {
-                    hasher.u8(0);
-                }
-                Some(lus_term::library::Found::Global(id)) => {
-                    hasher.u8(1).hash(&global(id)?);
-                }
-                Some(lus_term::library::Found::Type(id)) => {
-                    hasher
-                        .u8(2)
-                        .hash(&self.kernel.things.of(Thing::TypeCon(id))?);
-                }
-                Some(lus_term::library::Found::Ctor(id)) => {
-                    hasher.u8(3).hash(&self.kernel.things.of(Thing::Ctor(id))?);
-                }
-            }
-        }
-        let table = equations(ctx);
-        let text = |name: Name| name_text(ctx, name);
-        let identified = |_: DecidedId| false;
-        let identify = |outside: Outside| match outside {
-            Outside::Global(id) => self.kernel.things.of(Thing::Global(id)),
-            Outside::TypeCon(id) => self.kernel.things.of(Thing::TypeCon(id)),
-            Outside::Ctor(id) => self.kernel.things.of(Thing::Ctor(id)),
-            Outside::Level(id) => {
-                if Some(id) == ctx.levels().lowest() {
-                    Some(lowest_identity())
-                } else {
-                    self.kernel.levels.get(&id).copied()
-                }
-            }
-            Outside::Decided(_) | Outside::Name(_) => None,
-        };
-        let mut export = Export::new(store, &text, &identified).with_identities(&identify);
-        let mut term = |id: TermId, hasher: &mut Hasher| -> Option<()> {
-            let at = export.term(id).ok()?;
-            hasher.hash(&export.hash_of(at)?);
-            Some(())
-        };
-        hasher.u64(table.len() as u64);
-        for id in &table {
-            let decided = store.decided(*id)?;
-            term(decided.goal, &mut hasher)?;
-        }
-        let (_, roots, some_value) = builtins.parts_unnoted();
-        for part in [roots, some_value] {
-            match part {
-                Some(id) => hasher.u8(1).hash(&global(id)?),
-                None => hasher.u8(0),
-            };
-        }
-        for (id, cell) in signature.statics() {
-            hasher.hash(&global(id)?).hash(&global(cell.access)?);
-            term(cell.ty, &mut hasher)?;
-            term(cell.value, &mut hasher)?;
-        }
-        hasher.u8(0xff);
-        for (id, device) in signature.devices() {
-            hasher.hash(&global(id)?).hash(&global(device)?);
-        }
-        hasher.u8(u8::from(signature.has_actions()));
-        if export.unidentified() {
-            return None;
-        }
-        Some(hasher.finish_hash())
-    }
-}
 
 /// The key of the verdict of a global of identity `identity` under tables
 /// of hash `tables`.
@@ -324,11 +240,8 @@ pub(crate) fn offers(
         None => return Vec::new(),
     };
     let clock = std::time::Instant::now();
-    if verify && verdicts.kernel.names.is_none() {
-        verdicts.kernel = std::mem::take(&mut verdicts.kernel).keeping_names();
-    }
     verdicts.kernel.identify(ctx, Some(info), end);
-    let tables = verdicts.tables(ctx);
+    let tables = verdicts.kernel.tables(ctx);
     verdicts.identifying += clock.elapsed();
     let mut asked: Vec<(GlobalId, Hash)> = Vec::new();
     if let Some(tables) = tables {
@@ -364,6 +277,13 @@ pub(crate) fn offers(
             let Some(members) = members else {
                 continue;
             };
+            if !kept
+                .read
+                .iter()
+                .all(|identity| verdicts.kernel.things.find(identity).is_some())
+            {
+                continue;
+            }
             if !seen.insert(members.clone()) {
                 continue;
             }
@@ -426,14 +346,9 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
         let (Some(keys), Some(members)) = (keys, members) else {
             continue;
         };
-        if cache.verify
-            && let Some(read) = uncovered(ctx, verdicts, &verdict.globals, &verdict.reads)
-        {
-            cache.differ(format!(
-                "a verdict of {} reads {read:?}, which its key does not hold",
-                names(ctx, &verdict.globals)
-            ));
-        }
+        let Some(read) = read_identities(verdicts, &verdict.reads) else {
+            continue;
+        };
         let mut into = IntoThings {
             verdicts,
             things: Vec::new(),
@@ -446,6 +361,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
             members,
             things: into.things,
             payload: lus_image::Bytes(payload),
+            read,
         };
         let mut writer = Writer::new();
         record.put(&mut writer);
@@ -487,64 +403,23 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
     }
 }
 
-/// A read of the kernel's check of `members` that names a global outside
-/// what the members and the tables of the signature name, through the
-/// globals and type formers each names: what their key does not hold.
-fn uncovered(
-    ctx: &Ctx<'_, '_>,
-    verdicts: &Verdicts,
-    members: &[GlobalId],
-    reads: &read_set::Packed,
-) -> Option<Read> {
-    let mut reached: std::collections::BTreeSet<Node> = Default::default();
-    let mut work: Vec<Node> = members.iter().map(|id| Node::Global(id.index())).collect();
-    let paused = read_set::pause();
-    let signature = ctx.cx().signature();
-    let builtins = signature.builtins();
-    for known in lus_term::library::Known::ALL {
-        match builtins.found_unnoted(*known) {
-            Some(lus_term::library::Found::Global(id)) => work.push(Node::Global(id.index())),
-            Some(lus_term::library::Found::Type(id)) => work.push(Node::Former(id.index())),
-            Some(lus_term::library::Found::Ctor(id)) => {
-                if let Some(ctor) = signature.ctor(id) {
-                    work.push(Node::Former(ctor.type_con.index()));
-                }
+/// The identity of each global and type former `reads` names, each once,
+/// in order; `None` when one has none.
+fn read_identities(verdicts: &Verdicts, reads: &read_set::Packed) -> Option<Vec<Hash>> {
+    let mut found: Vec<Hash> = Vec::new();
+    for read in reads.iter() {
+        let thing = match read {
+            Read::Decl(id) | Read::Body(id) | Read::HasBody(id) | Read::Derived(_, id) => {
+                Thing::Global(id)
             }
-            None => {}
+            Read::TypeCon(id) => Thing::TypeCon(id),
+            Read::Ctor(id) => Thing::Ctor(id),
+            _ => continue,
+        };
+        let identity = verdicts.kernel.things.of(thing)?;
+        if !found.contains(&identity) {
+            found.push(identity);
         }
     }
-    let (_, roots, some_value) = builtins.parts_unnoted();
-    work.extend(
-        roots
-            .into_iter()
-            .chain(some_value)
-            .map(|id| Node::Global(id.index())),
-    );
-    for (id, cell) in signature.statics() {
-        work.extend([Node::Global(id.index()), Node::Global(cell.access.index())]);
-    }
-    for (id, device) in signature.devices() {
-        work.extend([Node::Global(id.index()), Node::Global(device.index())]);
-    }
-    read_set::resume(paused);
-    while let Some(node) = work.pop() {
-        if !reached.insert(node) {
-            continue;
-        }
-        if let Some(named) = verdicts
-            .kernel
-            .names
-            .as_ref()
-            .and_then(|names| names.get(&node))
-        {
-            work.extend(named.iter().copied());
-        }
-    }
-    reads.iter().find(|read| match read {
-        Read::Decl(id) | Read::Body(id) | Read::HasBody(id) | Read::Derived(_, id) => {
-            !reached.contains(&Node::Global(id.index()))
-        }
-        Read::TypeCon(id) => !reached.contains(&Node::Former(id.index())),
-        _ => false,
-    })
+    Some(found)
 }

@@ -10,7 +10,7 @@
 use lus_image::hash::{Hash, Hasher};
 use lus_term::check::CheckInfo;
 use lus_term::identity::{self, Block, Identities, Thing};
-use lus_term::ids::{DecidedId, GlobalId, IdMap, LevelId, Name, TypeConId};
+use lus_term::ids::{DecidedId, GlobalId, IdMap, LevelId, Name, TermId, TypeConId};
 use lus_term::read_set;
 use lus_term::signature::GlobalKind;
 use lus_term::store::portable::{Export, Outside};
@@ -20,7 +20,7 @@ use crate::session::ModuleId;
 
 /// A global or a type former, as the components of identities number them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub(crate) enum Node {
+enum Node {
     Global(u32),
     Former(u32),
 }
@@ -41,17 +41,20 @@ pub(crate) struct Known {
     done: (u32, u32),
     /// The globals declared ahead whose body has not come yet.
     waiting: Vec<GlobalId>,
-    /// When kept: the globals and type formers each one names, to tell a
-    /// read outside what an identity holds.
-    pub(crate) names: Option<IdMap<Node, Vec<Node>>>,
     /// The levels each node not hashed yet names, in the order its terms
     /// first name them.
     node_levels: IdMap<Node, Vec<LevelId>>,
 }
 
-/// The text of a name of the run.
+/// The text of a name of the run as an identity counts it. A name the
+/// checker makes, with `#`, counts only up to the `#`: its number is the
+/// run's, and no program writes it (`docs/compiler.md` 3.10).
 pub(crate) fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
-    ctx.text_of(name)
+    let mut text = ctx.text_of(name);
+    if let Some(at) = text.find('#') {
+        text.truncate(at + 1);
+    }
+    text
 }
 
 /// The name of a module, by its number in the run.
@@ -81,13 +84,6 @@ pub(crate) fn lowest_identity() -> Hash {
 }
 
 impl Known {
-    /// Keeps what each node hashed from now on names, to tell a read
-    /// outside what an identity holds.
-    pub(crate) fn keeping_names(mut self) -> Known {
-        self.names = Some(IdMap::default());
-        self
-    }
-
     /// Gives an identity to every global below `globals` and every type
     /// former of the signature not hashed yet, component by component: the
     /// identity the kernel reads with `info`, the one elaboration reads
@@ -135,7 +131,13 @@ impl Known {
         // What each new node names among the new nodes.
         let mut edges: Vec<Vec<usize>> = Vec::with_capacity(nodes.len());
         for node in &nodes {
-            let mut export = Export::new(store, &text, &identified).without_hashes();
+            // What elaboration reads of a decided hole is its goal: the
+            // levels its decision names are none of the block's.
+            let export = Export::new(store, &text, &identified).without_hashes();
+            let mut export = match info {
+                Some(_) => export,
+                None => export.without_decisions(),
+            };
             let mut extra = Vec::new();
             match *node {
                 Node::Global(at) => {
@@ -182,9 +184,6 @@ impl Known {
             named.sort_unstable();
             named.dedup();
             self.node_levels.insert(*node, levels);
-            if let Some(names) = &mut self.names {
-                names.insert(*node, named.clone());
-            }
             edges.push(
                 named
                     .iter()
@@ -226,7 +225,7 @@ impl Known {
             let module = module
                 .and_then(|module| module_name(ctx, module))
                 .unwrap_or_default();
-            format!("{module}.{}", name_text(ctx, name))
+            format!("{module}.{}", ctx.text_of(name))
         };
         let global_names: Vec<String> = globals
             .iter()
@@ -358,7 +357,13 @@ impl Known {
                 .hash(&found.block)
                 .u64(at as u64)
                 .finish_hash();
-            if !self.levels.contains_key(id) && !self.level_of.contains_key(&hash) {
+            // A level named in the table of one statement is an index of
+            // that table, not a level of the run: the same number in another
+            // block is another level, so it is never known by its id.
+            if id.index() < lus_term::ids::WRITTEN_BASE
+                && !self.levels.contains_key(id)
+                && !self.level_of.contains_key(&hash)
+            {
                 self.levels.insert(*id, hash);
                 self.level_of.insert(hash, *id);
             }
@@ -458,6 +463,107 @@ impl Known {
             missing.truncate(6);
             missing.join(", ")
         }
+    }
+
+    /// The hash of the tables of the signature as a block or the kernel reads them now:
+    /// the names of the table of builtins, the equations, the first thread
+    /// and the some-type, the cells of static memory, the devices and
+    /// whether the program declares an action, each thing by its identity.
+    /// `None` when one has none.
+    pub(crate) fn tables(&self, ctx: &Ctx<'_, '_>) -> Option<Hash> {
+        let paused = read_set::pause();
+        let found = self.tables_unnoted(ctx);
+        read_set::resume(paused);
+        found
+    }
+
+    fn tables_unnoted(&self, ctx: &Ctx<'_, '_>) -> Option<Hash> {
+        let store = ctx.cx().store();
+        let signature = ctx.cx().signature();
+        let builtins = signature.builtins();
+        let global = |id: GlobalId| self.things.of(Thing::Global(id));
+        let mut hasher = Hasher::new("luminus verdict tables");
+        for known in lus_term::library::Known::ALL {
+            match builtins.found_unnoted(*known) {
+                None => {
+                    hasher.u8(0);
+                }
+                Some(lus_term::library::Found::Global(id)) => {
+                    hasher.u8(1).hash(&global(id)?);
+                }
+                Some(lus_term::library::Found::Type(id)) => {
+                    hasher.u8(2).hash(&self.things.of(Thing::TypeCon(id))?);
+                }
+                Some(lus_term::library::Found::Ctor(id)) => {
+                    hasher.u8(3).hash(&self.things.of(Thing::Ctor(id))?);
+                }
+            }
+        }
+        let table = equations(ctx);
+        let text = |name: Name| name_text(ctx, name);
+        let identified = |_: DecidedId| false;
+        let own_levels: std::cell::RefCell<Vec<LevelId>> = std::cell::RefCell::new(Vec::new());
+        let identify = |outside: Outside| match outside {
+            Outside::Global(id) => self.things.of(Thing::Global(id)),
+            Outside::TypeCon(id) => self.things.of(Thing::TypeCon(id)),
+            Outside::Ctor(id) => self.things.of(Thing::Ctor(id)),
+            // A level of no block, as one an equation's goal names, counts
+            // by where the tables first name it.
+            Outside::Level(id) => {
+                if Some(id) == ctx.levels().lowest() {
+                    Some(lowest_identity())
+                } else if let Some(found) = self.levels.get(&id) {
+                    Some(*found)
+                } else {
+                    let mut seen = own_levels.borrow_mut();
+                    let at = match seen.iter().position(|level| *level == id) {
+                        Some(at) => at,
+                        None => {
+                            seen.push(id);
+                            seen.len() - 1
+                        }
+                    };
+                    Some(
+                        Hasher::new("luminus identity table level")
+                            .u64(at as u64)
+                            .finish_hash(),
+                    )
+                }
+            }
+            Outside::Decided(_) | Outside::Name(_) => None,
+        };
+        let mut export = Export::new(store, &text, &identified).with_identities(&identify);
+        let mut term = |id: TermId, hasher: &mut Hasher| -> Option<()> {
+            let at = export.term(id).ok()?;
+            hasher.hash(&export.hash_of(at)?);
+            Some(())
+        };
+        hasher.u64(table.len() as u64);
+        for id in &table {
+            let decided = store.decided(*id)?;
+            term(decided.goal, &mut hasher)?;
+        }
+        let (_, roots, some_value) = builtins.parts_unnoted();
+        for part in [roots, some_value] {
+            match part {
+                Some(id) => hasher.u8(1).hash(&global(id)?),
+                None => hasher.u8(0),
+            };
+        }
+        for (id, cell) in signature.statics() {
+            hasher.hash(&global(id)?).hash(&global(cell.access)?);
+            term(cell.ty, &mut hasher)?;
+            term(cell.value, &mut hasher)?;
+        }
+        hasher.u8(0xff);
+        for (id, device) in signature.devices() {
+            hasher.hash(&global(id)?).hash(&global(device)?);
+        }
+        hasher.u8(u8::from(signature.has_actions()));
+        if export.unidentified() {
+            return None;
+        }
+        Some(hasher.finish_hash())
     }
 }
 

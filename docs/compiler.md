@@ -1159,6 +1159,7 @@ and a build of other sources never meets what another kept.
 | Part | Key | Taken when |
 |---|---|---|
 | A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
+| A block: a top-level statement, until the levels design's blocks | its tokens without layout, its module and the name of its item; what each name it writes reaches from its module, and in each module so reached among that module's names, each by the identity elaboration reads; the tables of the signature as it begins, each thing by its identity | found under the key: no read is checked. Its entry names each thing outside it by an identity, which this run maps back to its own things. A block is tried before the records of statements |
 | A top-level statement, whole | its tokens, without layout, and the name of its item | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, its type formers and constructors with what the context knows of them, the names of the table of builtins it declared, its fuels. A part of an async function reads what its plain function saw at each `await` and what building its tree read; the plain function keeps what it saw. One that defines what an earlier statement declared or changes the equations or the first thread is kept as its body only |
 | The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
 | The verdict of the kernel on a global or a cycle | the identity the kernel reads of the global, and the tables of the signature as its piece went to the kernel | found under the key: no read is checked |
@@ -1194,7 +1195,19 @@ globals, type formers, constructors and levels by their place in a list of
 identities, which a later run maps back to its own things. A level a term
 names that no level context holds, of no block before and not the lowest,
 counts as the block's own by where it is first named; the levels design
-leaves none.
+leaves none. A verdict also lists the identity of each global and type
+former the kernel read, since a read through a memo filled in another check
+names what the key does not hold; it is offered only where each is in the
+run.
+
+The identity elaboration reads is given to the things of a block as the
+block ends; a global declared ahead and not given its body waits, and so
+does what names it. A name the checker makes, with `#`, counts only up to
+the `#`, since its number is the run's. A level named in the table of one
+statement (`LevelId::written`, an inner level) counts as the block's own
+wherever it stands, since the same number in another block is another
+level. The lowest level is made before the first statement, so a block
+taken and one elaborated read it alike.
 
 A read is noted where it is made (`lus_term::read_set`): the declaration,
 the body or whether there is a body of a global, a type former, a
@@ -1280,7 +1293,7 @@ goes into the store as it is read.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each statement, verdict and group of the passes) and with what a whole check kept, and checks that each read of the kernel names a global the verdict's key holds: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each block, statement, verdict and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
 | `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
 | `LUS_CACHE_SAY` | Says what a run took and wrote |

@@ -16,6 +16,7 @@
 //! statement made, and a name by its text. A place of a term is a span of
 //! tokens of the statement.
 
+mod block;
 mod key;
 pub(crate) mod known;
 mod slots;
@@ -1988,6 +1989,9 @@ struct Current {
     /// The async function the statement is a part of, or the record of,
     /// and whether it is the plain function.
     machine: Option<((ModuleId, lus_syntax::ast::ExprId), bool)>,
+    /// The key of its block (`block`), when every name it writes reaches a
+    /// thing with an identity.
+    block_key: Option<Hash>,
 }
 
 /// A run of `lus_term::read_set` the cache opened. It is closed when it is
@@ -2065,6 +2069,8 @@ struct Statement {
     wrong: bool,
     /// What it was taken whole from.
     taken_now: Option<ModuleStmt>,
+    /// Whether it was taken from the record of its block.
+    taken_block: bool,
     /// Under `verify`, what the first lookup that would take it found.
     would: Option<Would>,
     /// When it began.
@@ -2094,7 +2100,9 @@ impl Statement {
 
     /// Whether the statement was taken, whole or its body.
     fn taken(&self) -> bool {
-        self.taken_now.is_some() || matches!(self.body, Some((_, Body::Taken(_))))
+        self.taken_now.is_some()
+            || self.taken_block
+            || matches!(self.body, Some((_, Body::Taken(_))))
     }
 }
 
@@ -2133,6 +2141,8 @@ struct Pending {
     ends: Option<[u32; 4]>,
     /// Under `verify`, what the run would have taken for the statement.
     would: Option<Would>,
+    /// The key of the block of a statement kept whole.
+    block_key: Option<Hash>,
 }
 
 /// What a statement kept whole left, by the ids of this run, read when it
@@ -2300,6 +2310,9 @@ pub(crate) struct State {
     verdicts: verdict::Verdicts,
     /// The identities a block's elaboration reads of the blocks before it.
     elab: known::Known,
+    /// How many blocks were taken from their records, and kept.
+    blocks_taken: u32,
+    blocks_kept: u32,
 }
 
 impl State {
@@ -2355,6 +2368,8 @@ impl State {
             ended: Default::default(),
             verdicts: Default::default(),
             elab: Default::default(),
+            blocks_taken: 0,
+            blocks_kept: 0,
         }))
     }
 
@@ -2700,11 +2715,10 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     // The record of the module gives the key of the statement it takes; any
     // other is lexed.
     let found = ctx.cache().and_then(|state| recorded_key(state, span));
-    let (hash, tokens) = found.unwrap_or_else(|| {
-        let text = ctx.session().sources.text(file);
-        let text = text.get(span.0 as usize..span.1 as usize).unwrap_or("");
-        key::statement_key(text, &module, &own, part)
-    });
+    let text = ctx.session().sources.text(file);
+    let text = text.get(span.0 as usize..span.1 as usize).unwrap_or("");
+    let (hash, tokens) = found.unwrap_or_else(|| key::statement_key(text, &module, &own, part));
+    let block_key = block::key(ctx, item, &hash, text);
     let machine = crate::machine::of_statement(ctx, stmt);
     let starts = counts(ctx);
     let builtins = *ctx.cx().signature().builtins();
@@ -2754,6 +2768,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
                 had_global,
                 machines,
                 machine,
+                block_key,
             },
             whole: None,
             body: None,
@@ -2761,6 +2776,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             preset: false,
             wrong: false,
             taken_now: None,
+            taken_block: false,
             would: None,
             began: std::time::Instant::now(),
         });
@@ -2974,6 +2990,9 @@ pub(crate) fn take_whole(
     run: &mut Elaboration<'_, '_>,
     definition: Option<crate::ctx::Definition>,
 ) -> bool {
+    if let Some(taken) = take_block(run, definition) {
+        return taken;
+    }
     let (ctx, closed) = run.ctx_and_closed();
     let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
         return false;
@@ -3114,6 +3133,102 @@ pub(crate) fn take_whole(
         stmt.whole = Some(ReadRun::start());
     }
     false
+}
+
+/// The record of the block begun found under its key, with the things of
+/// this run its identities name: no read is checked (`block`).
+fn block_record(ctx: &Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, [u8; 16])> {
+    let state = ctx.cache()?;
+    let say = |why: &str| {
+        if state.cache.debug {
+            eprintln!("cache: {} block: {why}", current_name(ctx));
+        }
+    };
+    let Some(key) = state.current()?.block_key else {
+        say("no key");
+        return None;
+    };
+    let Some(bytes) = state.cache.store.result(&key) else {
+        say("no record");
+        return None;
+    };
+    let record = block::BlockRecord::read(&bytes)?;
+    let Some(bound) = block::binding(ctx, &state.elab, &record.things) else {
+        say("a thing it names is not in the run");
+        return None;
+    };
+    let binding = slots::Binding::known(bound);
+    let entry = open_entry(&record.entry.0)?;
+    if !terms_bound(&entry, &binding) {
+        say("its terms name a thing it does not bind");
+        return None;
+    }
+    let sum = lus_cache::row_sum(&record.entry.0);
+    Some((entry, binding, record.fuels, sum))
+}
+
+/// Takes the block begun from its record when one is found: `Some(true)`
+/// when it was made again, `Some(false)` under `verify`, where the block is
+/// elaborated and noted whole and compared with the record, and `None` when
+/// none is found or it cannot be made again, which leaves the statement to
+/// the records of statements.
+fn take_block(
+    run: &mut Elaboration<'_, '_>,
+    definition: Option<crate::ctx::Definition>,
+) -> Option<bool> {
+    let clock = std::time::Instant::now();
+    let found = block_record(run.ctx());
+    let verify = run.ctx().cache()?.cache.verify;
+    if let Some(state) = run.ctx_mut().cache_mut() {
+        state.timing.checked += clock.elapsed();
+    }
+    let (entry, binding, fuels, sum) = found?;
+    if verify {
+        let ctx = run.ctx_mut();
+        if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+            stmt.would = Some(Would {
+                name: stmt.current.name.clone(),
+                whole: true,
+                entry,
+                binding,
+                fuels,
+            });
+        }
+        ctx.cx_mut().signature_mut().open_journal();
+        if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+            stmt.whole = Some(ReadRun::start());
+        }
+        return Some(false);
+    }
+    let clock = std::time::Instant::now();
+    let start = run.ctx_mut().checkpoint();
+    if let Some(definition) = definition {
+        run.ctx_mut().begin_definition(definition);
+    }
+    match apply_whole(run.ctx_mut(), entry, sum, &binding, &fuels) {
+        Some(made) => {
+            run.ctx_mut().end_definition();
+            made.apply(run);
+            if let Some(state) = run.ctx_mut().cache_mut() {
+                state.timing.taken += clock.elapsed();
+                state.blocks_taken += 1;
+                if let Some(stmt) = &mut state.stmt {
+                    stmt.taken_block = true;
+                }
+            }
+            Some(true)
+        }
+        None => {
+            run.ctx_mut().rewind(start);
+            if run.ctx().cache().is_some_and(|state| state.cache.debug) {
+                eprintln!(
+                    "cache: {} block: not made again from its record",
+                    current_name(run.ctx())
+                );
+            }
+            None
+        }
+    }
 }
 
 /// What a statement taken whole leaves outside the context: what a read of
@@ -3597,6 +3712,10 @@ fn record_whole(
         .map(|edge| (edge.from, edge.to, edge.steps, edge.origin))
         .collect();
     let notes = ctx.levels().notes_since(notes_at);
+    let block_key = ctx
+        .cache()
+        .and_then(|state| state.current())
+        .and_then(|current| current.block_key);
     Some(Pending {
         item,
         starts,
@@ -3622,6 +3741,7 @@ fn record_whole(
         }),
         ends: Some(ends),
         would: None,
+        block_key,
     })
 }
 
@@ -4474,6 +4594,7 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         whole: None,
         ends: None,
         would: None,
+        block_key: None,
     };
     if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
         stmt.body = Some((epoch, Body::Made(Box::new(pending))));
@@ -4531,6 +4652,36 @@ pub(crate) fn keep_passed(
     }
 }
 
+/// Keeps the entry of a statement kept whole as the record of its block,
+/// under its key, each thing it names outside by its identity: a thing with
+/// none keeps no record.
+fn keep_block(ctx: &mut Ctx<'_, '_>, key: &Hash, kept: &Kept, held: &[u8], bound: &[Entity]) {
+    let Some(state) = ctx.cache() else {
+        return;
+    };
+    let things: Option<Vec<(u8, Hash)>> = bound
+        .iter()
+        .map(|entity| block::thing_identity(ctx, &state.elab, *entity))
+        .collect();
+    let Some(things) = things else {
+        if state.cache.debug {
+            eprintln!("cache: a block names a thing with no identity: no record");
+        }
+        return;
+    };
+    let record = block::BlockRecord {
+        things,
+        fuels: kept.fuels.clone(),
+        entry: lus_image::Bytes(held.to_vec()),
+    };
+    if let Some(bytes) = record.bytes() {
+        state.cache.store.keep(key, bytes);
+        if let Some(state) = ctx.cache_mut() {
+            state.blocks_kept += 1;
+        }
+    }
+}
+
 /// The rows of the entries of `batch`, of the statement and of what it
 /// made, and what the record of each statement's module keeps of it, in
 /// [`State::made`].
@@ -4557,15 +4708,21 @@ fn entries_of_finished(
             let (stmt, _) = *state.owners[Kind::Global as usize].get(first as usize)?;
             (made && stmt != u32::MAX).then_some(stmt)
         });
+        let block_key = pending.block_key;
         let found = entry_of(ctx, info, pending);
-        if let (Some(stmt), Some((kept, _, _))) = (stmt, &found)
+        if let (Some(key), Some((kept, held, bound, _)), false) = (block_key, &found, cache.verify)
+        {
+            keep_block(ctx, &key, kept, held, bound);
+        }
+
+        if let (Some(stmt), Some((kept, _, _, true))) = (stmt, &found)
             && let Some(state) = ctx.cache_mut()
         {
             state.entry_sums.insert(stmt, (hash, kept.entry));
         }
         if let Some(would) = &would {
             let differs = match &found {
-                Some((kept, held, bound)) => difference(would, kept, held, bound),
+                Some((kept, held, bound, _)) => difference(would, kept, held, bound),
                 None => Some("keeps no entry".to_string()),
             };
             if let Some(why) = differs {
@@ -4575,8 +4732,11 @@ fn entries_of_finished(
                 ));
             }
         }
+        // An entry whose reads were not all found again is the record of
+        // its block alone.
         let made = match found
-            .and_then(|(kept, held, bound)| Some((row_bytes(&kept)?, kept, held, bound)))
+            .filter(|(.., read_whole)| *read_whole)
+            .and_then(|(kept, held, bound, _)| Some((row_bytes(&kept)?, kept, held, bound)))
         {
             Some((bytes, kept, held, bound)) => {
                 let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
@@ -4715,6 +4875,11 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_term::check::CheckInf
         }
         if write.commit() { rows.len() } else { 0 }
     };
+    // The records of blocks go through the writer thread: they are written
+    // before the run can end.
+    if let Some(state) = ctx.cache() {
+        state.cache.store.flush();
+    }
     if let Some(state) = ctx.cache_mut() {
         state.written += count_of(written);
         state.timing.written += clock.elapsed();
@@ -4831,7 +4996,7 @@ fn entry_of(
     ctx: &mut Ctx<'_, '_>,
     info: &lus_term::check::CheckInfo,
     pending: Pending,
-) -> Option<(Kept, Vec<u8>, Vec<Entity>)> {
+) -> Option<(Kept, Vec<u8>, Vec<Entity>, bool)> {
     let state = ctx.cache()?;
     let ends = pending.ends?;
     let text = |name| values::name_text(ctx, name);
@@ -5201,11 +5366,24 @@ fn entry_of(
             defined: whole.defined,
         });
     }
-    let Some((reads, bound)) = recorder.finish_bound() else {
-        if let Some(state) = ctx.cache_mut() {
-            state.refuse("a thing it read cannot be found again");
+    // A record of its block names what its terms name, not what it read:
+    // a read that cannot be found again loses the entry of the statement,
+    // not the record of the block.
+    let slotted = recorder.slotted().to_vec();
+    let (reads, bound, read_whole) = match recorder.finish_bound() {
+        Some((reads, bound)) => (reads, bound, true),
+        None if pending.whole.is_some() && pending.block_key.is_some() => {
+            if let Some(state) = ctx.cache_mut() {
+                state.refuse("a thing it read cannot be found again");
+            }
+            (slots::Reads::default(), slotted, false)
         }
-        return None;
+        None => {
+            if let Some(state) = ctx.cache_mut() {
+                state.refuse("a thing it read cannot be found again");
+            }
+            return None;
+        }
     };
     // What the passes found of each type former the statement made, when
     // they passed each alone with what they read noted; else none.
@@ -5264,7 +5442,7 @@ fn entry_of(
         whole: entry.whole.is_some(),
         entry: lus_cache::row_sum(&held),
     };
-    Some((kept, held, bound))
+    Some((kept, held, bound, read_whole))
 }
 
 // ---- the passes ------------------------------------------------------------------
@@ -5661,7 +5839,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken ({} statements whole, {} by the records of modules, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {} things identified in {:?}",
+        "lus: cache: {} bodies taken ({} statements whole, {} by the records of modules, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {} things identified in {:?}; blocks: {} taken, {} kept",
         state.taken,
         state.taken_whole,
         state.by_record,
@@ -5685,7 +5863,9 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
                     .is_some()
             })
             .count(),
-        state.timing.identified
+        state.timing.identified,
+        state.blocks_taken,
+        state.blocks_kept
     );
 }
 

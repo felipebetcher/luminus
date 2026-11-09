@@ -97,6 +97,25 @@ pub(crate) fn statement_key(text: &str, module: &str, name: &str, part: &str) ->
     (hasher.finish_hash(), found)
 }
 
+/// The distinct texts of the names a statement whose text is `text`
+/// writes, sorted: what the key of its block looks up (`super::block`).
+///
+/// # Cost
+///
+/// One lexing of the text, and a sort of its names.
+pub(crate) fn names_of(text: &str) -> Vec<String> {
+    let (tokens, _) = lex(FileId::new(0), text);
+    let mut names: Vec<String> = tokens
+        .iter()
+        .filter(|token| token.kind == TokenKind::Name)
+        .filter_map(|token| text.get(token.span.start as usize..token.span.end as usize))
+        .map(str::to_owned)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

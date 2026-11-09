@@ -470,6 +470,9 @@ fn elaborate_once<'s>(
         late_actions: BTreeSet::new(),
     };
     prepare(&mut run.ctx);
+    // The lowest level is made first, so that every statement, taken or
+    // elaborated, reads it as one (`lang.md` 1.4).
+    run.ctx.levels_mut().bottom();
     // A run that reports its holes says what each hole is, which only
     // deciding it says: it takes nothing.
     if let Some(cache) = cache
