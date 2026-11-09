@@ -3037,7 +3037,7 @@ fn recount<'r>(
     let asked_offset = crate::moves::offset_of(ctx, wanted_at)?;
     let held_offset = crate::moves::offset_of(ctx, at)?;
     if held_offset.is_none() && asked_offset.is_none()
-        || !crate::moves::starts_alike(ctx, wanted_at, at)?
+        || !crate::moves::starts_alike(ctx, wanted_at, at, request.origin)?
     {
         return Ok(None);
     }
