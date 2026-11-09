@@ -1377,17 +1377,6 @@ mod tests {
         }
     }
 
-    /// An edge as something that can be sorted, so that a test can look one up
-    /// without walking the whole graph.
-    fn key(edge: &LevelEdge) -> (u32, u32, u32, u32) {
-        (
-            edge.from.index(),
-            edge.to.index(),
-            edge.steps,
-            edge.origin.0,
-        )
-    }
-
     #[test]
     fn a_level_read_through_is_the_greatest_path_below_what_stays() {
         // `a < h`, `b + 2 <= h`, `h <= c`, `c <= d`, `d <= c`: `h` is read

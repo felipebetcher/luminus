@@ -749,7 +749,8 @@ fn least_levels<'r>(
                 let part = *head.get(part).unwrap_or(part);
                 ctx.closed_level(*least.get(&part).unwrap_or(&part))
             });
-            if made(chosen) && !binder && !(bounded && told) && !foreign {
+            let kept = binder || foreign || (bounded && told);
+            if made(chosen) && !kept {
                 let to = least_of(ctx, &least, &head, below)?;
                 if to != chosen {
                     least.insert(chosen, to);

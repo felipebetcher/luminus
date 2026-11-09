@@ -1147,7 +1147,33 @@ pub fn end_block<S: Terms>(
         .copied()
         .collect();
     if let Some(cycle) = named_cycle(&all) {
-        return Err(universe(at, &cycle));
+        // The steps the checks of the block took, where the cycle is among
+        // them, rather than the constraints read through them.
+        let signature = kernel.signature;
+        let graph = &kernel.levels;
+        let mut raw: Vec<Constraint> = graph
+            .by_global
+            .iter()
+            .filter(|(global, _)| {
+                signature
+                    .context_id(**global)
+                    .is_some_and(|context| signature.block_of(context) == block)
+            })
+            .flat_map(|(_, places)| places.iter())
+            .filter_map(|&place| graph.constraints.get(place as usize).copied())
+            .collect();
+        if let Some(bottom) = graph.bottom {
+            let nodes: BTreeSet<Level> = raw.iter().flat_map(|c| [c.lower, c.upper]).collect();
+            raw.extend(nodes.into_iter().map(|node| Constraint {
+                lower: bottom,
+                upper: node,
+                steps: 0,
+                global: at,
+                origin: Origin::CHECKER,
+            }));
+        }
+        let steps = cycle_of(&raw).unwrap_or(cycle);
+        return Err(universe(at, &steps));
     }
     let keep = |named: Named| match named {
         Named::Lowest => true,
@@ -1295,12 +1321,16 @@ fn project(edges: &[Edge], keep: impl Fn(Named) -> bool) -> Result<Vec<Edge>, Co
 }
 
 /// A cycle of `constraints` that goes up a level, where one does: each step
-/// in order, the last back to the first.
+/// in order, the last back to the first. Of such cycles it gives one whose
+/// steps the source wrote where it can: the step that goes up a level is
+/// one the source wrote where one is, and the way back is the one with the
+/// fewest steps the checker made, then the fewest steps.
 ///
 /// # Cost
 ///
-/// One [`strong_components`] over the constraints, and one walk inside the
-/// component of the first constraint that goes up a level in one.
+/// One [`strong_components`] over the constraints, and one search for a
+/// shortest way inside the component of the step that goes up a level:
+/// its constraints times the logarithm of its nodes.
 fn cycle_of(constraints: &[Constraint]) -> Option<Vec<Constraint>> {
     let mut index: BTreeMap<Level, u32> = BTreeMap::new();
     for constraint in constraints {
@@ -1322,38 +1352,57 @@ fn cycle_of(constraints: &[Constraint]) -> Option<Vec<Constraint>> {
     }
     let component = strong_components(&successors);
     let comp = |node: Level| component.get(at(node)).copied();
+    let going_up = |c: &&Constraint| c.steps > 0 && comp(c.lower) == comp(c.upper);
     let first = constraints
         .iter()
-        .find(|c| c.steps > 0 && comp(c.lower) == comp(c.upper))?;
+        .filter(going_up)
+        .find(|c| !c.origin.is_checker())
+        .or_else(|| constraints.iter().find(going_up))?;
     // The way back from the upper end of `first` to its lower end, inside
-    // their component, by a walk that keeps the step into each node.
-    let mut came: BTreeMap<Level, &Constraint> = BTreeMap::new();
-    let mut todo = std::collections::VecDeque::from([first.upper]);
-    while let Some(node) = todo.pop_front() {
+    // their component: a step the checker made costs more than any number
+    // of steps the source wrote.
+    let cost = |c: &Constraint| -> u64 {
+        match c.origin.is_checker() {
+            true => 1 << 20,
+            false => 1,
+        }
+    };
+    let mut best: BTreeMap<Level, (u64, Option<&Constraint>)> = BTreeMap::new();
+    let mut todo = std::collections::BinaryHeap::new();
+    best.insert(first.upper, (0, None));
+    todo.push(std::cmp::Reverse((0u64, first.upper)));
+    while let Some(std::cmp::Reverse((so_far, node))) = todo.pop() {
+        if best.get(&node).is_some_and(|&(known, _)| known < so_far) {
+            continue;
+        }
         if node == first.lower {
             break;
         }
         for &step in out.get(at(node)).map(Vec::as_slice).unwrap_or(&[]) {
-            if comp(step.upper) == comp(first.lower)
-                && step.upper != first.upper
-                && !came.contains_key(&step.upper)
+            if comp(step.upper) != comp(first.lower) {
+                continue;
+            }
+            let total = so_far.saturating_add(cost(step));
+            if best
+                .get(&step.upper)
+                .is_none_or(|&(known, _)| total < known)
             {
-                came.insert(step.upper, step);
-                todo.push_back(step.upper);
+                best.insert(step.upper, (total, Some(step)));
+                todo.push(std::cmp::Reverse((total, step.upper)));
             }
         }
     }
-    let mut steps = vec![*first];
-    let mut node = first.lower;
     let mut back = Vec::new();
+    let mut node = first.lower;
     while node != first.upper {
-        let Some(step) = came.get(&node) else {
+        let Some(&(_, Some(step))) = best.get(&node) else {
             break;
         };
-        back.push(**step);
+        back.push(*step);
         node = step.lower;
     }
     back.reverse();
+    let mut steps = vec![*first];
     steps.extend(back);
     Some(steps)
 }
