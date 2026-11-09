@@ -123,8 +123,19 @@ const CALL_THAT_RUNS: &str = "a call that runs";
 const CALL_THAT_PASSES: &str = "a call that runs and takes or gives the `Opened`";
 
 /// What LUS4024 says of a function that runs with an `Opened` among its
-/// binders or in its result.
-const FUNCTION_THAT_PASSES: &str = "a function that runs and takes or gives the `Opened`";
+/// binders.
+const FUNCTION_THAT_TAKES: &str = "a function that runs and takes the `Opened`";
+
+/// What LUS4024 says of a function that runs with an `Opened` in its result.
+const FUNCTION_THAT_GIVES: &str = "a function that runs and gives the `Opened`";
+
+/// Where a function type passes an `Opened` on.
+enum Passes {
+    /// A binder takes one: where its type is written.
+    Takes(Origin),
+    /// The result gives one.
+    Gives,
+}
 
 /// What LUS4024 says of a `match` that branches.
 const MATCH_IN_PROGRAM: &str = "a `match` on a value in the program";
@@ -299,12 +310,22 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // A function that runs neither takes nor gives an `Opened` that
         // follows the rule: only a tracked function passes one on. Its
         // declaration says so, with a body or none (`lang.md` 4.8).
-        if self.passes_opened(&ty, self.kernel.store.origin(decl.ty))? {
-            let at = self.kernel.store.origin(decl.ty).unwrap_or(Origin::CHECKER);
-            let error = CheckError::new(at, CheckCode::MoreThanOneInstruction)
-                .with("statement", Datum::Text(FUNCTION_THAT_PASSES))
-                .note(RULE);
-            return Err(self.kernel.refuse_with(at, Why::Atomic, error));
+        let declared = self.kernel.store.origin(decl.ty).unwrap_or(Origin::CHECKER);
+        match self.passes_opened(&ty, declared)? {
+            Some(Passes::Takes(at)) => {
+                let error = CheckError::new(at, CheckCode::MoreThanOneInstruction)
+                    .with("statement", Datum::Text(FUNCTION_THAT_TAKES))
+                    .at(at, TAKEN_HERE)
+                    .note(RULE);
+                return Err(self.kernel.refuse_with(at, Why::Atomic, error));
+            }
+            Some(Passes::Gives) => {
+                let error = CheckError::new(declared, CheckCode::MoreThanOneInstruction)
+                    .with("statement", Datum::Text(FUNCTION_THAT_GIVES))
+                    .note(RULE);
+                return Err(self.kernel.refuse_with(declared, Why::Atomic, error));
+            }
+            None => {}
         }
         let Some(body) = decl.body() else {
             return Ok(());
@@ -322,13 +343,13 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     // ---- what a type holds --------------------------------------------------
 
-    /// True when the function type `ty` takes an `Opened` that follows the
-    /// rule among its binders not held at `ghost`, or gives one.
-    fn passes_opened(&mut self, ty: &Value, at: Option<Origin>) -> Result<bool, Refusal> {
-        let at = at.unwrap_or(Origin::CHECKER);
+    /// Whether the function type `ty` takes an `Opened` that follows the
+    /// rule among its binders not held at `ghost`, the first such binder, or
+    /// gives one.
+    fn passes_opened(&mut self, ty: &Value, at: Origin) -> Result<Option<Passes>, Refusal> {
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
-            return Ok(false);
+            return Ok(None);
         };
         let list = binders(self.kernel, telescope, at)?;
         let (inner, vars) = open_binders(self.kernel, &Context::new(), telescope)?;
@@ -337,11 +358,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let taken = binder_type(self.kernel, telescope, binder, earlier)?;
             let class = class::counting(self.kernel, &inner, binder.written, &taken)?;
             if class != Class::Zero && self.follows(&taken)? {
-                return Ok(true);
+                let written = self.kernel.store.origin(binder.ty).unwrap_or(at);
+                return Ok(Some(Passes::Takes(written)));
             }
         }
         let result = crate::eval::open(self.kernel, closure, &vars, at)?;
-        Ok(self.gives(&inner, &result, at)? > 0)
+        Ok((self.gives(&inner, &result, at)? > 0).then_some(Passes::Gives))
     }
 
     /// True when `ty` is an `Opened` that follows the rule: `Opened(name,

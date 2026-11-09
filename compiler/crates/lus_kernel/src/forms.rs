@@ -507,7 +507,7 @@ fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Res
 
 /// True when the global being checked sees the constructor `ctor`
 /// (`lang.md` 2.9).
-fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
+pub(crate) fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
     let signature = kernel.signature;
     let here = signature.module(kernel.global);
     signature

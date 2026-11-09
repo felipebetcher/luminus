@@ -1084,6 +1084,66 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
     false
 }
 
+/// True when `term`, a statement's value, runs a call of a definition that
+/// is an action or a tracked function in one of its parts that run: a
+/// branch of a `match`, the value or the rest of a binding, a field of a
+/// tuple. Such a value is code, though its type be of class `ghost`
+/// (`lang.md` 2.7, rule 6 of 1.3). A lambda is not entered: its body runs
+/// where it is called. Only the name a call is of is read, so the binders
+/// the walk passes under change nothing.
+///
+/// # Cost
+///
+/// One step for each part of the value that runs, and one lookup of the
+/// table of actions or of the kind of each definition called there.
+///
+/// # Called by
+///
+/// `crate::typing::let_type`, [`crate::typing::binding_scale_in`].
+pub(crate) fn runs_code<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    term: TermId,
+) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        match store.term(at) {
+            Some(Term::App(fun, args)) => {
+                if let Some(Term::Global(id, ..)) = store.term(fun)
+                    && (kernel.is_action(id)
+                        || class::kind_of_global(kernel, id, Origin::CHECKER)?
+                            == Some(Kind::Tracked))
+                {
+                    return Ok(true);
+                }
+                todo.extend(store.terms(args));
+            }
+            Some(Term::Let(id)) => {
+                if let Some(data) = store.let_data(id) {
+                    todo.push(data.value);
+                    todo.push(data.body);
+                }
+            }
+            Some(Term::Match(id)) => {
+                let Some(data) = store.match_data(id) else {
+                    continue;
+                };
+                todo.push(data.scrutinee);
+                todo.extend(
+                    store
+                        .branches(data.branches)
+                        .iter()
+                        .map(|branch| branch.body),
+                );
+                todo.extend(data.default);
+            }
+            Some(Term::Tuple(_, fields)) => todo.extend(store.terms(fields)),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// The value a binding gives its name when [`binds_action`] says its value
 /// `term` runs a call that is no term below its head: a new value for `term`
 /// under `env`, one value for every read under values that convert

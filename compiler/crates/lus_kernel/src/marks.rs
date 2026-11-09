@@ -390,11 +390,15 @@ enum Tree {
 struct Child {
     field: u32,
     class: Class,
+    /// The field's name, as the type that made the child declares it: a
+    /// type a branch refined may not read so where the binder is checked.
+    name: Name,
     tree: Tree,
 }
 
-/// The fields of a record a path can reach, each with its class.
-type Shape = Vec<(u32, Class)>;
+/// The fields of a record a path can reach, each with its class and its
+/// name.
+type Shape = Vec<(u32, Class, Name)>;
 
 /// A leaf read as the fields of `like`: a use of the whole is a use of every
 /// field, times the field's own class.
@@ -403,6 +407,7 @@ fn split(uses: Uses, like: &[Child]) -> Vec<Child> {
         .map(|child| Child {
             field: child.field,
             class: child.class,
+            name: child.name,
             tree: Tree::Leaf(uses.times(child.class)),
         })
         .collect()
@@ -480,9 +485,10 @@ fn add_at(tree: &mut Tree, path: &[u32], uses: Uses, shapes: &[Shape]) -> bool {
         *tree = Tree::Node(
             shape
                 .iter()
-                .map(|&(field, class)| Child {
+                .map(|&(field, class, name)| Child {
                     field,
                     class,
+                    name,
                     tree: Tree::Leaf(leaf.times(class)),
                 })
                 .collect(),
@@ -507,10 +513,16 @@ struct Misfit {
     path: Vec<u32>,
     /// How many times the leaf was used: `Zero` when it was left unused.
     count: Count,
-    /// The first use, when there were too many.
+    /// The first use: when there were too many, or, on a leaf one path left
+    /// unused, the use on another path.
     first: Origin,
     /// Whether no path used the leaf at all.
     never: bool,
+    /// The names of the fields of `path`, as the tree knows them.
+    names: Vec<Name>,
+    /// The class the last field of `path` is held at inside its record,
+    /// when the path has a field.
+    held: Option<Class>,
 }
 
 /// The first leaf whose uses do not fit its limit, which is the binder's
@@ -532,19 +544,25 @@ fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Misfit> {
                     count: uses.most,
                     first: uses.first_at,
                     never: false,
+                    names: Vec::new(),
+                    held: None,
                 });
             }
             (returns && limit == Limit::One && uses.least == Count::Zero).then_some(Misfit {
                 at: uses.unused_at,
                 path: Vec::new(),
                 count: Count::Zero,
-                first: Origin::CHECKER,
+                first: uses.first_at,
                 never: uses.most == Count::Zero,
+                names: Vec::new(),
+                held: None,
             })
         }
         Tree::Node(children) => children.iter().find_map(|child| {
             let mut found = misfit(&child.tree, limit.times(child.class), returns)?;
             found.path.insert(0, child.field);
+            found.names.insert(0, child.name);
+            found.held.get_or_insert(child.class);
             Some(found)
         }),
     }
@@ -2006,6 +2024,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                         count: Count::Many,
                         first: Origin::CHECKER,
                         never: false,
+                        names: Vec::new(),
+                        held: None,
                     };
                     let limit = Limit::of(scope.bound(lvl).map_or(Class::One, Bound::class));
                     return Err(self.usage(scope, lvl, limit, found, access_at));
@@ -2472,6 +2492,15 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let Some(Term::App(fun, _)) = self.kernel.store.term(value) else {
             return Ok(false);
         };
+        // A decided hole, a constructor or a type former is no function: its
+        // application is a proof or a value, and a decided hole is checked
+        // where it stands, with its locals given.
+        if matches!(
+            self.kernel.store.term(fun),
+            Some(Term::Decided(_) | Term::Ctor(..) | Term::TypeCon(..))
+        ) {
+            return Ok(false);
+        }
         let ty = typing::type_of(self.kernel, &scope.typing, fun)?;
         Ok(matches!(
             whnf(self.kernel, &ty)?.kind(),
@@ -2516,7 +2545,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             true => scope.place(lvl),
             false => known(found.at, place),
         };
-        let mark = match scope.bound(lvl).map(Bound::class) {
+        // The mark of what was left: the field's own class inside the
+        // record, or the binder's.
+        let class = found.held.or_else(|| scope.bound(lvl).map(Bound::class));
+        let mark = match class {
             Some(Class::Zero) => Mark::Erased,
             Some(Class::Tracked) => Mark::Tracked,
             Some(Class::Many) => Mark::Many,
@@ -2532,13 +2564,24 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Count::One => "once",
             Count::Many => "more than once",
         };
-        let fields = self.field_names(scope, lvl, &found.path);
+        let mut fields = self.field_names(scope, lvl, &found.path);
+        // A field the type in scope does not name, the tree may.
+        fields.resize(found.path.len(), Name(0));
+        for (name, known) in fields.iter_mut().zip(&found.names) {
+            if *name == Name(0) {
+                *name = *known;
+            }
+        }
         let mut error = CheckError::new(at, CheckCode::Usage)
             .with("path", Datum::Path(scope.name(lvl), fields))
             .with("mark", Datum::Mark(mark))
             .with("count", Datum::Text(count));
         if found.count == Count::Many && !found.first.is_checker() && found.first != at {
             error = error.at(found.first, "first use");
+        }
+        // Branches that disagree: where another path used it (`lang.md` 1.1).
+        if found.count == Count::Zero && !found.never && !found.first.is_checker() {
+            error = error.at(found.first, "used here");
         }
         self.kernel.refuse_with(at, Why::Marks, error)
     }
@@ -2671,8 +2714,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     at: uses.unused_at,
                     path: Vec::new(),
                     count: Count::Zero,
-                    first: Origin::CHECKER,
+                    first: uses.first_at,
                     never: uses.most == Count::Zero,
+                    names: Vec::new(),
+                    held: None,
                 }))
             }
             Tree::Node(children) => {
@@ -2724,7 +2769,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Ok(Left::Owed);
         };
         let mut found = Left::Owed;
-        for (field, held) in shape {
+        for (field, held, _) in shape {
             let child = self.child(node, field, at)?;
             match self.may_be_left(scope, &child, held, limit.times(held), depth - 1, at)? {
                 Left::Owed => return Ok(Left::Owed),
@@ -2796,8 +2841,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let mut class = bound.class();
         let shapes = self.shapes(scope, lvl, path, at)?;
         for (field, shape) in path.iter().zip(&shapes) {
-            match shape.iter().find(|(number, _)| number == field) {
-                Some(&(_, held)) => class = held,
+            match shape.iter().find(|(number, _, _)| number == field) {
+                Some(&(_, held, _)) => class = held,
                 None => return Err(self.refuse(at, Why::Malformed)),
             }
         }
@@ -2827,7 +2872,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let Some(shape) = self.shape(scope, &node, whole, at)? else {
                 return Err(self.refuse(at, Why::Malformed));
             };
-            if let Some(&(_, held)) = shape.iter().find(|(number, _)| *number == field) {
+            if let Some(&(_, held, _)) = shape.iter().find(|(number, _, _)| *number == field) {
                 whole = held;
             }
             shapes.push(shape);
@@ -2911,7 +2956,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             };
             let held =
                 class::field_held(self.kernel, &scope.typing, whole, binder.written, &field_ty)?;
-            shape.push((number, held));
+            shape.push((number, held, binder.name));
             earlier.push(eval::project(self.kernel, &node.value, number, at)?);
         }
         Ok(Some(shape))
@@ -3044,7 +3089,11 @@ mod tests {
 
     #[test]
     fn a_whole_use_of_a_record_uses_each_field_at_its_own_class() {
-        let shape = vec![(0, Class::One), (1, Class::Zero), (2, Class::Many)];
+        let shape = vec![
+            (0, Class::One, Name(0)),
+            (1, Class::Zero, Name(0)),
+            (2, Class::Many, Name(0)),
+        ];
         let mut tree = Tree::Leaf(Uses::none(Origin::CHECKER));
         assert!(add_at(
             &mut tree,

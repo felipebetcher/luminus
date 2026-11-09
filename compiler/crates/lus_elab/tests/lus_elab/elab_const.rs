@@ -164,7 +164,7 @@ fn a_binding_of_type_const_takes_a_computed_value() {
     assert_eq!(errors, Vec::<String>::new());
     // The binding has the type `u64`, and its value is what the checker
     // computed.
-    assert!(dump.contains("x: free u64 = constant pick(3)"), "{dump}");
+    assert!(dump.contains("x: u64 = constant pick(3)"), "{dump}");
     // A value form is computed as it is written, and a variable of the
     // program is not.
     assert_eq!(
@@ -303,10 +303,7 @@ fn a_local_constant_of_an_array_is_its_literal() {
     ));
     assert_eq!(errors, Vec::<String>::new());
     // A constant has no cell: each mention is its value.
-    assert!(
-        dump.contains("t: free Array(u32, 3) = [4, 5, 6]; x;"),
-        "{dump}"
-    );
+    assert!(dump.contains("t: Array(u32, 3) = [4, 5, 6]; x;"), "{dump}");
 }
 
 #[test]
@@ -315,7 +312,7 @@ fn a_constant_given_a_closed_call_is_computed_by_the_checker() {
         "a_constant_given_a_closed_call_is_computed_by_the_checker"
     ));
     assert_eq!(errors, Vec::<String>::new());
-    assert!(dump.contains("k: free u64 = constant ff(3)"), "{dump}");
+    assert!(dump.contains("k: u64 = constant ff(3)"), "{dump}");
     // An operator in it is bound inside what the checker computes.
     assert_eq!(
         own_errors(&lus_testkit::program!(

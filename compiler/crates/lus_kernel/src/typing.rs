@@ -2303,7 +2303,7 @@ fn objective_captures<S: Terms>(
         let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
             continue;
         };
-        let Some(ty) = path_type(kernel, cx, lvl, &path)? else {
+        let Some((ty, fields)) = path_type(kernel, cx, lvl, &path)? else {
             continue;
         };
         if kernel.local_facts.was_captured(kernel.global, &ty, cx) {
@@ -2332,6 +2332,9 @@ fn objective_captures<S: Terms>(
                 .under(body.1);
             if let Some(part) = part {
                 error = error.with("part", part);
+            }
+            if let Some((first, rest)) = fields.split_first() {
+                error = error.with("field", Datum::Path(*first, rest.to_vec()));
             }
             if mention.is_some() {
                 error = error.at(at, "the function that captures it");
@@ -2581,17 +2584,18 @@ fn read_held_paths<S: Terms>(
 
 /// The type of the path `path` of the local at `lvl` in `cx`: the type of
 /// the local, then of each field read off it. `None` where a step reads a
-/// field of what is no record.
+/// field of what is no record. With it, the name of each field of `path`.
 fn path_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     lvl: Lvl,
     path: &[u32],
-) -> Result<Option<Value>, Refusal> {
+) -> Result<Option<(Value, Vec<lus_term::ids::Name>)>, Refusal> {
     let Some(mut ty) = cx.at_level(lvl).map(|local| local.ty.clone()) else {
         return Ok(None);
     };
     let mut value = Value::var(lvl);
+    let mut names = Vec::with_capacity(path.len());
     for &field in path {
         let normal = whnf(kernel, &ty)?;
         let telescope = match normal.kind() {
@@ -2620,6 +2624,7 @@ fn path_type<S: Terms>(
         let Some(binder) = list.get(field as usize) else {
             return Ok(None);
         };
+        names.push(binder.name);
         let mut before = Vec::with_capacity(field as usize);
         for number in 0..field {
             before.push(eval::project(kernel, &value, number, Origin::CHECKER)?);
@@ -2627,7 +2632,7 @@ fn path_type<S: Terms>(
         ty = eval::binder_type(kernel, &telescope, binder, &before)?;
         value = eval::project(kernel, &value, field, Origin::CHECKER)?;
     }
-    Ok(Some(ty))
+    Ok(Some((ty, names)))
 }
 
 /// The types of the locals of `cx`, and of their fields, as far as
@@ -2756,6 +2761,11 @@ fn fields_of_local<S: Terms>(
             let &[only] = decl.ctors.as_slice() else {
                 return Ok(());
             };
+            // A field is read only where the constructor is seen (`lang.md`
+            // 2.9): a fact a sealed record holds is no fact elsewhere.
+            if !crate::forms::sees(kernel, only) {
+                return Ok(());
+            }
             let count = store.telescope_len(decl.own_params) as usize;
             let Some(params) = args.get(..count) else {
                 return Ok(());
@@ -3229,9 +3239,14 @@ fn app_type<S: Terms>(
         // 6 of `lang.md` 1.3).
         let in_code = counted && !(kind == Some(Kind::Runs) && cx.in_tracked_function());
         if !in_code && !action::is_term(kernel, cx, fun, args)? {
-            let data = match store.term(fun) {
-                Some(Term::Global(id, ..)) => vec![("definition", Datum::Global(id))],
-                _ => Vec::new(),
+            // A call of a definition stands at the name of what it calls.
+            let (data, at) = match store.term(fun) {
+                Some(Term::Global(id, ..)) => {
+                    let head = place(kernel, fun);
+                    let at = if head.is_checker() { at } else { head };
+                    (vec![("definition", Datum::Global(id))], at)
+                }
+                _ => (Vec::new(), at),
             };
             let note = match cx.in_tracked_function() && cx.position() != Position::Erased {
                 true => NO_CODE_HERE,
@@ -3379,7 +3394,8 @@ fn let_body<S: Terms>(
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
     if data.written != Written::Ghost
         && (action::is_action_call(kernel, cx, data.value)?
-            || action::calls_tracked(kernel, cx, data.value)?)
+            || action::calls_tracked(kernel, cx, data.value)?
+            || action::runs_code(kernel, data.value)?)
     {
         kernel.code_bindings.insert((kernel.global, id));
     }
@@ -3475,7 +3491,8 @@ pub fn binding_scale<S: Terms>(
 ///
 /// One [`crate::class::counting`] of the binder's type. For a binding of class
 /// `ghost` it also asks [`crate::action::is_action_call`] of the value, when the caller
-/// does not know, and [`crate::action::calls_tracked`], and, if both say no,
+/// does not know, [`crate::action::calls_tracked`] and
+/// [`crate::action::runs_code`], and, if all say no,
 /// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
 /// follows the value down its projections only.
 ///
@@ -3509,6 +3526,7 @@ pub fn binding_scale_in<S: Terms>(
                 None => {
                     action::is_action_call(kernel, cx, value)?
                         || action::calls_tracked(kernel, cx, value)?
+                        || action::runs_code(kernel, value)?
                 }
             };
         return Ok(if in_code || may_not_end(kernel, value) {
