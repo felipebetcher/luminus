@@ -1711,9 +1711,10 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
 }
 
 #[test]
-fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
-    // Under `T: free Type` and `x: Natural`, `natural_total_remainder(x, align(T))` is one unknown
-    // with no fact, and what stands inside it is not read.
+fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_one_by_a_term() {
+    // Under `T: free Type` and `x: Natural`, `natural_total_remainder(x, align(T))` is a remainder
+    // by a term that is not a literal: the atom of `align(T)`, the quotient
+    // and its product with the divisor, and the remainder (`lang.md` 3.1).
     let (mut m, [_, _, rem]) = with_arithmetic();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1722,8 +1723,8 @@ fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
     let by = m.fx.call(m.align, &[t]);
     let measured = m.fx.call(rem, &[x, by]);
     let problem = m.reads(&[many, nat], measured, 0);
-    assert_eq!(problem.unknowns, 1);
-    assert_eq!(problem.facts.len(), 0);
+    assert_eq!(problem.guarded.len(), 2);
+    assert!(!problem.products.is_empty());
 }
 
 #[test]

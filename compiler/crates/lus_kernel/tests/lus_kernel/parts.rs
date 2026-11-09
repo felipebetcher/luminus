@@ -481,6 +481,7 @@ fn two_halves_are_the_whole() {
             differ: vec![linear(0, &[])],
             guarded: Vec::new(),
             products: Vec::new(),
+            signed: Vec::new(),
         }
     );
 }

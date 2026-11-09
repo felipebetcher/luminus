@@ -328,13 +328,31 @@ pub fn decide_remembering(
     if made.is_empty() {
         return Decision::Undecided(values.clone());
     }
-    match decide_linear(&extended, goal, budget, solved) {
+    // The real shadow first: the facts of products mostly refute a goal
+    // over the rationals already, by one sum, where the integer search
+    // would split on values of large coefficients one by one.
+    let found = match real_shadow(&extended, budget) {
+        Some(certificate) => Decision::Proved(certificate),
+        // The round is a search with no promise: where it fails, a
+        // certificate deeper than one may be among them, the goal is not
+        // decided.
+        None => match decide_linear(&extended, goal, budget, solved) {
+            Decision::Fault(_) => Decision::Undecided(values.clone()),
+            other => other,
+        },
+    };
+    match found {
         Decision::Proved(certificate) => {
             let own = u32::try_from(problem.facts.len()).unwrap_or(u32::MAX);
             let own_guarded = u32::try_from(problem.guarded.len()).unwrap_or(u32::MAX);
             let wrapped = crate::products::wrapped((own, own_guarded), &made, &certificate);
             match check(problem, &wrapped) {
                 Ok(()) => Decision::Proved(wrapped),
+                // A proof deeper than a certificate may be is no proof the
+                // round found: the goal is not decided.
+                Err(lus_kernel::certificate::CertificateError::TooDeep { .. }) => {
+                    Decision::Undecided(values.clone())
+                }
                 Err(why) => Decision::Fault(format!("the certificate was refused: {why}")),
             }
         }
@@ -352,6 +370,59 @@ pub fn decide_remembering(
 
 /// [`decide_remembering`] of the linear facts alone: what a product of
 /// unknowns is a product of is not read.
+/// A refutation of the facts of `problem` over the rationals, as a sum of
+/// them with whole multipliers that is a negative constant, when the
+/// elimination over the rationals finds one: a certificate over integers
+/// of one `Add` and one end. `None` where the facts have a solution over the
+/// rationals, or the elimination gives anything else.
+fn real_shadow(problem: &Problem, budget: u64) -> Option<Certificate> {
+    if problem.facts.is_empty() || !problem.strict.is_empty() || !problem.rational.is_empty() {
+        return None;
+    }
+    let facts: Vec<u32> = (0..problem.facts.len())
+        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
+        .collect();
+    let crate::fourier::Outcome::NoSolution(certificate) =
+        crate::fourier::search(problem, &facts, &[], budget).ok()?
+    else {
+        return None;
+    };
+    let parts = match &certificate {
+        Certificate::AddRational { parts, then }
+            if matches!(
+                **then,
+                Certificate::End(EndAt::Negative(FactRef::Derived(0)))
+            ) =>
+        {
+            parts.clone()
+        }
+        Certificate::End(EndAt::Negative(reference)) => {
+            return Some(Certificate::End(EndAt::Negative(*reference)));
+        }
+        _ => return None,
+    };
+    // The multipliers over one denominator, which scales the negative
+    // constant by a number above zero.
+    let mut denominator = BigUint::from(1u8);
+    for (_, by) in &parts {
+        let common = lus_term::arith::linear::gcd(&denominator, by.denominator());
+        denominator = (&denominator * by.denominator()) / common;
+    }
+    let mut whole = Vec::with_capacity(parts.len());
+    for (reference, by) in parts {
+        let scaled = by.times(&Rational::from(BigInt::from(denominator.clone())));
+        if *scaled.denominator() != BigUint::from(1u8) || scaled.is_negative() {
+            return None;
+        }
+        whole.push((reference, scaled.numerator().magnitude().clone()));
+    }
+    let made = Certificate::Add {
+        parts: whole,
+        then: Box::new(Certificate::End(EndAt::Negative(FactRef::Derived(0)))),
+    };
+    check(problem, &made).is_ok().then_some(made)
+}
+
 fn decide_linear(problem: &Problem, goal: &[u32], budget: u64, solved: &mut Solved) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {

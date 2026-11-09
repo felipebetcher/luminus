@@ -1213,10 +1213,20 @@ pub fn fold<S: Terms>(
         })
         .collect();
     products.sort_by_key(|product| product.unknown);
+    // Each atom of sort `Integer`, and each integer a rule makes, is two
+    // unknowns `u - v`.
+    let signed = table
+        .first
+        .iter()
+        .zip(&table.value_sort)
+        .filter(|(_, sort)| **sort == Some(Sort::Integer))
+        .map(|(first, _)| (Unknown(*first), Unknown(first.saturating_add(1))))
+        .collect();
     let mut problem = Problem {
         unknowns: table.unknowns,
         rational: table.rational.clone(),
         products,
+        signed,
         ..Problem::new()
     };
     for (at, source) in sources.iter().enumerate() {

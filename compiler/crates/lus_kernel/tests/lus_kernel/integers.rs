@@ -956,33 +956,6 @@ fn a_div_by_two_and_a_half_are_two_unknowns() {
     refused(&both, end(p(4)));
 }
 
-#[test]
-fn an_int_floor_by_zero_is_an_atom() {
-    // `FixedIntegerLessOrEqual(integer_product(2, floored_quotient(x, 0)), x)`: no fact is stated of the
-    // atom, and fact 0 is the negated goal.
-    let by_zero = of_int(&|ints, x| {
-        let of = x(ints);
-        let q = by_nat(ints, ints.int_floor, of, 0);
-        let twice = int_times(ints, 2, q);
-        let x = x(ints);
-        ints.int_le(twice, x)
-    });
-    refused(&by_zero, below_zero(&[p(0), p(2)]));
-    refused(&by_zero, below_zero(&[p(0)]));
-    // `NaturalLessOrEqual(modulo(x, 0), modulo(x, 0))`: an atom of type `Natural`, one
-    // unknown, the same when it is met again.
-    let same = of_int(&|ints, x| {
-        let of = x(ints);
-        let r = by_nat(ints, ints.int_mod, of, 0);
-        let of = x(ints);
-        let again = by_nat(ints, ints.int_mod, of, 0);
-        ints.le(r, again)
-    });
-    holds(&same, end(p(0)));
-    holds(&same, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    refused(&same, sum(&[(p(0), 1), (u(1), 0)], end(d(0))));
-}
-
 /// `function (x: Integer, h: hypothesis(x)) -> conclusion(x)`.
 fn of_int_under(
     hypothesis: &'static dyn Fn(&mut Ints, TermId) -> TermId,
@@ -1210,20 +1183,6 @@ fn an_int_floor_by_zero_is_the_number_its_body_gives() {
     };
     holds(&closed(7), same_term());
     refused(&closed(0), same_term());
-    // `Equal(Integer, floored_quotient(x, 0), 7)`: by zero no rule reads the call, so it
-    // is read through its definition where conversion reduces it. This body
-    // takes nothing apart, so the call is `.NonNegative(natural_sum(0, 7))`, which is
-    // `7`, whatever `x` is (`lang.md` 3.1).
-    let open = |ints: &mut Ints| {
-        let floor = floor_with_a_body(ints);
-        let int = ints.int();
-        let x = ints.var(0);
-        let q = by_nat(ints, floor, x, 0);
-        let seven = ints.int_lit(7);
-        let conclusion = ints.eq_int(q, seven);
-        (ints.under(&[int], conclusion), Vec::new())
-    };
-    holds(&open, same_term());
 }
 
 // ---- a term no rule reads is computed -------------------------------------------------

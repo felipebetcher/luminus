@@ -184,6 +184,54 @@ pub fn with_products(problem: &Problem) -> (Problem, Made) {
             }
         }
     }
+    // (b) of integers of either sign: for each two that a product joins,
+    // each bound of one times each bound of the other, a bound being a fact
+    // over the two unknowns of that integer alone. Neither has an `x >= 0`
+    // of its own: `u - v` is any integer.
+    let pair_of: BTreeMap<Unknown, usize> = problem
+        .signed
+        .iter()
+        .enumerate()
+        .flat_map(|(at, (u, v))| [(*u, at), (*v, at)])
+        .collect();
+    let mut joined: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for product in &integer {
+        if let [x, y] = product.factors.as_slice()
+            && let (Some(a), Some(b)) = (pair_of.get(x), pair_of.get(y))
+        {
+            joined.insert(((*a).min(*b), (*a).max(*b)));
+        }
+    }
+    let pair_bounds = |at: usize| -> Vec<(FactRef, Linear)> {
+        let Some((u, v)) = problem.signed.get(at) else {
+            return Vec::new();
+        };
+        (0..problem.facts.len())
+            .filter_map(|index| {
+                let fact = whole(index)?;
+                (!fact.terms.is_empty()
+                    && fact
+                        .terms
+                        .iter()
+                        .all(|(unknown, _)| unknown == u || unknown == v))
+                .then(|| {
+                    (
+                        FactRef::Problem(u32::try_from(index).unwrap_or(u32::MAX)),
+                        fact.clone(),
+                    )
+                })
+            })
+            .collect()
+    };
+    for (a, b) in joined {
+        let left = pair_bounds(a);
+        let right = pair_bounds(b);
+        for (one, l) in &left {
+            for (other, r) in &right {
+                add(*one, *other, multiply.times(l, r));
+            }
+        }
+    }
     // (a) under a guard: each guard of a guarded fact that names a factor
     // or a product, times each divisor, under the same guards: a guard is a
     // fact in hand only where its guarded fact is used.

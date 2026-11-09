@@ -68,6 +68,9 @@ pub struct Problem {
     /// factors, which are no products, of one sort (`lang.md` 3.1). A step
     /// that multiplies two facts names the product of two unknowns by it.
     pub products: Vec<Product>,
+    /// The pairs of unknowns of the integer sort that are one integer of
+    /// either sign, `u - v`. The facts of products read them; no step does.
+    pub signed: Vec<(Unknown, Unknown)>,
 }
 
 /// An unknown that is a product of unknowns.
@@ -380,7 +383,8 @@ lus_image::image_struct!(Problem {
     strict,
     differ,
     guarded,
-    products
+    products,
+    signed
 });
 lus_image::image_struct!(Guarded { guards, then });
 lus_image::image_struct!(Product { unknown, factors });
