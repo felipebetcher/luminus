@@ -5446,7 +5446,8 @@ program, in the order they are declared. Everything else of this section is an
 
 A decimal literal is typed by the expected type: `Natural`, `Integer`, an integer type
 whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
-fit its integer type is an error (LUS2015). No integer type is the default:
+fit its integer type is an error (LUS2015), except where no value reaches
+(below). No integer type is the default:
 in code that runs, a literal that nothing gives a type is LUS2002, "cannot
 infer", since the width matters there. A literal whose type is an unknown
 where it stands waits for the end of its definition, as any unknown does
@@ -5469,6 +5470,13 @@ key: it stands as a `match` on the key, which each copy decides, so each copy
 holds one immediate. It has to fit each integer type the keys can give, or it
 is LUS2015 at the first it does not fit: `0` fits `FixedInteger(sign, width)`, and
 `300` does not fit `FixedInteger(.Unsigned, width)`, since `width` can be `.Bits8`.
+
+A literal that does not fit its integer type where the hypotheses in scope
+refute themselves is never reached, and is no error: it stands as the
+`match` with no branch on a proof of `Empty` from them (section 3). So with
+`fits: 300 < power_of_two(bits(width))` in scope, `300` at
+`FixedInteger(.Unsigned, width)` checks: the copy at `.Bits8` holds `300 <
+256`, and the others hold the immediate.
 
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Integer` or a value of a signed type. Where an

@@ -10674,7 +10674,17 @@ fn entry_applied<'r>(
 
 /// The `match` with no branch on a proof of `Empty`, at the type `stated`:
 /// the proof of any goal under a contradiction (`lang.md` 3.2).
-fn no_branch<'r>(
+///
+/// # Cost
+///
+/// One [`quote`] of `stated` for the motive, and one `match` added to the
+/// store.
+///
+/// # Called by
+///
+/// [`Decide::equality_reading`], [`Decide::by_a_contradiction`],
+/// [`Decide::split`], `crate::literal::never_reached`.
+pub(crate) fn no_branch<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
     scrutinee: TermId,

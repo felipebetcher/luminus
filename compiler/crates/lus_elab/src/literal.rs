@@ -227,7 +227,13 @@ fn typed<'r>(
         _ => match integer_at(ctx.cx(), &forced, 0)? {
             Integer::Closed(ty) => match ty.bits_of(negative, &number) {
                 Some(bits) => Ok(machine(ctx, ty, bits, origin)),
-                None => Err(does_not_fit(ctx, expr, ty, negative, &text)),
+                // Where the hypotheses refute themselves the literal is never
+                // reached: the copy of a key whose width the program ruled
+                // out, `fits: 300 < power_of_two(bits(width))` at `.Bits8`.
+                None => match never_reached(ctx, expected, origin)? {
+                    Some(term) => Ok(term),
+                    None => Err(does_not_fit(ctx, expr, ty, negative, &text)),
+                },
             },
             // A sign or a width that is a key is a constructor in each copy
             // of the body: the literal is one of each case, and fits each.
@@ -520,6 +526,55 @@ fn by_case<'r>(
         invert: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
+}
+
+/// The `match` with no branch on a proof of `Empty` from the hypotheses in
+/// scope, at the type `expected`: what stands for a literal that does not
+/// fit its type where no value reaches (`lang.md` 2.11). `None` where the
+/// hypotheses do not refute themselves.
+///
+/// # Cost
+///
+/// One [`Ctx::ask_quietly`] of `Empty`, which a literal that fits never
+/// pays.
+///
+/// # Called by
+///
+/// `typed`.
+fn never_reached<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<TermId>> {
+    let Some(empty) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEmpty)
+    else {
+        return Ok(None);
+    };
+    let none = ctx.cx().region().run(Vec::new());
+    let goal = lus_core::make::type_con_value(ctx.cx(), empty, none);
+    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
+        return Ok(None);
+    };
+    // The proof is bound as a ghost and the `match` is on that binding, as
+    // `none: Empty = _; match none { }` writes it.
+    let under = Lvl(ctx.depth().0.saturating_add(1));
+    let scrutinee = ctx.add(Term::Var(lus_term::ids::Ix(0)), origin);
+    let body = crate::holes::no_branch(ctx.cx_mut(), under, scrutinee, expected)?;
+    let ty = ctx.quote(&goal)?;
+    let name = ctx.no_name();
+    Ok(Some(crate::memory::binding(
+        ctx,
+        name,
+        ty,
+        lus_term::term::Written::Ghost,
+        proof,
+        body,
+        origin,
+    )))
 }
 
 /// A closed `Natural`, in binary.
