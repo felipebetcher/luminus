@@ -2770,13 +2770,17 @@ impl Numbers {
         let dec = hand.dec_ty();
         let eq_ref = hand.function_of("memory.decide_address_equal", &binders, dec);
 
-        // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys:
-        // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { Bits64 }`.
-        let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
-        hand.b.declare_ctor(sign, "Signed", &[], &[]);
-        let width = hand.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w64 = hand.b.declare_ctor(width, "Bits64", &[], &[]);
+        // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys,
+        // the `Sign` and the `Width` of the library.
+        let builtins = *hand.b.signature.builtins();
+        let (Some(sign), Some(width), Some(unsigned), Some(w64)) = (
+            builtins.type_con(Known::FixedIntegersSign),
+            builtins.type_con(Known::FixedIntegersWidth),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.ctor(Known::FixedIntegersWidthBits64),
+        ) else {
+            panic!("the fixture declares `Sign` and `Width`");
+        };
         let sum = hand.tuple_ty(&[("sum", Word), ("eq", Erased)]);
         let (sign_ty, width_ty) = (hand.b.type_con(sign), hand.b.type_con(width));
         let mut operands = vec![

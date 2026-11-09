@@ -1214,8 +1214,10 @@ pub fn calls_tracked<S: Terms>(
             let goal = whnf(kernel, &goal)?;
             class::kind_of_function(kernel, cx, &goal)?
         }
+        // Typing checked the head where the call stands: its type is read,
+        // not checked again, so the lowering asks this at an instance too.
         _ => {
-            let fun_ty = typing::type_of(kernel, cx, fun)?;
+            let fun_ty = typing::checked_type(kernel, cx, fun)?;
             let fun_ty = whnf(kernel, &fun_ty)?;
             class::kind_of_function(kernel, cx, &fun_ty)?
         }

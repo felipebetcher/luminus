@@ -75,9 +75,12 @@ impl Hand {
         // The checker gives a declared type a size when it knows it by name
         // (`lang.md` 3.3), and the backend's table knows `Integer` by its
         // qualified name (`lang.md` 5).
-        b.signature
-            .builtins_mut()
-            .set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        let builtins = b.signature.builtins_mut();
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersWidthBits64, Found::Ctor(w64));
         let names = BTreeMap::from([(integer, "fixed_integers.FixedInteger".to_string())]);
         Hand {
             b,
