@@ -7830,8 +7830,14 @@ it states a fixed set of facts and decides again, once:
   wherever the guarded fact is used;
 - for each product of two unknowns `x * y`, each bound of `x` times each bound
   of `y`: a bound is a fact that names one unknown, and the `x >= 0` it
-  carries.
+  carries;
+- for each two integers of either sign that a product joins, `u - v` and
+  `u' - v'`, each bound of one times each bound of the other: a bound of
+  such an integer is a fact that names its two unknowns and no other, since
+  neither has an `x >= 0` of its own.
 
+The round first looks for a refutation over the rationals, one sum of the
+facts with whole multipliers, and then searches over the integers.
 Each is the product of two facts that are at least zero, so it holds. A
 product of unknowns that this makes and the problem does not have is an
 unknown of its own, the product of its factors. The

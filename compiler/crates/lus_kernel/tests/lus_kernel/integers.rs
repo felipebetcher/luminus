@@ -52,8 +52,6 @@ struct Ints {
     int_sub: GlobalId,
     int_mul: GlobalId,
     int_div: GlobalId,
-    int_floor: GlobalId,
-    int_mod: GlobalId,
     int_le: GlobalId,
     int_lt: GlobalId,
     not: GlobalId,
@@ -247,8 +245,6 @@ fn ints() -> Ints {
         int_sub,
         int_mul,
         int_div,
-        int_floor,
-        int_mod,
         int_le,
         int_lt,
         not,
@@ -823,15 +819,6 @@ fn of_nat(conclusion: &'static Over) -> impl Fn(&mut Ints) -> Stated {
         let nat = ints.nat();
         let conclusion = conclusion(ints, &|ints| ints.var(0));
         (ints.under(&[nat], conclusion), Vec::new())
-    }
-}
-
-/// `function (x: Integer) -> conclusion(x)`.
-fn of_int(conclusion: &'static Over) -> impl Fn(&mut Ints) -> Stated {
-    move |ints: &mut Ints| {
-        let int = ints.int();
-        let conclusion = conclusion(ints, &|ints| ints.var(0));
-        (ints.under(&[int], conclusion), Vec::new())
     }
 }
 
