@@ -7430,8 +7430,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   computes to a spelling over closed numbers is the fraction it spells, and
   `part_sum`, `part_half`, and `part_product` with a literal on one side are
   interpreted where their call stands, before they unfold. A `part_product` of two parts that are not literals is
-  their product (below, "Products"). Any other term of type `Part` is an atom, as the part of a token
-  that differs by case is (section 4.6). A fact over parts is
+  their product (below, "Products"). Any other term of type `Part` is read
+  through its definition where conversion reduces it, as a term of type
+  `Natural` is, and is an atom where it is stuck, as the part of a token that
+  differs by case is (section 4.6). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
 

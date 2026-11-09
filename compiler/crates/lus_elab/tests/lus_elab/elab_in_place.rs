@@ -397,12 +397,34 @@ fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
                 .iter()
                 .map(|term| print(*term))
                 .collect();
-            let evidence: Option<&Evidence> =
-                data.certificate.and_then(|id| cx.store().evidence(id));
+            // Each term the evidence holds, a reading among them, is shown as
+            // it prints: two readings of one goal are one term, wherever
+            // the store keeps each.
+            let mut terms: Vec<String> = Vec::new();
+            let evidence: Option<Evidence> = data
+                .certificate
+                .and_then(|id| cx.store().evidence(id))
+                .cloned()
+                .map(|mut evidence| {
+                    let mut name = |term: TermId| -> Result<TermId, ()> {
+                        let printed = print(term);
+                        let at = match terms.iter().position(|seen| *seen == printed) {
+                            Some(at) => at,
+                            None => {
+                                terms.push(printed);
+                                terms.len() - 1
+                            }
+                        };
+                        Ok(TermId::new(u32::try_from(at).unwrap_or(u32::MAX)))
+                    };
+                    let _ = evidence.map_terms(&mut name);
+                    evidence
+                });
             format!(
-                "goal: {}\nhypotheses: {}\ncertificate: {evidence:?}",
+                "goal: {}\nhypotheses: {}\ncertificate: {evidence:?}\nterms: {}",
                 print(data.goal),
-                hypotheses.join(", ")
+                hypotheses.join(", "),
+                terms.join("; ")
             )
         }),
         _ => None,

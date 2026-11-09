@@ -2138,8 +2138,13 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::ReadInt(of));
                     }
                     IntShape::Atom(atom) => {
-                        let node = self.atom(cx, Kind::Int, atom, Sort::Integer)?;
-                        done.push(node);
+                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                            Some(read) => jobs.push(Job::ReadInt(read)),
+                            None => {
+                                let node = self.atom(cx, Kind::Int, atom, Sort::Integer)?;
+                                done.push(node);
+                            }
+                        }
                     }
                 },
                 Job::Number(number) => {
@@ -2479,9 +2484,16 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(PartJob::Read(right));
                         jobs.push(PartJob::Read(left));
                     }
+                    // As a term of type `Natural` is: read through its
+                    // definition where conversion reduces it (`lang.md` 3.1).
                     PartShape::Atom(atom) => {
-                        let node = self.atom(cx, Kind::Part, atom, Sort::Part)?;
-                        done.push(node);
+                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                            Some(read) => jobs.push(PartJob::Read(read)),
+                            None => {
+                                let node = self.atom(cx, Kind::Part, atom, Sort::Part)?;
+                                done.push(node);
+                            }
+                        }
                     }
                 },
                 PartJob::Call(known, arity) => {
@@ -2876,6 +2888,33 @@ enum PartShape<'r> {
 /// literals computes to one (`lang.md` 2.10). Any other call is read as it
 /// was written, before its body unfolds.
 fn part_shape<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<PartShape<'r>, CoreError> {
+    let written = part_shape_written(cx, builtins, value)?;
+    let PartShape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    // As a term of type `Natural` is, a term no row reads is computed one
+    // unfolding at a time: `joins.join(1, q)` of a `joins` that is
+    // `.Joins(part_sum, ..)` is `part_sum(1, q)` (`lang.md` 3.1).
+    let mut at = atom;
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match part_shape_written(cx, builtins, &body)? {
+            PartShape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(PartShape::Atom(atom))
+}
+
+/// The row of the table of `Part` a term falls in as it is written, or an
+/// atom.
+fn part_shape_written<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,
     value: &Value<'r>,

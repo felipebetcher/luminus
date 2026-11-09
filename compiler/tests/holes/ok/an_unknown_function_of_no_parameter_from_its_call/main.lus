@@ -4,7 +4,7 @@
 // `_` stands only where nothing runs (lang.md 2.3), so `call0` and `value` are
 // erased, and `h` is positional: it occurs in the type of `e` only as the head
 // of a call (lang.md 2.3).
-// The hole of `five() + 1` is decided with that function called.
+// The hole of `x + constant five()` is decided with that function called.
 
 call0 = ghost function (h: function () -> u64, e: h() == 5) -> u64 {
     h()
@@ -18,6 +18,9 @@ five = function () -> u64 {
     5
 };
 
-public next = function () -> u64 {
-    constant { five() + 1 }
+public next = function (x: u64) -> u64 {
+    match x < 10 {
+        .Yes { x + constant five() }
+        .No { x }
+    }
 };
