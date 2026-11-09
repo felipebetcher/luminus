@@ -381,7 +381,10 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
 3. A literal whose type still waits is typed by what the definition fixed,
    or is LUS2002.
 4. The equations that wait are tried again, and the pinned step of 2.3 is
-   taken.
+   taken. An equation the step applies to was tried first-order already
+   when it came to wait (`Unifier::wait`): its arguments were compared
+   pairwise under a mark of the metas and the level graph, and kept only
+   where every pair converted.
 5. The casts that waited are settled.
 6. A measure is searched for each recursion that owes one
    (`measure_search::run`).
