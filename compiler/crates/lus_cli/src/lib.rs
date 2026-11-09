@@ -911,7 +911,13 @@ fn kernel(
             answer
         }
     };
-    if std::env::var_os("LUS_LEVEL_COUNT").is_some() {
+    if let Ok(origins) = std::env::var("LUS_TRACE_ORIGINS") {
+        for origin in origins.split(',').filter_map(|text| text.parse::<u32>().ok()) {
+            let loc = run.ctx().loc(lus_term::ids::Origin(origin));
+            eprintln!("LUSORIGIN {} {:?}", origin, loc);
+        }
+    }
+    if lus_term::debug_on!("LUS_LEVEL_COUNT") {
         let global_name = build::qualified_names(session, run);
         for index in 0..run.ctx().cx().signature().global_count() {
             let id = lus_term::ids::GlobalId::new(index);

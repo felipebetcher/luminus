@@ -75,6 +75,12 @@ pub struct Graph {
     core: BTreeMap<Level, LevelId>,
     /// The constraints the checks of the current module asked for, in order.
     constraints: Vec<Constraint>,
+    /// The places in `constraints` of those each global's check asked for.
+    by_global: BTreeMap<GlobalId, Vec<u32>>,
+    /// What the checks of the globals of each block may assume, by the first
+    /// context of the block: its `within` and the program's constraints read
+    /// so far, with the longest paths asked of them kept.
+    assumed: BTreeMap<ContextId, Rc<RefCell<Hypotheses>>>,
     /// The inner levels of each context, read off its declaration.
     withins: RefCell<BTreeMap<ContextId, Rc<Within>>>,
     /// The node of each inner level read at a mark, by the node of the mark
@@ -515,13 +521,14 @@ impl Graph {
                 );
             }
         }
-        if std::env::var("LUS_TRACE_GLOBAL").ok().and_then(|t| t.parse::<u32>().ok())
+        if lus_term::debug_number!("LUS_TRACE_GLOBAL")
             == Some(global.index())
         {
             let at = self.constraints.len();
             eprintln!(
-                "LUSCON {} {}->{} +{} core {:?} {:?} {}",
+                "LUSCON {} origin={} {}->{} +{} core {:?} {:?} {}",
                 at,
+                origin.0,
                 lower.0,
                 upper.0,
                 steps,
@@ -530,6 +537,10 @@ impl Graph {
                 std::backtrace::Backtrace::force_capture()
             );
         }
+        self.by_global
+            .entry(global)
+            .or_default()
+            .push(count(self.constraints.len()));
         self.constraints.push(Constraint {
             lower,
             upper,
@@ -578,7 +589,7 @@ impl Graph {
             );
         }
         self.read = count.max(self.read);
-        if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        if lus_term::debug_on!("LUS_LEVEL_TRACE") {
             self.trace = Some(
                 (0..signature.global_count())
                     .map(GlobalId::new)
@@ -605,6 +616,8 @@ impl Graph {
     /// Linear in what is dropped.
     pub fn end_module(&mut self) {
         self.constraints.clear();
+        self.by_global.clear();
+        self.assumed.clear();
         self.inner_nodes.clear();
         self.links.clear();
         self.mark_nodes.clear();
@@ -643,7 +656,7 @@ enum Point2 {
 /// `out` holds, for each level, the constraints from it, `(to, steps)`.
 /// Once [`Hypotheses::consistent`] said yes, no cycle goes up a level, so a
 /// longest path is finite.
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct Hypotheses {
     out: BTreeMap<Point2, Vec<(Point2, u32)>>,
     /// The longest paths from each level asked so far.
@@ -992,7 +1005,7 @@ fn check_context<S: Terms>(
     let Some(context) = kernel.signature.context(id) else {
         return Err(refuse(Why::Malformed));
     };
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         eprintln!(
             "LUSCONTEXT {} levels={:?} inner={:?} mark={:?} variance={:?} edges={:?} within={:?}",
             global.index(),
@@ -1042,7 +1055,7 @@ fn check_context<S: Terms>(
     };
     let all = context.edges.iter().chain(&context.within);
     if !all.clone().all(|&(from, to, _)| closed(from) && closed(to)) {
-        if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        if lus_term::debug_on!("LUS_LEVEL_TRACE") {
             let open: Vec<(u32, Option<u32>)> = all
                 .clone()
                 .flat_map(|&(from, to, _)| [from, to])
@@ -1105,7 +1118,7 @@ fn check_context<S: Terms>(
             return Err(refuse(Why::Malformed));
         };
         if !asked.entail(lower, upper, steps) {
-            if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            if lus_term::debug_on!("LUS_LEVEL_TRACE") {
                 eprintln!("LUSINNEREXIST {} {:?} {:?} {}", global.index(), lower, upper, steps);
             }
             return Err(refuse(Why::Instance));
@@ -1140,13 +1153,13 @@ fn check_context<S: Terms>(
 /// [`crate::Checking::module`].
 pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let context = kernel.signature.context_id(id);
-    if context.is_none() && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if context.is_none() && lus_term::debug_on!("LUS_LEVEL_TRACE") {
         eprintln!("LUSNOCTX {}", id.index());
     }
     if let Some(context) = context
         && let Err(refusal) = check_context(kernel, context, id)
     {
-        if std::env::var_os("LUS_LEVEL_COUNT").is_none() {
+        if !lus_term::debug_on!("LUS_LEVEL_COUNT") {
             return Err(refusal);
         }
         kernel.levels.checked.insert(context);
@@ -1157,11 +1170,15 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
     }
     let mine: Vec<Constraint> = kernel
         .levels
-        .constraints
-        .iter()
-        .filter(|constraint| constraint.global == id)
-        .copied()
-        .collect();
+        .by_global
+        .get(&id)
+        .map(|places| {
+            places
+                .iter()
+                .filter_map(|&at| kernel.levels.constraints.get(at as usize).copied())
+                .collect()
+        })
+        .unwrap_or_default();
     if mine.is_empty() {
         return Ok(());
     }
@@ -1187,11 +1204,32 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
     let empty = LevelContext::default();
     let declared = declared.unwrap_or(&empty);
     let lowest = graph.lowest;
-    let mut hypotheses = Hypotheses::of(declared.within.iter().chain(&graph.program), lowest);
+    // The members of a block share `within`, so what they may assume is
+    // read once for the block.
+    let shared = match context {
+        Some(context) => {
+            let block = kernel.signature.block_of(context);
+            let found = graph.assumed.get(&block).cloned();
+            match found {
+                Some(found) => found,
+                None => {
+                    let made = Rc::new(RefCell::new(Hypotheses::of(
+                        declared.within.iter().chain(&graph.program),
+                        lowest,
+                    )));
+                    kernel.levels.assumed.insert(block, Rc::clone(&made));
+                    made
+                }
+            }
+        }
+        None => Rc::new(RefCell::new(Hypotheses::of(graph.program.iter(), lowest))),
+    };
+    let graph = &kernel.levels;
+    let mut hypotheses = shared.borrow_mut();
     let ours = |level: LevelId| {
         declared.place(level).is_some() || declared.inner.binary_search(&level).is_ok()
     };
-    let counting = std::env::var_os("LUS_LEVEL_COUNT").is_some();
+    let counting = lus_term::debug_on!("LUS_LEVEL_COUNT");
     let class = |node: Option<Level>| -> String {
         let Some(node) = node else {
             return "lowest".into();

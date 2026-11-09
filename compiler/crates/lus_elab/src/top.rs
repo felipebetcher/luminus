@@ -590,7 +590,7 @@ fn module_items<'s>(
         let Some(item) = item_of(run.ctx.session(), module, stmt) else {
             // A statement that phase 1 refused is no item, and it was
             // reported already.
-            if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            if lus_term::debug_on!("LUS_LEVEL_TRACE") {
                 eprintln!("LUSNOITEM at={}", at);
             }
             continue;
@@ -1089,7 +1089,7 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
-        if std::env::var_os("LUS_LEVEL_TRACE").is_some()
+        if lus_term::debug_on!("LUS_LEVEL_TRACE")
             && let Some((block, span)) = block_span(run, attempt.item)
             && span.1 == run.blocks.at
         {
@@ -1124,7 +1124,7 @@ fn attempts_short<'r>(
                 }
                 // A statement of a block that ends later is closed with it.
                 Some((block, span)) => {
-                    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+                    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
                         eprintln!("LUSBLOCKWAIT {} {:?} at={}", block, span, run.blocks.at);
                     }
                     None
@@ -1137,7 +1137,7 @@ fn attempts_short<'r>(
             };
             if let Some(block) = block {
                 let closed = crate::generalize::close(&mut run.ctx, &block);
-                if std::env::var_os("LUS_LEVEL_TRACE").is_some() && block.globals.len() > 20 {
+                if lus_term::debug_on!("LUS_LEVEL_TRACE") && block.globals.len() > 20 {
                     eprintln!(
                         "LUSCLOSE globals={} ok={}",
                         block.globals.len(),
@@ -2436,7 +2436,7 @@ fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         for edge in cycle.edges() {
             eprintln!(
                 "LUSCYCLE {} -> {} +{} origin={}",

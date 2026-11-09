@@ -122,7 +122,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
     // so the levels its type names are levels of the program: one at every
     // mention, in no instance (`lang.md` 1.4).
     let program = program_levels(ctx, block)?;
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() && !program.is_empty() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") && !program.is_empty() {
         eprintln!(
             "LUSPROGRAM {:?} {:?}",
             block.globals.first().map(|g| g.index()),
@@ -146,7 +146,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
         levels.rename_marks(cx, block.window.levels, &renamed)?;
     }
     let context = read_block(ctx, block, first, &program)?;
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         let signature = ctx.cx().signature();
         let store = ctx.cx().store();
         let mut owned = std::collections::BTreeMap::new();
@@ -227,7 +227,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
             eprintln!("LUSFOREIGNEDGE {} {:?}", first.index(), edges);
         }
     }
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         lus_core::level::DEBUG_OWNED.with(|owned| {
             owned
                 .borrow_mut()
@@ -235,7 +235,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
                 .extend(context.levels.iter().chain(&context.inner).copied())
         });
     }
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
         let lowest = ctx.levels().lowest();
         for &global in &block.globals {
@@ -334,7 +334,7 @@ fn per_member<'r>(
     // A member that writes every level of the block reads the block as it
     // is; any other needs the mark, to read the rest at.
     let all = written.iter().all(|levels| *levels == without_mark)
-        || std::env::var_os("LUS_NO_SPLIT").is_some();
+        || lus_term::debug_on!("LUS_NO_SPLIT");
     if all {
         let formers = block.formers.len();
         return Ok((vec![whole], vec![0; block.globals.len()], vec![0; formers]));
@@ -944,7 +944,7 @@ fn freeze<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
     for name in names {
         let (cx, levels) = ctx.core_mut();
         let to = levels.resolve(cx, name)?;
-        if to.is_named() && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        if to.is_named() && lus_term::debug_on!("LUS_LEVEL_TRACE") {
             eprintln!(
                 "LUSUNRESOLVED {:?} {} -> {} inner={:?} written={:?}",
                 block.globals.first().map(|g| g.index()),
@@ -1095,7 +1095,7 @@ fn read_global<'r>(
             .copied()
             .filter(|&level| made(level) && !typed.contains(&level)),
     );
-    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
         let bad = |set: &BTreeSet<LevelId>| {
             set.iter()
                 .filter(|level| level.is_named())

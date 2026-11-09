@@ -26,3 +26,23 @@ pub mod term;
 pub(crate) fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
 }
+
+/// DEBUG: true where the environment variable `$name` is set, read once per
+/// place it is asked at. The counts of the level work read it on hot paths.
+#[macro_export]
+macro_rules! debug_on {
+    ($name:literal) => {{
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os($name).is_some())
+    }};
+}
+
+/// DEBUG: the number the environment variable `$name` holds, read once per
+/// place it is asked at.
+#[macro_export]
+macro_rules! debug_number {
+    ($name:literal) => {{
+        static AT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        *AT.get_or_init(|| std::env::var($name).ok().and_then(|text| text.parse().ok()))
+    }};
+}

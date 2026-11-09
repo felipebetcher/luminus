@@ -727,7 +727,7 @@ impl LevelGraph {
                 self.add_eq(node, theirs, origin)?;
             }
         }
-        if std::env::var_os("LUS_NO_ACROSS").is_none() {
+        if !lus_term::debug_on!("LUS_NO_ACROSS") {
             self.across_marks(cx, one, other, origin)?;
         }
         self.links.entry(one).or_default().push(other);
@@ -1344,7 +1344,7 @@ impl LevelGraph {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
         }
-        if steps > 0 && Some(b) == self.bottom && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        if steps > 0 && Some(b) == self.bottom && lus_term::debug_on!("LUS_LEVEL_TRACE") {
             eprintln!("LUSINTOBOTTOM {} {}", a.index(), std::backtrace::Backtrace::force_capture());
         }
         DEBUG_OWNED.with(|owned| {

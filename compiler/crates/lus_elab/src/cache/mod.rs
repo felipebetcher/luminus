@@ -115,7 +115,7 @@ impl Cache {
             store,
             verify: config.mode == lus_cache::Mode::Verify,
             say: config.say,
-            debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
+            debug: lus_term::debug_on!("LUS_CACHE_DEBUG"),
             same_verdicts: std::cell::Cell::new(None),
             differences: RefCell::new(Vec::new()),
         }))
