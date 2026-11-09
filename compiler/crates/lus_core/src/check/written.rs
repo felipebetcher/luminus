@@ -30,8 +30,8 @@ use lus_term::term::{Binder, Form, Term};
 ///
 /// # Called by
 ///
-/// `lus_elab::top::written_levels`, at the end of each statement, and
-/// `lus_elab::top::universe_cycle`, for a body no statement set.
+/// `lus_elab::generalize::written_levels`, as each statement closes, before
+/// its levels are named at their least.
 pub fn check_group<'r>(
     cx: &Cx<'r>,
     levels: &mut LevelGraph,

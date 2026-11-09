@@ -500,7 +500,7 @@ impl LevelGraph {
     ///
     /// # Called by
     ///
-    /// [`crate::instance::mention`], [`crate::instance::former_mention`].
+    /// [`crate::instance::mention`].
     pub fn note_mark(
         &mut self,
         mark: LevelId,
