@@ -6974,17 +6974,7 @@ fn as_bytes<'r>(
                         };
                         crate::tokens::used_by_kept(ctx, given_term, loc, "as_bytes");
                         let text = address_text(ctx, &raw);
-                        // The two addresses are one: so are their numbers,
-                        // which 3.1 reads (`lang.md` 4.6).
-                        let number = stated(
-                            ctx,
-                            builtins.global(Known::BytesAddressOfValueAtIsAddress),
-                            &[over, raw],
-                            origin,
-                        )?;
-                        with_fact(ctx, number, origin, &mut |ctx| {
-                            bound_token(ctx, &text, cast, origin, &mut *body)
-                        })
+                        bound_token(ctx, &text, cast, origin, &mut *body)
                     },
                 )
             })
