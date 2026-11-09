@@ -1544,7 +1544,9 @@ pub(crate) fn spine_prefix(value: &Value, len: usize) -> Option<Value> {
             cast.value.clone(),
             cut(&cast.spine),
         ),
-        ValueKind::Proof(proof) => ValueKind::proof(proof.term, proof.env.clone(), cut(&proof.spine)),
+        ValueKind::Proof(proof) => {
+            ValueKind::proof(proof.term, proof.env.clone(), cut(&proof.spine))
+        }
         _ => return None,
     };
     Some(Value::new(kind))

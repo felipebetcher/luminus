@@ -602,7 +602,11 @@ fn on_a_proof<S: Terms>(
     let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
         return Ok(None);
     };
-    if !kernel.signature.type_con(type_con).is_some_and(|decl| decl.claim) {
+    if !kernel
+        .signature
+        .type_con(type_con)
+        .is_some_and(|decl| decl.claim)
+    {
         return Ok(None);
     }
     let claim = eval::eval(kernel, &env, of)?;
@@ -664,7 +668,13 @@ fn by_its_indices<S: Terms>(
         if !all {
             continue;
         }
-        let branch = eval::take_ctor(kernel, (*id, env), found.ctor, found.fields, Origin::CHECKER)?;
+        let branch = eval::take_ctor(
+            kernel,
+            (*id, env),
+            found.ctor,
+            found.fields,
+            Origin::CHECKER,
+        )?;
         let rest = spine.get(place.saturating_add(1)..).unwrap_or_default();
         return eval::replay(kernel, branch, rest, Origin::CHECKER).map(Some);
     }

@@ -635,7 +635,12 @@ fn gives_no_data<'r>(
     let Some(type_con) = data.type_con else {
         return Ok(true);
     };
-    if !cx.signature().type_con(type_con).ok_or(CoreError::BadId)?.claim {
+    if !cx
+        .signature()
+        .type_con(type_con)
+        .ok_or(CoreError::BadId)?
+        .claim
+    {
         return Ok(true);
     }
     if cx.store().branches(data.branches).is_empty() && data.default.is_none() {
