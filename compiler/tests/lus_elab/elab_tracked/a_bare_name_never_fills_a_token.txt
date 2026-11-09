@@ -1,4 +1,4 @@
-error[LUS2020]: an entry is not written as the callee asks: `token` comes before `x`
+warning[LUS2020]: an entry is not written as the callee asks: `token` comes before `x`
  --> main.lus:2:58
   |
 2 | bare = function (token: Token, x: u64) -> u64 { spend(x, token) };

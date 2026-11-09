@@ -90,7 +90,8 @@ pub fn main(dir: PathBuf, codes: &'static [&'static str], twice: &str) -> ! {
     super::run(trials)
 }
 
-/// One case exits with 1 and reports what its markers say.
+/// One case reports what its markers say, and exits with 1 when one of
+/// them is an error and with 0 when all are warnings.
 fn reports_what_its_markers_say(case: &Path) {
     let name = leaf(case);
     let expected = match markers_of(case) {
@@ -98,9 +99,13 @@ fn reports_what_its_markers_say(case: &Path) {
         Err(message) => panic!("{name}:\n{message}"),
     };
     let (status, out, err) = check(case, &["--format", "json"]);
+    let errors = expected
+        .iter()
+        .any(|(_, _, code)| lus_testkit::code_of(code) == code);
+    let owed = u8::from(errors);
     assert!(
-        status == 1,
-        "{name}: a case with errors exits with 1, and this run exited with {status}\n{err}"
+        status == owed,
+        "{name}: a case whose markers expect an error exits with 1, one of warnings alone with 0, and this run exited with {status}\n{err}"
     );
     let found = match errors_of_json(&out) {
         Ok(found) => found,
@@ -135,7 +140,7 @@ fn every_error_code_has_a_failing_case(dir: &Path, codes: &[&str]) {
     let mut found = BTreeSet::new();
     for case in cases(dir) {
         for (_, _, code) in markers_of(&case).unwrap_or_default() {
-            found.insert(code);
+            found.insert(lus_testkit::code_of(&code).to_string());
         }
     }
     for code in codes {

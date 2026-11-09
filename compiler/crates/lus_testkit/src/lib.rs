@@ -40,10 +40,11 @@
 //!
 //! A failing case marks each error it owes on its line: `//~ ERROR LUS4001`
 //! at the end of the line, or `//~^ ERROR LUS4001` on a line below it, one
-//! `^` for each line up ([`expectations`]). The errors a run reports, by file,
-//! line and code, are exactly the errors the marks expect: one more or one
-//! fewer fails the case. That is what a case checks: which rule refuses the
-//! program, and where.
+//! `^` for each line up ([`expectations`]). A warning is marked `//~ WARNING
+//! LUS2046`. The errors and warnings a run reports, by file, line and code,
+//! are exactly the ones the marks expect: one more or one fewer fails the
+//! case. That is what a case checks: which rule refuses the program, or says
+//! it writes a second spelling, and where.
 //!
 //! The text of the run is a snapshot, `NAME.expected` beside the case, only
 //! where that text is itself what the case tests: the wording of the
@@ -87,8 +88,9 @@ pub fn snapshot(path: &Path, actual: &str) {
     }
 }
 
-/// Reads the `//~ ERROR LUSnnnn` markers of a source file. Each one gives the
-/// 1-based line it points at and the code, sorted by line and then by code.
+/// Reads the `//~ ERROR LUSnnnn` and `//~ WARNING LUSnnnn` markers of a
+/// source file. Each one gives the 1-based line it points at and the code,
+/// written [`warning`] for a warning, sorted by line and then by code.
 pub fn expectations(source: &str) -> Vec<(u32, String)> {
     let mut found = Vec::new();
     for (index, line) in source.lines().enumerate() {
@@ -99,8 +101,10 @@ pub fn expectations(source: &str) -> Vec<(u32, String)> {
         // Each `^` moves the expectation one line up.
         let ups = rest.chars().take_while(|c| *c == '^').count();
         let rest = rest[ups..].trim_start();
-        let Some(rest) = rest.strip_prefix("ERROR") else {
-            continue;
+        let (rest, warns) = match (rest.strip_prefix("ERROR"), rest.strip_prefix("WARNING")) {
+            (Some(rest), _) => (rest, false),
+            (None, Some(rest)) => (rest, true),
+            (None, None) => continue,
         };
         if !rest.starts_with(char::is_whitespace) {
             continue;
@@ -110,10 +114,25 @@ pub fn expectations(source: &str) -> Vec<(u32, String)> {
         };
         let marker_line = as_line(index + 1);
         let target = marker_line.saturating_sub(as_line(ups)).max(1);
-        found.push((target, code.to_string()));
+        let code = match warns {
+            true => warning(code),
+            false => code.to_string(),
+        };
+        found.push((target, code));
     }
     found.sort();
     found
+}
+
+/// How a code is written where a warning is expected or found: `LUS2046
+/// warning`, apart from the error of the same code.
+pub fn warning(code: &str) -> String {
+    format!("{code} warning")
+}
+
+/// The code alone of what [`expectations`] gives, a warning's included.
+pub fn code_of(expected: &str) -> &str {
+    expected.strip_suffix(" warning").unwrap_or(expected)
 }
 
 /// The root of the repository: the directory two levels above
@@ -351,6 +370,16 @@ mod tests {
     #[test]
     fn a_source_with_no_marker_has_no_expectation() {
         assert!(expectations("a\n// a plain comment\nb\n").is_empty());
+    }
+
+    #[test]
+    fn a_warning_is_marked_apart_from_an_error() {
+        let source = "a //~ WARNING LUS2046\nb //~ ERROR LUS2046\n";
+        assert_eq!(
+            expectations(source),
+            vec![(1, warning("LUS2046")), (2, "LUS2046".to_string())]
+        );
+        assert_eq!(code_of(&warning("LUS2046")), "LUS2046");
     }
 
     #[test]

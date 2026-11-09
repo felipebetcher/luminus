@@ -102,7 +102,6 @@ leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, al
 };
 
 none: Allocator = .Allocator(   //~ ERROR LUS2002
-    //~^ ERROR LUS2054
     Instance = Name,
     State,
     Owned = Whole,

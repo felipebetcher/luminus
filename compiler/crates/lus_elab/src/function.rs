@@ -14,7 +14,7 @@ use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId};
 use lus_syntax::intern::Symbol;
 use lus_term::error::CoreError;
-use lus_term::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
+use lus_term::ids::{GlobalId, LevelId, Lvl, Mark, Name, Origin, TelescopeId, TermId};
 use lus_term::library::Known;
 use lus_term::signature::{GlobalDecl, GlobalKind};
 use lus_term::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
@@ -394,19 +394,12 @@ pub fn signature_of_class<'r>(
         ctx.ast()
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
+    // Each binder of it in the program is a `constant`, written or not: what
+    // it is given is closed and computed (`lang.md` 2.15).
     if checker_runs && callee == Callee::Runtime && pending.is_none() {
-        // Each binder of it declared `linear` or `free` is a `constant` (LUS2033).
-        for ((binder, entry), written) in binders.iter().zip(&entries).zip(&list) {
-            let in_program = matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown);
-            if in_program && !binder.key {
-                let function = ctx
-                    .definition()
-                    .map(|definition| ctx.text(definition.sym).to_string())
-                    .unwrap_or_else(|| "this function".to_string());
-                let name = ctx.text(written.name.sym).to_string();
-                return Err(crate::checker_call::runtime_binder(
-                    ctx, &function, &name, written.ty,
-                ));
+        for (binder, entry) in binders.iter_mut().zip(&entries) {
+            if matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown) {
+                binder.key = true;
             }
         }
     }
@@ -455,10 +448,8 @@ const ZERO_ON_THE_BINDER: &str = "a `ghost function` counts nothing, so it takes
 /// function type with its class computed and one [`roles::class_here`] of
 /// it. Then one look at each binder's entry.
 ///
-/// # Mirrors
-///
-/// `lus_kernel::typing::zero_function`, what `ghost function` asks of a
-/// function type (`lang.md` 1.2).
+/// Both are spellings, so warnings: the kernel holds every binder of a
+/// `ghost function` at `ghost`, and checks neither.
 ///
 /// # Called by
 ///
@@ -478,7 +469,18 @@ fn zero_mark<'r>(
     let computed = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
     let value = ctx.eval_in(around, computed)?;
     if roles::class_here(ctx, &value)? == Class4::Zero {
-        return Err(plain_prefix_error(ctx, expr, ZERO_SAYS_NOTHING));
+        // The fix takes the word `ghost` off.
+        let loc = ctx.expr_loc(expr);
+        let source = ctx.session().sources.text(loc.file);
+        let mut diagnostic = plain_prefix(loc, ZERO_SAYS_NOTHING);
+        if source
+            .get(loc.span.start as usize..)
+            .is_some_and(|text| text.starts_with("ghost function"))
+        {
+            let word = lus_diag::span::Span::new(loc.span.start, loc.span.start.saturating_add(6));
+            diagnostic = diagnostic.with_edit(ctx.loc_of_span(word), "");
+        }
+        ctx.spell(diagnostic);
     }
     let written = (0..binders.len()).filter(|at| !hidden.contains(at));
     for (at, source) in written.zip(list) {
@@ -486,7 +488,12 @@ fn zero_mark<'r>(
             continue;
         };
         if binder.written == Written::None && matches!(entry.class, Class4::One | Class4::Tracked) {
-            return Err(plain_prefix_error(ctx, source.ty, ZERO_ON_THE_BINDER));
+            // The binder is held at `ghost` anyway; the fix writes it.
+            let loc = ctx.expr_loc(source.ty);
+            let here = lus_diag::span::Span::empty(loc.span.start);
+            let diagnostic =
+                plain_prefix(loc, ZERO_ON_THE_BINDER).with_edit(ctx.loc_of_span(here), "ghost ");
+            ctx.spell(diagnostic);
         }
     }
     Ok(())
@@ -576,6 +583,15 @@ fn binders_and_result<'r>(
         binders.push(made.binder);
         entries.push(made.entry);
     }
+    // A key of a function that is compiled once per choice is closed at
+    // compile time, so its type names keys only (`lang.md` 2.15).
+    let checker_runs = written_result.is_some_and(|result| {
+        ctx.ast()
+            .is_some_and(|ast| under_const(ast, result).is_some())
+    });
+    if written == PiClass::Computed && !checker_runs && pending.is_none() {
+        key_types_name_keys(ctx, from, &binders, (&entries, &locals))?;
+    }
     let of_result = ctx.fresh_level();
     // A bare entry of the result names one of the parameters, which stand
     // from here among the locals (`lang.md` 2.5).
@@ -588,6 +604,57 @@ fn binders_and_result<'r>(
     Ok((
         binders, entries, locals, result, result_ty, written, pending, hidden,
     ))
+}
+
+/// LUS2018 at the first key whose type names a binder of the signature that
+/// runs and is not chosen at compile time (`lang.md` 2.15): a key is closed
+/// where the function is compiled, and so is its type. An erased binder
+/// has no value that runs, so a key's type may name it. The binders stand
+/// from the local `from`, one local each.
+///
+/// # Cost
+///
+/// For each binder one [`lus_core::check::is_chosen`] of its type, and
+/// for each key one [`lus_core::strict::variables_named`] of its type.
+fn key_types_name_keys<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    from: usize,
+    binders: &[Binder],
+    (entries, locals): (&[Entry<'r>], &[SignatureLocal<'r>]),
+) -> Elab<'r, ()> {
+    let from = u32::try_from(from).unwrap_or(u32::MAX);
+    let mut chosen = Vec::with_capacity(binders.len());
+    for (at, ((binder, entry), local)) in binders.iter().zip(entries).zip(locals).enumerate() {
+        let depth = Lvl(from.saturating_add(u32::try_from(at).unwrap_or(u32::MAX)));
+        let erased = entry.class == Class4::Zero;
+        chosen.push(erased || lus_core::check::is_chosen(ctx.cx(), binder, &local.ty, depth)?);
+        if !binder.key {
+            continue;
+        }
+        let named = lus_core::strict::variables_named(ctx.cx(), binder.ty, depth)?;
+        let not_chosen = named.iter().find_map(|ix| {
+            let level = Lvl::of_index(depth, lus_term::ids::Ix(*ix))?;
+            let place = usize::try_from(level.0.checked_sub(from)?).ok()?;
+            (!chosen.get(place).copied().unwrap_or(true)).then_some(place)
+        });
+        let Some(place) = not_chosen else {
+            continue;
+        };
+        let origin = ctx.cx().store().origin(binder.ty).unwrap_or_default();
+        let key = ctx.text_of(binder.name);
+        let other = binders
+            .get(place)
+            .map(|other| ctx.text_of(other.name))
+            .unwrap_or_default();
+        let why = format!(
+            "the type of the key `{key}` names `{other}`, which runs: a key is closed at compile time, so its type names no binder that runs"
+        );
+        return Err(ElabError::of(
+            Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, ctx.loc(origin), why.clone())
+                .with_data("reason", Data::str(why)),
+        ));
+    }
+    Ok(())
 }
 
 /// The result of a signature, with its binders in scope.
@@ -1390,12 +1457,11 @@ pub fn mark_on<'r>(
             // A `ghost type` whose fields may be used once is held `tracked` by a
             // binder of a tracked value: there the `ghost` says that the binder
             // holds no token (`lang.md` 2.4).
-            Class4::Zero if !roles::held_once(ctx, ty)? => Err(prefix_error(
+            Class4::Zero if !roles::held_once(ctx, ty)? => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `ghost` says nothing: the type holds nothing to erase",
+                (Some(""), Written::None),
             )),
             _ => Ok(Written::Ghost),
         },
@@ -1413,12 +1479,11 @@ pub fn mark_on<'r>(
             // What a sort says a class counts as is not known: the mark is
             // checked at each instance.
             Class4::One if !roles::known_once(ctx, ty)? => Ok(Written::Once),
-            Class4::One => Err(prefix_error(
+            Class4::One => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `linear` says nothing",
+                (Some(""), Written::None),
             )),
             Class4::Zero => Err(prefix_error(
                 ctx,
@@ -1436,38 +1501,46 @@ pub fn mark_on<'r>(
                 let why = format!(
                     "a copyable value out of the program is only mentioned: write `ghost {text}`"
                 );
-                Err(prefix_error(ctx, at, ty, class, &why))
+                Ok(prefix_spelling(
+                    ctx,
+                    (at, ty, class),
+                    &why,
+                    (Some("ghost "), Written::Ghost),
+                ))
             }
             // A type that counts as `tracked` is of a class not known: the
             // mark is read at each instance.
             Class4::Tracked if !roles::known_once(ctx, ty)? => Ok(Written::Tracked),
-            Class4::Tracked => Err(prefix_error(
+            Class4::Tracked => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `tracked` says nothing",
+                (Some(""), Written::None),
             )),
             // A `ghost type` sets the class a binder has with nothing written,
             // and held `tracked` its fields are held as their own classes
             // say (`lang.md` 2.4).
             Class4::Zero if roles::held_once(ctx, ty)? => Ok(Written::Tracked),
-            Class4::Zero => Err(prefix_error(
+            Class4::Zero => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `tracked` says nothing: no field of an erased value is used once",
+                (Some(""), Written::None),
             )),
         },
-        AstMark::Many => {
-            let why = if class == Class4::Many {
-                "the `free` says nothing"
-            } else {
-                "a type is `free` by itself or cannot be"
-            };
-            Err(prefix_error(ctx, at, ty, class, why))
-        }
+        AstMark::Many if class == Class4::Many => Ok(prefix_spelling(
+            ctx,
+            (at, ty, class),
+            "the `free` says nothing",
+            (Some(""), Written::None),
+        )),
+        AstMark::Many => Err(prefix_error(
+            ctx,
+            at,
+            ty,
+            class,
+            "a type is `free` by itself or cannot be",
+        )),
         AstMark::Prop => Err(prefix_error(ctx, at, ty, class, crate::expr::PROP_PLACE)),
     }
 }
@@ -1481,6 +1554,32 @@ fn prefix_error<'r>(
     class: Class4,
     why: &str,
 ) -> ElabError<'r> {
+    ElabError::of(prefix_diagnostic(ctx, (at, ty, class), why, None))
+}
+
+/// LUS2018 as a warning on a mark that is a second spelling: one that says
+/// nothing, whose fix deletes it, or `tracked` on a copyable value, whose
+/// fix writes `ghost` (`lang.md` 1.2, 8). The binder is read as the first
+/// spelling, `means`.
+fn prefix_spelling<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (at, ty, class): (ExprId, &Value<'r>, Class4),
+    why: &str,
+    (replacement, means): (Option<&str>, Written),
+) -> Written {
+    let diagnostic = prefix_diagnostic(ctx, (at, ty, class), why, replacement);
+    ctx.spell(diagnostic);
+    means
+}
+
+/// The diagnostic of LUS2018 on a prefix, with the edit that writes
+/// `replacement` in place of the mark when there is one.
+fn prefix_diagnostic<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (at, ty, class): (ExprId, &Value<'r>, Class4),
+    why: &str,
+    replacement: Option<&str>,
+) -> Diagnostic {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let loc = ctx.expr_loc(at);
@@ -1492,29 +1591,22 @@ fn prefix_error<'r>(
     )
     .with_data("type", Data::str(text))
     .with_data("class", Data::str(class_name));
-    // A mark that says nothing goes, and `tracked` on a copyable value is
-    // `ghost`: either way one mark is the one spelling (`lang.md` 1.2).
-    let replacement = match (why.contains("says nothing"), class) {
-        (true, _) => Some(""),
-        (false, Class4::Many) if why.starts_with("a copyable value out of the program") => {
-            Some("ghost ")
-        }
-        _ => None,
-    };
     if let (Some(replacement), Expr::Marked { inner, .. }) = (replacement, ctx.expr(at)) {
         let keyword = lus_diag::span::Span::new(loc.span.start, ctx.expr_loc(inner).span.start);
         diagnostic = diagnostic.with_edit(ctx.loc_of_span(keyword), replacement);
     }
-    ElabError::of(diagnostic)
+    diagnostic
 }
 
 /// LUS2018 on a prefix whatever the type: the reason says it all.
 pub fn plain_prefix_error<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, why: &str) -> ElabError<'r> {
-    let loc = ctx.expr_loc(at);
-    ElabError::of(
-        Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
-            .with_data("reason", Data::str(why)),
-    )
+    ElabError::of(plain_prefix(ctx.expr_loc(at), why))
+}
+
+/// The diagnostic of [`plain_prefix_error`], at `loc`.
+fn plain_prefix(loc: lus_diag::span::Loc, why: &str) -> Diagnostic {
+    Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
+        .with_data("reason", Data::str(why))
 }
 
 /// A default, elaborated under the binders before it (`lang.md` 2.3). Its

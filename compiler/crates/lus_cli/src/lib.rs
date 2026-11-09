@@ -40,7 +40,7 @@ use crate::pipeline::Pipeline;
 
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--runs FILE] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--deny-warnings] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -670,7 +670,7 @@ fn check_run(
     match check.format {
         Format::Text => {
             output::write_not_checked(&mut out, &not_checked);
-            output::write_count(&mut err, diags.len());
+            output::write_count(&mut err, &diags);
         }
         Format::Json => {
             output::write_not_checked_json(&mut out, &not_checked);
@@ -683,7 +683,10 @@ fn check_run(
     Checked {
         out,
         err,
-        status: status(!session.input_errors().is_empty(), diags.len()),
+        status: status(
+            !session.input_errors().is_empty(),
+            failing(&diags, check.deny_warnings),
+        ),
         gathered,
     }
 }
@@ -855,9 +858,10 @@ fn kernel(
     others: bool,
     pipeline: Pipeline,
 ) -> Vec<lus_kernel::Refusal> {
-    let clean = session.diagnostics().is_empty()
-        && run.diagnostics().is_empty()
-        && findings.is_empty()
+    // A warning stops nothing: only errors make a run one with errors.
+    let clean = failing(session.diagnostics(), false) == 0
+        && failing(run.diagnostics(), false) == 0
+        && !findings.fails()
         && !others;
     if !clean {
         return lus_elab::kernel::check_with_errors(run, &findings.items());
@@ -939,6 +943,10 @@ fn declared_layouts(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
 /// The errors of every phase in the one order a run reports them: the modules
 /// in order, and inside a module by position (`lang.md` section 8). Each
 /// phase already gives its own in that order, so the sort only merges them.
+///
+/// Warnings and edits stand only in the files of the paths the run names
+/// (`lang.md` 8): a warning elsewhere, or one whose fix writes elsewhere,
+/// is not reported, and an error keeps only the edits in those files.
 fn all_diagnostics(
     session: &Session,
     run: &Elaboration,
@@ -947,8 +955,25 @@ fn all_diagnostics(
     let mut diags: Vec<Diagnostic> = session.diagnostics().to_vec();
     diags.extend(run.diagnostics().iter().cloned());
     diags.extend(passes);
+    diags.retain_mut(|diag| {
+        let named = |loc: lus_diag::span::Loc| session.is_named(loc.file);
+        if diag.is_error() {
+            diag.edits.retain(|edit| named(edit.loc));
+            return true;
+        }
+        named(diag.loc) && !diag.edits.is_empty() && diag.edits.iter().all(|edit| named(edit.loc))
+    });
     sort(&mut diags, &session.file_order());
     diags
+}
+
+/// How many of `diags` fail the run: the errors, and the warnings too under
+/// `--deny-warnings`.
+fn failing(diags: &[Diagnostic], deny_warnings: bool) -> usize {
+    diags
+        .iter()
+        .filter(|diag| deny_warnings || diag.is_error())
+        .count()
 }
 
 /// `lus dump modules`: the module graph of the run on standard output, and the
@@ -967,7 +992,7 @@ fn dump_modules(
     output::write_diagnostics(err, session.diagnostics(), &session.sources, Format::Text);
     status(
         !session.input_errors().is_empty(),
-        session.diagnostics().len(),
+        failing(session.diagnostics(), false),
     )
 }
 
@@ -1056,7 +1081,7 @@ fn dump_one(
     }
     let diags = all_diagnostics(&session, &run, Vec::new());
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
-    status(!session.input_errors().is_empty(), diags.len())
+    status(!session.input_errors().is_empty(), failing(&diags, false))
 }
 
 /// What was not checked, in the order of the modules: a module that was not
@@ -1124,7 +1149,7 @@ fn dump_file(what: OneFile, file: &str, out: &mut dyn Write, err: &mut dyn Write
     };
     sort(&mut diags, &[id]);
     output::write_diagnostics(err, &diags, &sources, Format::Text);
-    status(false, diags.len())
+    status(false, failing(&diags, false))
 }
 
 /// The exit status of a run the compiler could not finish, or whose cache

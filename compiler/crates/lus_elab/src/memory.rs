@@ -1780,22 +1780,38 @@ fn with_place<'r>(
                     None => Err(ElabError::Core(CoreError::BadId)),
                 };
             }
-            if let Expr::Deref(pointer) = ctx.expr(base) {
-                let path = crate::path::text_of(ctx, pointer);
-                let name = ctx.text(field.sym).to_string();
-                let span = crate::path::deref_span(
-                    ctx.ast()
-                        .map_or(lus_diag::span::Span::empty(0), |ast| ast.expr_span(base)),
-                );
-                return Err(ElabError::of(
-                    Diagnostic::new(
+            // `p.dereference.x` is `p.x`, the same place: a warning whose fix
+            // takes `.dereference` off (`lang.md` 2.10).
+            let base = match ctx.expr(base) {
+                Expr::Deref(pointer) => {
+                    let path = crate::path::text_of(ctx, pointer);
+                    let name = ctx.text(field.sym).to_string();
+                    let whole = ctx
+                        .ast()
+                        .map_or(lus_diag::span::Span::empty(0), |ast| ast.expr_span(base));
+                    let span = crate::path::deref_span(whole);
+                    let step = lus_diag::span::Span::new(span.start.saturating_sub(1), span.end);
+                    let loc = ctx.loc_of_span(step);
+                    let written = ctx
+                        .session()
+                        .sources
+                        .text(loc.file)
+                        .get(step.start as usize..step.end as usize)
+                        == Some(".dereference");
+                    let mut diagnostic = Diagnostic::new(
                         codes::NO_SUCH_FIELD,
                         ctx.loc_of_span(span),
                         format!("write `{path}.{name}`: the step goes through the address"),
                     )
-                    .with_data("name", Data::str("dereference")),
-                ));
-            }
+                    .with_data("name", Data::str("dereference"));
+                    if written {
+                        diagnostic = diagnostic.with_edit(loc, "");
+                    }
+                    ctx.spell(diagnostic);
+                    pointer
+                }
+                _ => base,
+            };
             with_base(ctx, base, front, &mut |ctx, place| {
                 materialized(ctx, place, origin, front, &mut |ctx, place| {
                     // Where a token states the content of a cell of a

@@ -226,9 +226,11 @@ whose type is `Unit` there is left out of the call, and a field of a result
 whose type is `Unit` there is not given: the checker builds the one value of
 `Unit` (section 2.3).
 
-A mark that changes nothing is an error: `tracked Heap`, `free u64`, `ghost Natural`,
-`ghost List(u64)`, and `tracked u64`, where the message says to write `ghost u64`. So is a mark the
-type cannot have: `free Heap`, `linear Heap`. Both are LUS2018.
+A mark that changes nothing is a warning whose fix deletes it: `tracked Heap`,
+`free u64`, `ghost Natural`, `ghost List(u64)`; the binder is held as with no
+mark. `tracked u64` is a warning whose fix writes `ghost u64`, which it means.
+A mark the type cannot have is an error: `free Heap`, `linear Heap`. All are
+LUS2018 (section 8).
 
 In a `tracked type` and in a tracked function, `ghost` on a binder of a type of
 class `free` is allowed. The binder is held at `ghost` with the mark and without it
@@ -302,9 +304,9 @@ declared `ghost`. A function is erased, is tracked, or runs:
   function counts nothing: every binder is held at `ghost`, whatever its type.
   `function (a: u64, b: u64, same: Equal(natural(a), natural(b))) -> Equal(a, b)`, the
   type of `equal_naturals_give_equal_unsigned` at `u64`, writes no mark on `a` and `b`. A binder of a type
-  known to be used once in a `ghost function` writes its `ghost` (LUS2018). `ghost
-  function` on a function that its result erases already is an error too
-  (LUS2018).
+  known to be used once in a `ghost function` writes its `ghost`, and `ghost
+  function` on a function that its result erases already writes no `ghost`:
+  each is a warning (LUS2018), since the binder is held at `ghost` either way.
 - It **is tracked** when it is written `tracked function`. A tracked
   function emits no code and counts its tokens. Its binders, and the fields
   of its result, are held as the fields of a value held `tracked` are
@@ -1137,7 +1139,8 @@ The grammar leaves these to rules:
 
 - **`#`** is a token of its own, and `#[` opens a list of attributes. It
   stands before a definition at the top level, and nowhere else. The list
-  names at least one attribute: `#[]` states nothing, and is LUS1015.
+  names at least one attribute: `#[]` states nothing, and is a warning
+  (LUS1015) whose fix deletes it.
 - **A mark** is a reserved word, and is a mark wherever it stands: before
   any operand, a name, a call, a tuple type, a block or a `match`. So `ghost
   match order { ... }` is a mark on a type that is a `match`, and `ghost {
@@ -1288,7 +1291,7 @@ word reaches an outer one (sections 2.4, 2.5, 2.14). A label, `self` and
 `Self` are in scope in the body only: the constructors of a `type`, the
 body of a `function`, the body of a `loop`. The parameters, the result
 type and the start values of the states are outside it. A label that
-nothing nested mentions is an error (LUS1012).
+nothing nested mentions is a warning whose fix deletes it (LUS1012).
 
 For mutual recursion, write a forward declaration `g: T;` and define `g`
 later in the same file; inside its own cycle the forward-declared name is
@@ -1561,9 +1564,12 @@ memory.leak(at = table);                                         // a tracked fu
 
 **A counted callee.** A written binder is `name = e`, or the bare `name` when
 the value is the variable of that name. `name = name` written out is the
-error "write `name`". A written binder is never left out: "missing `name =
-...`" (LUS2020), and for one that does not run, LUS2054, whose fix writes
-`= _` at its declaration, the one way to say that a call leaves it out. An
+warning "write `name`" (LUS2020). A written binder that runs is never left
+out: "missing `name = ...`" (LUS2055). One that does not run and is left out
+is the warning LUS2054, and the call is checked as if it were declared `= _`:
+its fix writes `= _` at its declaration, the one way to say that a call
+leaves it out, or, where the declaration is in no file of the run (section
+8), writes at the call what the checker found. An
 implicit binder is left out, or written `name = e`: a token where the search
 has to be told which one is meant, `access = mine`; a value the checker
 would not find, `T = u64`. For a token `e` may be a constructor, `nodes =
@@ -1634,12 +1640,13 @@ LUS2021: what runs is written. `name = _` for an implicit binder of a
 counted callee asks what leaving it out asks, and is the error below; in a
 signature, at an erased callee, it is a binder with no name (below).
 
-**One spelling.** Four errors keep one way to write a call and its
-declaration. Each carries its fix, an edit, where one exists (section 8):
+**One spelling.** Three warnings and one error keep one way to write a call
+and its declaration. Each carries its fix, an edit, and a warning with no
+fix at a place is not said there (section 8):
 
 1. An entry for a `= _` binder that the checker finds there, from the
    other entries, the expected type, a decision or the table: "leave it
-   out" (LUS2052). The checker tells it by checking the call again with the
+   out", a warning (LUS2052). The checker tells it by checking the call again with the
    entry left out: what it finds is compared with what is written, and
    every other binder has to stand for the same local as before. The
    checker asks it only of a call it can tell it of from the call alone: a
@@ -1650,7 +1657,7 @@ declaration. Each carries its fix, an edit, where one exists (section 8):
    is another term of the same value. The fix takes the entry out.
 2. An entry that gives a default its own value at that call: "leave it out"
    (LUS2052), with the same fix.
-3. `= _` on a binder of a function that nothing finds (LUS2053): no later
+3. `= _` on a binder of a function that nothing finds, a warning (LUS2053): no later
    binder and no result mentions it, so unification has nowhere to invert,
    a `match` that the arguments of a call may make reduce and the record of
    a projection included; and it is no proof, token or key
@@ -1661,7 +1668,8 @@ declaration. Each carries its fix, an edit, where one exists (section 8):
    type are applied in the types the checker unifies, and their application
    gives each binder back, so the error is that of a function whose result
    is no type alone.
-4. A default on a binder that runs, `= _` included (LUS2022). The fix takes
+4. A default on a binder that runs, `= _` included, an error (LUS2022): it
+   would be an argument that runs and that no call writes. The fix takes
    the default off.
 
 The result counts among what fixes a binder: a lemma used against a goal
@@ -1673,12 +1681,16 @@ writes the binder positional: `trichotomy: ghost function (a: T, b: T)`.
 positional at an erased one, come first, in the order of the declaration:
 "`count` comes before `buffer`". The entries of implicit binders come after
 them, in the order of the declaration: "`T` is erased; write it after
-`capacity`". Entries by name out of that order mean what they say: the error
-is LUS2020, the call is checked, and the fix writes them in order. A
+`capacity`". Entries by name out of that order mean what they say, and run
+in the order written: the warning is LUS2020, the call is checked, and the
+fix writes them in order. Where the fix would put a call before another
+call it came after, it would change what runs first, so there is no fix
+and no warning. A
 pattern on a runtime value takes its fields by name, those that run first
 and the others after them, each in the order of the declaration, whatever
 their defaults (section 2.6). A pattern on a module is in any order
-(section 2.9). An entry not written as the callee asks is LUS2020.
+(section 2.9). An entry not written as the callee asks is LUS2020, and an
+entry given twice is LUS2055.
 
 The entries are checked in the order of the declaration, but an implicit
 entry that is written is checked before the others, so that what it fixes
@@ -2584,8 +2596,10 @@ T, token: P)`.
 
 - **Keys and arguments.** A binder of sort `Type` and a `constant` binder are
   parameters of the machine, and the other binders are its `Arguments`. The keys
-  come first: a key after a binder that is not one is LUS2018, since the
-  keys pick the machine and the type of a key names no argument. An async
+  of an async function come first: a key after a binder that is not one is
+  LUS2018, since the keys pick the machine and are read as its first
+  parameters. In any other definition binders come in any order (section
+  2.15). An async
   function with keys is a function from its keys to a machine, `function
   (keys) -> const Machine`, which the checker runs (rule 6 of 1.3), as `ArrayList`
   is a function from `T` to a type; the checker makes one machine for each
@@ -3051,7 +3065,8 @@ pattern on `x: ghost Option(u64)` is `.Some(value = y)`.
   goes into scope with no name, or is `name = pattern`. In a tuple pattern
   of one bare entry, `(name)`, the name binds the field of that name
   whatever its class, a `tracked` field too: `(access) = f(at);` (section
-  2.13). `name = _` is an error: leave the field out. A named or an
+  2.13). `name = _` is the field left out, and a warning (LUS2020) whose fix
+  takes the entry off. A named or an
   implicit field left out stays in the value, reached by the paths of 2.10.
   When the value is not a name, it stays in the binding with no name, and a
   field of class `linear` there is a usage error at the binding.
@@ -3111,10 +3126,11 @@ only. A bare name in a pattern is always a variable.
 A variable or `_` as a whole branch, or as a branch after `else`, is a
 catch-all: it takes the scrutinee as it is, refines no index, and `_`
 needs the scrutinee to be held at `ghost` or `free`. A catch-all that covers
-exactly one constructor is an error that says which constructor to write
+exactly one constructor is a warning that says which constructor to write
 (LUS2026): "`_` covers only `.None`; write `.None`", or "`other` covers
-only `.Prepend`; write `.Prepend(_, _) as other`". A catch-all of two or more
-constructors is allowed. A `_` on a field is never this error.
+only `.Prepend`; write `.Prepend(_, _) as other`". The branch is taken as
+written. A catch-all of two or more constructors is allowed. A `_` on a
+field is never this warning.
 
 **`as`.** `pattern as name` names the whole value that the pattern
 immediately to its left takes apart, refined, within one field:
@@ -3827,9 +3843,10 @@ too stands on a place only: `f(x)[i]` is the same error. `p.dereference.pointer`
   `buffer` of the cell of `vector`, and then names element `i` of what `buffer`
   points to.
 - `.dereference` is written where the whole cell is meant, so never before a field or
-  an index step: `p.dereference.x` is the error "write `p.x`: the step goes through
-  the address", and `.dereference` on what is not a `Pointer` is the error "`x` points to
-  nothing" (LUS2011). `pp.dereference` is the address `pp` points to, and
+  an index step. `p.dereference.x` means `p.x`, the same place, and is a warning
+  (LUS2011), "write `p.x`: the step goes through the address", whose fix takes
+  `.dereference` off. `.dereference` on what is not a `Pointer` is the error "`x`
+  points to nothing" (LUS2011). `pp.dereference` is the address `pp` points to, and
   `pp.dereference.dereference` the point. `p` alone is the word, and `p` where a `T` is
   expected is a type error, never a coercion.
 - `x[i]` with `i: u64` owes `NaturalLess(natural(i), n)`, a hole of 3.1. `x[i].pointer` owes
@@ -6101,7 +6118,7 @@ k: Natural = count;                            // erased: natural(count)
 ```
 
 **One spelling.** The operator is the one spelling of what it stands for.
-Each of these, written by name, is an error, LUS2046, that names the operator
+Each of these, written by name, is a warning, LUS2046, that names the operator
 and says what to write:
 
 - `natural_sum`, `natural_product`, `natural_difference`, `natural_quotient`, `natural_remainder`, `integer_sum`, `integer_difference`,
@@ -6359,7 +6376,7 @@ of a tuple of one field, or one entry of a longer tuple whose other fields are
 found. Where a tuple type with a field `name` is expected, `(name)` is that
 tuple with the field `name` given the variable `name`: `(element)` as the value
 of a body whose result is `(element: Pointer(T), ...)`. `(name = name)` written out
-is the error "write `(name)`". Any other `(e)` in a value is the grouping error
+is the warning "write `(name)`" (LUS2020). Any other `(e)` in a value is the grouping error
 of section 2.1, since there a block groups; nothing groups in a pattern, where
 only a bare name is one bare entry. `(name)` in a value where no tuple type
 with a field `name` is expected is that grouping error too. Only the expected
@@ -6922,10 +6939,12 @@ of read-only static data that holds the address of the cell, with its
 
 **A closed computation.** A maximal subterm of code that runs, of class `linear` or
 `free` in a position that runs, that is closed and is not a value form is a
-**closed computation**. Without `constant` it is an error at that subterm
+**closed computation**. Without `constant` it is a warning at that subterm
 (LUS2028): "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc
-= 255)` for the checker to compute it, or give it an input". A value form is
-never this error, so `x: u64 = 4096`, `origin = .Point(x = 0, y = 0)` and
+= 255)` for the checker to compute it, or give it an input". Unfixed, it runs
+where it stands, as any call does. A loop that ends by the measure the
+checker infers is one too (section 2.14). A value form is
+never this warning, so `x: u64 = 4096`, `origin = .Point(x = 0, y = 0)` and
 `f = function (n) { .Successor(n) }` write no `constant`. A call that reaches an `external`
 with no equation, or a definition that may not end, is not a closed
 computation: nothing could compute it, so it runs as written. A call that is
@@ -6942,7 +6961,7 @@ that the tuple has one (section 2.13), and a pattern:
 ```
 limit: u64 = 4096;                             // a value form: an immediate
 limit: u64 = constant { 4000 + 96 };              // the checker adds: an immediate 4096
-limit: u64 = 4000 + 96;                        // error: depends on nothing (LUS2028)
+limit: u64 = 4000 + 96;                        // warning: depends on nothing (LUS2028)
 k = constant { crc_step(crc = 255) + crc_step(crc = 1) };
 total = next + k;
 both: constant (mask: u64, seed: u64) = constant (mask = low_bits(bits = 12), seed = crc_step(crc = 255));
@@ -6950,8 +6969,9 @@ both: constant (mask: u64, seed: u64) = constant (mask = low_bits(bits = 12), se
 ```
 
 **What adds nothing.** `constant` inside `constant`, `constant` on a value form, and
-`constant` on a term of class `ghost`, a proof or a `Natural`, are errors, as a mark that
-changes nothing is (section 1.2, LUS2018). A term of class `ghost` is the checker's
+`constant` on a term of class `ghost`, a proof or a `Natural`, are warnings whose
+fix deletes the `constant`, as a mark that changes nothing is (section 1.2,
+LUS2018). A term of class `ghost` is the checker's
 by its class and never writes `constant`. `constant` says something about a type of
 class `ghost` in two places: on a key, and at the head of a result, where it makes
 the function one the checker runs. A function the checker runs that has
@@ -7009,9 +7029,12 @@ is closed by its rule (section 2.3) and is allowed. `ghost` on a key is an error
 **What is chosen at compile time belongs to a definition.** A key, a result
 written `constant U`, and a `Type` binder or a binder of a family of types of a
 function that runs are chosen where the function is compiled, and a
-definition is what is compiled once per choice. Each stands on the first
-binders a definition at the top level or a declared function opens, or on its
-result. On a lambda or a local function, or on a function a definition gives
+definition is what is compiled once per choice. Each stands, at any place,
+among the first binders a definition at the top level or a declared function
+opens, or on its result. The type of a key names no binder that runs and is
+not chosen at compile time (LUS2018): a key is closed where the function is
+compiled, and so is its type. An erased binder runs nothing, so it may be
+named: `table: constant Array(u32, n)` with `n: Natural`. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
 A result `constant U` on a local function a block binds by its name is the
 one exception: that function is a definition at the top level (below).
@@ -7059,7 +7082,7 @@ another function from its body gives a key what the run holds.
 scan = function (input: u64, n: constant u64) -> u64 {
     step = constant crc_step(crc = 255);   // an immediate
     next = crc_step(crc = input);       // runs
-    base = crc_step(crc = n);           // error: closed, since n is a key; write constant (LUS2028)
+    base = crc_step(crc = n);           // warning: closed, since n is a key; write constant (LUS2028)
     bad = constant crc_step(crc = input);  // error: stuck at input (LUS2029)
     ...
 };
@@ -7115,8 +7138,8 @@ allowed in what the checker runs and nowhere else (LUS2035).
 **Functions the checker runs.** A function whose result type is `constant U` runs
 in the checker at every call, as a `consteval` function of C++ does. A call
 writes no `constant`. Each binder of such a function declared `linear` or `free` is a
-`constant`, or its declaration is LUS2033: "`f` runs in the checker: write `x:
-const u64`". Such a binder is no key: the function is not compiled once per
+`constant`, written or not: `x: u64` there is `x: constant u64`, and a `constant`
+written on it adds nothing (LUS2018, a warning). Such a binder is no key: the function is not compiled once per
 value, and a call writes the binder by name as it writes any other. Every
 argument is then closed, and a binder may be an address of
 the checker's memory or a token of it, which never reach code that runs. Its
@@ -10646,7 +10669,7 @@ A move is written in front of the statement whose request asks it. Where
 the request is asked after the calls the statement binds in front of it, at
 the end of the statement or by its value, the move is written after those
 calls, where the tokens they gave back are in scope: `(got = peek(at =
-p.a.ref).got)` as the value of a function that gives `whole` back cuts the
+p.a.pointer).got)` as the value of a function that gives `whole` back cuts the
 access to `p` for `peek`, and mends it after `peek` gave its piece back.
 A call bound in front is a statement of its own (section 2.7), so a move
 that one of its requests asks is written in front of it, after the calls
@@ -10859,7 +10882,7 @@ binder is given by name, or takes its default. A trait a program declares is
 never filled by the table: its instance is passed, or takes a default.
 
 A program never writes the table's instance, nor one that converts to it:
-that is LUS2046, checked on the source (section 2.12), so a generic body that
+that is the warning LUS2046, checked on the source (section 2.12), so a generic body that
 passes its own instance on writes none, whatever `T` becomes. Any other
 instance at a number is legal: `sort(items, decidable_order =
 decidable_orders.reversed())` sorts `u64` down.
@@ -15538,6 +15561,20 @@ program: it is a limit of the compiler. The table lists every code. It
 grows with the compiler, and the compiler has a test that reads it. A code
 that is retired keeps its row, marked retired, with what it was.
 
+**Warnings.** A warning says that the program writes a meaning in a second
+spelling. The program is checked, built and run as written. A warning
+carries the edits that write the first spelling and keep what the program
+means; where no such edit exists, the warning is not said there. A rule
+refuses a program only for soundness, zero runtime cost, decidability, or a
+meaning the writer could misread: a second spelling of what the checker
+checks is a warning, never an error. A run says warnings, and makes edits,
+only in the files of the paths it names, never in a file it reaches through
+a root, so `std` checked from a program says none. A warning fails the run
+only under `--deny-warnings`. A warning keeps its code; where a code has
+cases of both kinds, its row says which are warnings. The text form writes
+`warning[LUS2046]` where an error writes `error[LUS2001]`, and the JSON form
+says `"severity": "warning"` or `"error"`.
+
 An error writes a term so that it resolves where the error stands, and so
 that a type it writes out to declare checks where it is copied: a name the
 file binds from another module is written bare, a name of a module the file
@@ -15573,10 +15610,10 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS1009 | a definition and its forward declaration disagree on pub | The declaration. |
 | LUS1010 | a module or a root where a type or a value is asked | The path: "a module has no type: bind it, or reach a field"; "a root is the head of a path, not a value". |
 | LUS1011 | a `public` signature mentions a private name | The `public` definition or constructor, and the private definition its type mentions: "`make` is `public` and its type mentions `Secret`, which is not". |
-| LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
+| LUS1012 | a label is never mentioned | A warning, whose fix deletes the label. The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
-| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
+| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty, which is a warning whose fix deletes it; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `ArrayList(items, T = u64)`, found `ArrayList(items, T = Text)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). A loop whose every exit names a value bound inside it: "the loop's type is the type of an exit that names nothing bound inside the loop", with the type the first exit makes, to declare where the loop is bound (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
@@ -15587,29 +15624,29 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field is a warning, "write `p.x`: the step goes through the address", whose fix takes `.dereference` off, and one before an index is the same error, and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class. A warning where it says so, an error otherwise: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", each a warning, `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already and a binder of a type known to be used once in a `ghost function` that does not write `ghost`, each a warning, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, each a warning, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). A key whose type names a binder that runs and is not chosen at compile time: "the type of the key `k` names `n`, which runs" (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
-| LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`" for a binder that runs, "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "write `name = name`", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". An entry that a call gives twice: "write it once". The fix of entries out of order writes them in order; of an entry by name for a positional binder, the entries with its value in its place; of `name = name`, `name`; of a bare name for an implicit binder, `name = name`; of `.Yes()`, `.Yes`. Each of these leaves the call checked as it is written. |
+| LUS2020 | an entry is not written as the callee asks | A warning where it carries its fix, which is every case below where the fix can be written. The entry and the rule: "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "write `name = name`", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". The fix of entries out of order writes them in order; of an entry by name for a positional binder, the entries with its value in its place; of `name = name`, `name`; of a bare name for an implicit binder, `name = name`; of `.Yes()`, `.Yes`. Each of these leaves the call checked as it is written, its entries run in the order written; entries out of order whose fix would put one call before another it came after have no fix and are not said. In a pattern, `name = _` is the field left out: "leave it out". A missing entry and one given twice are LUS2055. |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call", `= _` included, or "`Access(...)` is a token; a token is found where the call stands, or written there" for `= e` on a token. The fix takes the default off. At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
 | LUS2023 | a tuple type where a value is expected | The list: "a tuple value writes a field as `name = value`". |
 | LUS2024 | an unknown constructor | The constructor, and the constructors of the type. Where a tuple type is expected, `.None` for one: a tuple type has no constructors. |
 | LUS2025 | a constructor with nothing to give its type | The constructor: write `Type.name`, or declare the type of the binding. |
-| LUS2026 | a catch-all that covers one constructor | The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
+| LUS2026 | a catch-all that covers one constructor | A warning, and the branch is taken as written. The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
-| LUS2028 | a closed computation without `constant` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
+| LUS2028 | a closed computation without `constant` | A warning; unfixed, the computation runs where it stands. The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
 | LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
 | LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `constant T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `linear` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `free` whose type is no `Pointer(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mutable x = e`". There is no shadowing (section 2.7). |
-| LUS2033 | a function the checker runs has a binder in the program that is not `constant` | The function and the binder: "`f` runs in the checker: write `x: constant u64`" (section 2.15). |
+| LUS2033 | retired | Was "a function the checker runs has a binder in the program that is not `constant`". Such a binder is a `constant`, written or not (section 2.15). |
 | LUS2034 | a write to a constant, or a call the checker runs, on a path that depends on the input | The write or the call, and the `match` on a value of the program or the loop that runs around it (section 2.15). |
 | LUS2035 | a computed value that cannot reach runtime code | The value and what it holds: a token or an address of the checker's memory, in a value that code that runs receives or outside what the checker runs (section 2.15). |
 | LUS2036 | a tuple value where a type is expected | The list: "a tuple type names its fields: `(a: u64, b: u64)`" (section 2.13). A bare entry of a result that names no parameter is the same error: the entry, and the parameters (section 2.1). |
@@ -15622,13 +15659,14 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
-| LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
+| LUS2046 | a second spelling of what an operator, a name or the table writes | A warning. What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. Where the table fills nothing, as in a body generic over `T`, the operator is no spelling of the call and there is no warning. |
 | LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T) = _` on the former, which a call leaves out (section 2.3). |
 | LUS2050 | retired | Was "a `match` on a quotient whose type depends on the class". The `match` owes the branch at one value cast to the type at the other (section 2.6). |
 | LUS2051 | a lemma that states a rule is no rule of computation | The lemma, and why: its left side is no pattern over every parameter, its right side is not below its left side in the order of the rules, it overlaps another rule, named, or a pair it makes with a definition does not convert (section 1.5). |
-| LUS2052 | an entry that leaving out gives as well | The binder: "`name` is what the checker finds here: leave it out" for a binder declared `= _`, "`name` is given its default: leave it out", "`name = _` asks what leaving it out asks". The checker tells it by checking the call again without the entry. The fix takes the entry out. A call inside one that has this error asks it again once that one is fixed (section 2.3). |
-| LUS2053 | `= _` on a binder that nothing finds | The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
-| LUS2054 | a binder left out whose declaration writes no `= _` | The binders a call or a lambda leaves out that it writes and that do not run. The call is checked as if each were `= _`. The fix writes `= _` at each declaration, in whatever file it stands (section 2.3). |
+| LUS2052 | an entry that leaving out gives as well | A warning. The binder: "`name` is what the checker finds here: leave it out" for a binder declared `= _`, "`name` is given its default: leave it out", "`name = _` asks what leaving it out asks". The checker tells it by checking the call again without the entry. The fix takes the entry out. A call inside one that has this error asks it again once that one is fixed (section 2.3). |
+| LUS2053 | `= _` on a binder that nothing finds | A warning. The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
+| LUS2054 | a binder left out whose declaration writes no `= _` | The binders a call or a lambda leaves out that it writes and that do not run. The call is checked as if each were `= _`. A warning. The fix writes `= _` at each declaration where each stands in a file of the paths of the run; otherwise it writes at the call each binder by name with what the checker found, and where that is not known there is no fix (section 2.3). |
+| LUS2055 | an entry is missing or given twice | The entry: "missing `name = ...`" for a binder that runs, which a call or a pattern on a runtime value never leaves out, and "`name` is given twice: write it once". Such a call has no one meaning (section 2.3). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -15662,7 +15700,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.pointer` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask, an open invariant or a `Blocking` is stored | The type of a field of a `type` that mentions a `Mask`, an `Opened` or a `Blocking`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
-| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). An erased lambda, of a function type of class `ghost`, whose result is objective captures any of them, and is never this error (section 2.5). |
+| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). An erased lambda, one whose type is of class `ghost`, written `ghost function` or not, whose result is objective captures any of them, and is never this error (section 2.5). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `sequential_load`, `sequential_store`, `sequential_compare_exchange` or `sequential_read_modify_write` at an address that `cells` lists (section 4.8). |
 | LUS4030 | a write in an erased position to a local bound outside it | The write and the local: "`x` is bound outside this erased position, where nothing runs: write the change as a statement, `mutable x = ...;`" (section 2.7). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
@@ -15740,6 +15778,7 @@ the real output:
 
 ```
 {"code": "LUS3001",
+ "severity": "error",
  "error": "an arithmetic hole fails",
  "file": "examples/binary_search.lus",
  "start": {"line": 125, "column": 27, "offset": 5624},
@@ -15759,17 +15798,18 @@ code. A number that may pass `2^53` is a string. `notes` are further
 positions, each with `file`, `start`, `end` and `message`: the earlier branch,
 the path that reaches a module, the `unbounded` loop.
 
-**Fixes.** An error of spelling, a second way to write what the language
-writes one way, carries its fix where one edit makes it the first way and
-keeps what the program means: `edits`, each with `file`, `start`, `end`
+**Fixes.** A warning, a second way to write what the language writes one
+way, carries its fix, an edit that makes it the first way and keeps what the
+program means; an error may carry one too: `edits`, each with `file`, `start`, `end`
 and `replacement`, the bytes from `start` to `end` that give way to the
 replacement. An empty span inserts and an empty replacement deletes. The
-edits of one error are applied together or not at all, and may stand in
-another file than the error, as the `= _` that LUS2054 writes at a
-declaration. The text form shows each as a line, `= edit: std/prelude.lus:48:34:
+edits of one warning or error are applied together or not at all, and may
+stand in another file of the run than the diagnostic, as the `= _` that
+LUS2054 writes at a declaration. The text form shows each as a line, `= edit: std/prelude.lus:48:34:
 insert ` = _``, after the data. An error with no such edit, as "missing
 `name = ...`", has none. `lus check --fix` applies them, in rounds, and
-checks the program again after each. A round whose check brings an error
+checks the program again after each. It writes only the files of the paths
+the run names. A round whose check brings an error
 that is no spelling, one with no edit that the round before did not have,
 is taken back: the files it wrote get their texts back, the fixes stop, and
 what the round before found is reported.

@@ -27,8 +27,8 @@ use lus_term::ids::{GlobalId, Name};
 
 use crate::args::{Build, Entry, Format, Running};
 use crate::{
-    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, files, kernel,
-    not_checked, output, session_of, status,
+    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, failing, files,
+    kernel, not_checked, output, session_of, status,
 };
 
 /// How long `lus run` lets a program run. The driver needs a limit; this one
@@ -216,14 +216,17 @@ fn lowered(
     let diags = all_diagnostics(&session, &run, passes);
     let skipped = not_checked(&session, &run);
     let trouble = !session.input_errors().is_empty();
-    if trouble || !diags.is_empty() || !skipped.is_empty() {
-        output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+    // Warnings are said, and the program is built as written.
+    output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+    let errors = failing(&diags, false);
+    if trouble || errors != 0 || !skipped.is_empty() {
         output::write_not_checked(err, &skipped);
-        output::write_count(err, diags.len());
+        output::write_count(err, &diags);
         // What was not checked always has an error behind it, but a build
         // must not go on from a definition nobody checked.
-        return Err(status(trouble, diags.len().max(1)));
+        return Err(status(trouble, errors.max(1)));
     }
+    output::write_count(err, &diags);
     let Some(module) = session
         .modules()
         .iter()
@@ -315,7 +318,7 @@ fn lowered(
 fn write_errors(err: &mut dyn Write, session: &Session, mut diags: Vec<Diagnostic>) {
     sort(&mut diags, &session.file_order());
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
-    output::write_count(err, diags.len());
+    output::write_count(err, &diags);
 }
 
 /// The global of the definition `main` of a module, and where it writes its

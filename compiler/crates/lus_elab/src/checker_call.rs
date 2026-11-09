@@ -77,24 +77,3 @@ pub fn stand<'r>(
     });
     Ok((node, ty))
 }
-
-/// LUS2033: a binder in the program of a function the checker runs that is
-/// not written `constant`.
-pub fn runtime_binder<'r>(
-    ctx: &Ctx<'_, 'r>,
-    function: &str,
-    binder: &str,
-    ty: ExprId,
-) -> ElabError<'r> {
-    let loc = ctx.expr_loc(ty);
-    let written = crate::constant::source_text(ctx, loc);
-    ElabError::of(
-        Diagnostic::new(
-            codes::CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER,
-            loc,
-            format!("`{function}` runs in the checker: write `{binder}: constant {written}`"),
-        )
-        .with_data("function", Data::str(function))
-        .with_data("binder", Data::str(binder)),
-    )
-}

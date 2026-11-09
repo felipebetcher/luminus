@@ -1079,7 +1079,7 @@ own and only the result is copied.
 ### 3.9 The command
 
 ```
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--runs FILE] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--deny-warnings] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -1101,8 +1101,9 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--fix` | `check` | Applies the edits the errors carry (`lang.md` 8) and checks again, until a round applies none or sixteen rounds have run, then prints what the last round found. A fix is all its edits or none; two that touch the same bytes wait a round; a file whose text on disk is not the one the run read is not written. A round after the first checks again only the runs that read a file the round before wrote, and keeps what the others said; a round that brings every file it writes back to a text it had is a cycle, and the run stops there. One line on standard error for each file written, `fixed: PATH (N edits)` |
-| `--fix-only CODES` | `check` | `--fix` for the errors of these codes alone, written `LUS2052,LUS2054` |
+| `--fix` | `check` | Applies the edits the warnings and errors carry (`lang.md` 8), in the files of the paths of the run only, and checks again, until a round applies none or sixteen rounds have run, then prints what the last round found. A fix is all its edits or none; two that touch the same bytes wait a round; a file whose text on disk is not the one the run read is not written. A round after the first checks again only the runs that read a file the round before wrote, and keeps what the others said; a round that brings every file it writes back to a text it had is a cycle, and the run stops there. One line on standard error for each file written, `fixed: PATH (N edits)` |
+| `--fix-only CODES` | `check` | `--fix` for the warnings and errors of these codes alone, written `LUS2052,LUS2054` |
+| `--deny-warnings` | `check` | A warning fails the run as an error does: status 1. The repository checks `std/`, `examples/`, `bench/` and its tests so |
 | `--runs FILE` | `check` | The runs, one on each line of `FILE`: the roots, `--root NAME=DIR`, and then the paths, of one check each, in place of those of the command line. `--read-only` on a line keeps `--fix` from applying the fixes of that run, a program kept for the errors it has. A blank line and one that starts with `#` are no run. `--fix` reads every run of a round before it writes |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `check`, `build`, `dump core`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
@@ -1114,11 +1115,11 @@ these ten lines on standard error and ends with status 2; there is no
 | `INPUT` | `build`, `run` | A path that ends in `.c`, `.o` or `.a`: a C file `clang` compiles, an object, a static library. `-l`, `-L` and the inputs reach `clang` in the order given |
 
 `lus check` takes files and directories, or the runs of `--runs`. It prints the diagnostics and what
-was not checked on standard output; in text the count of errors follows on
-standard error, and in JSON what was not checked is one object a line too
+was not checked on standard output; in text the count of errors and of
+warnings follows on standard error, and in JSON what was not checked is one object a line too
 and no count is printed. `lus build` and `lus run` take the one file that
 defines `main`, run everything `check` runs, stop at any error, and print
-the diagnostics on standard error. `lus run` builds for this machine into a
+the diagnostics on standard error; a warning does not stop them. `lus run` builds for this machine into a
 temporary directory and runs the program with no standard input; what it
 printed is passed on when it ends, and the status is the program's, or 1
 when a signal killed it. On a machine that is neither target `lus run` is
@@ -1129,7 +1130,7 @@ for `--target`, else the default target.
 | Status | Meaning |
 |---|---|
 | 0 | no error |
-| 1 | the run reported errors. A refusal of the kernel (LUS7001) and a fault the compiler found in its own data (LUS9003) are errors of the run too |
+| 1 | the run reported errors, or warnings under `--deny-warnings`. A refusal of the kernel (LUS7001) and a fault the compiler found in its own data (LUS9003) are errors of the run too |
 | 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
 | 3 | the compiler went wrong where no diagnostic could say so: a panic, or no LLVM IR for a lowered program. It prints `lus: internal error: REASON` |
 

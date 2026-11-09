@@ -3075,32 +3075,32 @@ fn closed_number<'r>(
 /// True when every argument is closed: a number, a literal, a constructor
 /// of closed values, or a call on closed values. A call on an argument that
 /// is not closed is not run: its body would count in unary on it.
+///
+/// The walk keeps the values still to read on a list of its own, so a long
+/// chain of constructors, `successor` of `successor` a million times, is
+/// read in a loop and not a recursion: its length is no depth.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of each value it reaches through constructors and
+/// the arguments of calls, until one is not closed.
 fn args_closed<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bool, CoreError> {
-    for arg in args {
-        if !is_closed(cx, arg, depth)? {
-            return Ok(false);
+    let mut todo: Vec<Value<'r>> = args.to_vec();
+    while let Some(value) = todo.pop() {
+        match force_at_with(cx, value, depth, Unfolding::No)? {
+            Value::Nat(_) | Value::Integer(..) => {}
+            Value::Ctor(_, args, ..) => todo.extend(args.iter().copied()),
+            Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
+                match spine.as_slice() {
+                    [] => {}
+                    [Elim::App(args)] => todo.extend(args.iter().copied()),
+                    _ => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
         }
     }
     Ok(true)
-}
-
-fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, CoreError> {
-    if depth >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let step = depth.saturating_add(1);
-    Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
-        Value::Nat(_) | Value::Integer(..) => true,
-        Value::Ctor(_, args, ..) => args_closed(cx, &args, step)?,
-        Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
-            match spine.as_slice() {
-                [] => true,
-                [Elim::App(args)] => args_closed(cx, args, step)?,
-                _ => false,
-            }
-        }
-        _ => false,
-    })
 }
 
 /// True for a glued global with nothing applied to it.

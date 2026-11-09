@@ -910,6 +910,9 @@ fn match_with<'r>(
     // The requests for a token that this call makes are asked where it ends
     // (`lang.md` 4.6).
     let asked_before = ctx.requests_len();
+    // A lambda among the entries that waits for its type is asked again at
+    // the end (`crate::numbers::lambdas_again`).
+    let lambdas_before = ctx.lambdas_len();
     let mut plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
     // An entry that leaving it out gives as well is the error that says to
     // leave it out (`lang.md` 2.3). It is asked once for each call the
@@ -1018,6 +1021,10 @@ fn match_with<'r>(
         values.push(named);
         running_at.push(running);
     }
+    // LUS2054 is a warning. Its fix writes `= _` at each declaration where
+    // those stand in the files of the run, and otherwise writes at the call
+    // what the checker found, once the call is checked.
+    let mut left_out_at_call = None;
     if !asked_missing.is_empty() {
         let diagnostic = left_out_written(
             ctx,
@@ -1025,7 +1032,10 @@ fn match_with<'r>(
             &asked_missing,
             (ctx.loc(origin), LeftOutBy::Call),
         );
-        ctx.spell(diagnostic);
+        match diagnostic.edits.is_empty() {
+            true => left_out_at_call = Some(diagnostic),
+            false => ctx.spell(diagnostic),
+        }
     }
 
     // A `_` stands in an erased position only (`lang.md` 2.3): one given to
@@ -1364,11 +1374,65 @@ fn match_with<'r>(
             *slot = named;
         }
     }
+    if let Some(diagnostic) = left_out_at_call {
+        let found = (list.as_slice(), asked_missing.as_slice(), metas.as_slice());
+        written_at_call(ctx, diagnostic, found, origin, args.is_empty())?;
+    }
+    crate::numbers::lambdas_again(ctx, lambdas_before)?;
     Ok(Matched {
         terms,
         values,
         given: given_at,
     })
+}
+
+/// The fix of LUS2054 at the call: each binder left out written there by
+/// name with what the checker found for it, after the entries the call
+/// writes, printed so that it resolves there (`lang.md` 8). With one found
+/// value still unknown there is no fix, and nothing is said.
+///
+/// # Cost
+///
+/// One [`Ctx::quote`] and one zonk check of each value found, and one
+/// [`Ctx::show`] of each.
+fn written_at_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    mut diagnostic: Diagnostic,
+    (list, missing, metas): (&[Binder], &[usize], &[Value<'r>]),
+    origin: Origin,
+    no_entry: bool,
+) -> Elab<'r, ()> {
+    let names = ctx.names();
+    let mut texts = Vec::with_capacity(missing.len());
+    for at in missing {
+        let (Some(binder), Some(value)) = (list.get(*at), metas.get(*at)) else {
+            return Ok(());
+        };
+        let quoted = ctx.quote(value)?;
+        let depth = ctx.depth();
+        let quoted = zonk(ctx.cx_mut(), depth, quoted)?;
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), quoted).is_some() {
+            return Ok(());
+        }
+        let value = ctx.eval(quoted)?;
+        let shown = ctx.show(&value, &names);
+        texts.push(format!("{} = {shown}", ctx.text_of(binder.name)));
+    }
+    let loc = ctx.loc(origin);
+    let source = ctx.session().sources.text(loc.file);
+    let end = loc.span.end as usize;
+    if end == 0 || source.get(end.saturating_sub(1)..end) != Some(")") {
+        return Ok(());
+    }
+    let at = lus_diag::span::Span::empty(loc.span.end.saturating_sub(1));
+    let joined = texts.join(", ");
+    let inserted = match no_entry {
+        true => joined,
+        false => format!(", {joined}"),
+    };
+    diagnostic = diagnostic.with_edit(ctx.loc_of_span(at), inserted);
+    ctx.spell(diagnostic);
+    Ok(())
 }
 
 /// A binder a call writes, which does not run, read as one declared `= _`
@@ -1377,6 +1441,10 @@ fn match_with<'r>(
 /// binder (`lang.md` 2.3). The declaration read the class of the binder,
 /// which says whether it is a token: at the call its type may wait on an
 /// unknown still.
+///
+/// # Cost
+///
+/// Constant.
 pub(crate) fn found_where_left_out(binder: &mut Binder) {
     binder.role = match binder.role {
         Role::Written { token: true } => Role::Found,
@@ -1401,6 +1469,12 @@ pub(crate) enum LeftOutBy {
 /// fix writes that `= _` at each declaration: the declarations of the
 /// binders the checker copies, as those of the future of an async function,
 /// keep the places of the binders they copy.
+///
+/// # Cost
+///
+/// Linear in the binders left out: the text of each name, and one
+/// [`crate::edits::declared`] of each, which reads the source of its
+/// declaration.
 pub(crate) fn left_out_written<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
@@ -1451,6 +1525,14 @@ pub(crate) fn left_out_written<'r>(
                 break;
             }
         }
+    }
+    // A declaration in a file the run does not name is no file a fix writes
+    // (`lang.md` 8).
+    if !edits
+        .iter()
+        .all(|edit: &lus_diag::diagnostic::Edit| ctx.session().is_named(edit.loc.file))
+    {
+        edits.clear();
     }
     diagnostic.edits = edits;
     diagnostic
@@ -2694,14 +2776,21 @@ fn read_entries<'r>(
                 .get(next_by_position..at)
                 .is_some_and(|before| before.iter().any(|binder| binder.role == Role::Defaulted));
             // The one entry of a tuple value gives a field of any role, and
-            // the variable of its name is written `(name)` (`lang.md` 2.13).
-            if pun && call.one_entry == OneEntry::Named {
-                return Err(entry_error(
+            // the variable of its name is written `(name)` (`lang.md` 2.13):
+            // `(name = name)` means the same, a warning whose fix writes the
+            // name alone. A tuple the checker wrote says nothing.
+            if pun && call.one_entry == OneEntry::Named && !call.made {
+                let entry = Span::new(name.span.start, ctx.expr_loc(arg.value).span.end);
+                let mut diagnostic = entry_diagnostic(
                     loc,
                     &text,
                     format!("write `({text})`: one bare name is the field of its name"),
                     "write the name",
-                ));
+                );
+                if crate::edits::value_is(ctx, arg, &text) {
+                    diagnostic = diagnostic.with_edit(ctx.loc_of_span(entry), text.clone());
+                }
+                ctx.spell(diagnostic);
             }
             match (kind, role) {
                 // The one entry of a tuple value names its field on a tuple
@@ -2967,14 +3056,14 @@ fn read_entries<'r>(
             }
         }
     }
-    // Entries out of order mean what they say: the call is checked, and the
-    // fix writes them in the order of the declaration.
-    if let Err(diagnostic) = check_order(ctx, list, &order, kind) {
-        match in_order(ctx, list, args, &order, kind) {
-            _ if call.made => {}
-            Some(edit) => ctx.spell(diagnostic.with_edit(edit.loc, edit.replacement)),
-            None => return Err(ElabError::of(diagnostic)),
-        }
+    // Entries out of order mean what they say, run in the order written: the
+    // call is checked, and the warning's fix writes them in the order of the
+    // declaration. With no fix that keeps what runs first, nothing is said.
+    if let Err(diagnostic) = check_order(ctx, list, &order, kind)
+        && !call.made
+        && let Some(edit) = in_order(ctx, list, args, &order, kind)
+    {
+        ctx.spell(diagnostic.with_edit(edit.loc, edit.replacement));
     }
     // What a call has to write and did not.
     for (at, binder) in list.iter().enumerate() {
@@ -2989,12 +3078,10 @@ fn read_entries<'r>(
             Role::Named => {
                 let name = ctx.text_of(binder.name);
                 let loc = ctx.loc(origin);
-                return Err(entry_error(
-                    loc,
-                    &name,
-                    format!("missing `{name} = ...`"),
-                    "missing",
-                ));
+                let mut diagnostic =
+                    entry_diagnostic(loc, &name, format!("missing `{name} = ...`"), "missing");
+                diagnostic.code = codes::ENTRY_MISSING_OR_TWICE;
+                return Err(ElabError::of(diagnostic));
             }
             // A binder a call writes that does not run is asked of the
             // checker once its type is known, and the call is the error
@@ -3033,19 +3120,55 @@ fn in_order<'r>(
     if order.len() != args.len() {
         return None;
     }
-    let mut keyed: Vec<((bool, usize), String)> = Vec::with_capacity(args.len());
-    for ((at, by_name, _), arg) in order.iter().zip(args) {
+    let mut keyed: Vec<((bool, usize), usize, String)> = Vec::with_capacity(args.len());
+    for (written, ((at, by_name, _), arg)) in order.iter().zip(args).enumerate() {
         let binder = list.get(*at)?;
         let left_out = *by_name
             && match kind {
                 Callee::Runtime => !matches!(binder.role, Role::Named | Role::Written { .. }),
                 Callee::Erased => matches!(binder.role, Role::Implicit | Role::Defaulted),
             };
-        keyed.push(((left_out, *at), crate::edits::entry_text(ctx, arg)?));
+        keyed.push((
+            (left_out, *at),
+            written,
+            crate::edits::entry_text(ctx, arg)?,
+        ));
     }
-    keyed.sort_by_key(|(key, _)| *key);
-    let texts: Vec<String> = keyed.into_iter().map(|(_, text)| text).collect();
+    keyed.sort_by_key(|(key, _, _)| *key);
+    // The entries run in the order written (`lang.md` 2.3): an edit that
+    // puts one call before another it came after would change what runs
+    // first, so there is none.
+    let calls: Vec<usize> = keyed
+        .iter()
+        .map(|(_, written, _)| *written)
+        .filter(|written| {
+            args.get(*written)
+                .is_some_and(|arg| holds_a_call(ctx, arg.value))
+        })
+        .collect();
+    if calls.windows(2).any(|pair| pair[0] > pair[1]) {
+        return None;
+    }
+    let texts: Vec<String> = keyed.into_iter().map(|(_, _, text)| text).collect();
     crate::edits::entries_again(ctx, args, &texts)
+}
+
+/// Whether the expression an entry writes holds a call or an `await`
+/// anywhere: what may run with an effect.
+fn holds_a_call<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
+    let Some(ast) = ctx.ast() else {
+        return true;
+    };
+    let mut work = vec![lus_syntax::ast::NodeId::Expr(expr)];
+    while let Some(node) = work.pop() {
+        if let lus_syntax::ast::NodeId::Expr(at) = node
+            && matches!(ast.expr(at), Expr::Call { .. } | Expr::Await(_))
+        {
+            return true;
+        }
+        ast.children_into(node, &mut work);
+    }
+    false
 }
 
 /// The edit that writes the entries of a call to an erased callee with the
@@ -3845,7 +3968,7 @@ fn not_a_function<'r>(ctx: &mut Ctx<'_, 'r>, callee: ExprId, ty: &Value<'r>) -> 
     )
 }
 
-/// LUS2020: one binder given twice: an entry is written once
+/// LUS2055: one binder given twice: an entry is written once
 /// (`lang.md` 2.3 and section 8).
 ///
 /// # Cost
@@ -3864,7 +3987,7 @@ pub(crate) fn given_twice<'r>(
 ) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            codes::ENTRY_MISSING_OR_TWICE,
             at,
             format!("`{name}` is given twice: write it once"),
         )

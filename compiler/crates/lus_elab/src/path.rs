@@ -101,7 +101,7 @@ pub enum Selector {
 }
 
 /// The width of the word `dereference`, which the span of a step is cut to.
-const DEREF_WIDTH: u32 = 5;
+const DEREF_WIDTH: u32 = "dereference".len() as u32;
 
 /// The place of the word `dereference` at the end of the expression `base.dereference`.
 pub fn deref_span(whole: Span) -> Span {

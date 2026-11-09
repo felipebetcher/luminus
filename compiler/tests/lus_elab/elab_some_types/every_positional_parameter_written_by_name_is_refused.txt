@@ -1,4 +1,4 @@
-error[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arguments by position: write the value of `T` in its place
+warning[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arguments by position: write the value of `T` in its place
  --> main.lus:4:38
   |
 4 | public inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {
@@ -7,7 +7,7 @@ error[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arg
   = rule: by position
   = edit: main.lus:4:38: replace `T = u64, n = .Zero` with `u64, .Zero`
 
-error[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arguments by position: write the value of `n` in its place
+warning[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arguments by position: write the value of `n` in its place
  --> main.lus:4:47
   |
 4 | public inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {

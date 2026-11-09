@@ -50,7 +50,7 @@ pub(crate) enum Chosen {
 ///
 /// # Called by
 ///
-/// `crate::check::expansion`.
+/// `crate::check::expansion`, [`is_chosen`].
 pub(crate) fn chosen<'r>(
     cx: &Cx<'r>,
     binder: &Binder,
@@ -82,4 +82,23 @@ pub(crate) fn chosen<'r>(
         };
     }
     Err(CoreError::TooDeep)
+}
+
+/// Whether a binder of a function that runs is chosen at compile time, as
+/// [`chosen`] says.
+///
+/// # Cost
+///
+/// One [`chosen`].
+///
+/// # Called by
+///
+/// `lus_elab::function::key_types_name_keys`.
+pub fn is_chosen<'r>(
+    cx: &Cx<'r>,
+    binder: &Binder,
+    ty: &Value<'r>,
+    depth: Lvl,
+) -> Result<bool, CoreError> {
+    Ok(chosen(cx, binder, ty, depth, 0)?.is_some())
 }

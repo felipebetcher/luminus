@@ -2417,6 +2417,12 @@ fn decided<S: Terms>(
 /// proof of an equation of a machine extern has the type that equation gives
 /// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
 /// the goal.
+///
+/// # Cost
+///
+/// One evaluation of the stored goal, and for each list of arguments one
+/// [`crate::eval::whnf`] of the function type it fills and one opening of
+/// its binders at those arguments.
 pub(crate) fn decided_goal<'a, S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,

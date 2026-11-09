@@ -204,7 +204,8 @@ impl Pipeline {
         if self.to_thread.is_none() {
             return;
         }
-        let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
+        let failed = crate::failing(session.diagnostics(), false) != 0
+            || crate::failing(run.diagnostics(), false) != 0;
         let roots = roots_of(run.ctx().cx().signature(), piece);
         let delta =
             run.ctx_mut()

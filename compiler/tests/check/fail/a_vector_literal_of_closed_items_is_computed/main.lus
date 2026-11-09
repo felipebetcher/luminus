@@ -10,7 +10,7 @@
 k: u32 = 7;
 
 named = function () -> u32x4 {
-    v: u32x4 = [k, 2, 3, 4];   //~ ERROR LUS2028
+    v: u32x4 = [k, 2, 3, 4];   //~ WARNING LUS2028
     v
 };
 

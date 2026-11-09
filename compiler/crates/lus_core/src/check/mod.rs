@@ -9,6 +9,7 @@
 pub mod action;
 pub mod alias;
 mod chosen;
+pub use chosen::is_chosen;
 pub mod closed;
 pub mod count;
 pub mod ends;

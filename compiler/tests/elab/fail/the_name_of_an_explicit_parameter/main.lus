@@ -6,5 +6,5 @@
 same = function (a: Natural) -> a == a { .Reflexivity };
 
 bad = function (n: Natural) -> n == n {
-    same(a = n)   //~ ERROR LUS2020
+    same(a = n)   //~ WARNING LUS2020
 };

@@ -978,8 +978,8 @@ fn an_entry_of_a_runtime_value_not_written_as_asked_is_an_error() {
     for (case, (code, rule)) in [
         ("LUS2020", "leave it out"),
         ("LUS2020", "write `value`"),
-        ("LUS2020", "name = pattern"),
-        ("LUS2020", "write `value = v`"),
+        ("LUS2055", "name = pattern"),
+        ("LUS2055", "write `value = v`"),
     ]
     .into_iter()
     .enumerate()
@@ -1378,7 +1378,7 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
     let out = typed(&lus_testkit::program!(
         "a_pattern_follows_the_class_of_the_type_it_takes_apart_4"
     ));
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.codes(), vec!["LUS2055"]);
     assert!(out.message().contains("missing"), "{}", out.message());
 }
 

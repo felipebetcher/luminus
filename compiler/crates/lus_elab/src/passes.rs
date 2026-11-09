@@ -107,18 +107,35 @@ pub struct Findings {
 }
 
 impl Findings {
-    /// Whether the passes refused nothing.
+    /// Whether the passes found nothing, warnings included.
     pub fn is_empty(&self) -> bool {
         self.found.is_empty()
     }
 
-    /// The definitions the passes refused.
+    /// Whether the passes found an error: a warning fails nothing
+    /// (`lang.md` section 8).
+    pub fn fails(&self) -> bool {
+        self.found.iter().any(|one| !one.is_warning())
+    }
+
+    /// The definitions the passes refused with an error.
     ///
     /// # Cost
     ///
-    /// Linear in what was refused.
+    /// Linear in what was found.
     pub fn items(&self) -> BTreeSet<ItemRef> {
-        self.found.iter().filter_map(|one| one.item).collect()
+        self.found
+            .iter()
+            .filter(|one| !one.is_warning())
+            .filter_map(|one| one.item)
+            .collect()
+    }
+}
+
+impl Found {
+    /// Whether this is a warning: a mark missing, a spelling (`lang.md` 1.2).
+    fn is_warning(&self) -> bool {
+        matches!(&self.what, Refused::Check(error) if error.code == CheckCode::MarkMissing)
     }
 }
 
@@ -772,7 +789,9 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
         if one.item.is_some_and(|item| run.failed(item)) {
             continue;
         }
-        let Some(item) = one.item else {
+        // A warning is beside the one error of its definition, not in
+        // place of it.
+        let Some(item) = one.item.filter(|_| !one.is_warning()) else {
             kept.push(one);
             continue;
         };
@@ -807,6 +826,7 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
                     .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
         })
     });
+    // A warning with no edit is not reported (`lang.md` 8).
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
@@ -814,6 +834,7 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
             Refused::Fault(error) => core_error(&error, one.at),
             Refused::Kernel(made) => *made,
         })
+        .filter(|made| made.is_error() || !made.edits.is_empty())
         .collect();
     sort(&mut diags, &run.ctx().session().file_order());
     diags
@@ -923,10 +944,12 @@ fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagno
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
     }
-    // A mark missing is one of two spellings: `ghost function` whose result
-    // erases it already loses the `ghost`, and a binder of a `ghost function`
-    // used once takes one (`lang.md` 1.2).
+    // A mark missing is one of two spellings, a warning: `ghost function`
+    // whose result erases it already loses the `ghost`, and a binder of a
+    // `ghost function` used once takes one, as it is held anyway (`lang.md`
+    // 1.2).
     if error.code == CheckCode::MarkMissing {
+        made = made.as_warning();
         let source = ctx.session().sources.text(loc.file);
         let at = loc.span.start as usize;
         let binder = error.data.iter().any(|(key, _)| *key == "binder");

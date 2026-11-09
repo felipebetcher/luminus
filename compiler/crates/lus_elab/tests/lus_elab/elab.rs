@@ -290,9 +290,9 @@ fn an_implicit_argument_given_twice_is_an_error() {
     let out = with_calls(&lus_testkit::program!(
         "an_implicit_argument_given_twice_is_an_error"
     ));
-    // An entry given twice is not written as the callee asks (`lang.md`
-    // section 8, LUS2020), and the error names the entry.
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    // An entry given twice has no one meaning (`lang.md` section 8,
+    // LUS2055), and the error names the entry.
+    assert_eq!(out.codes(), vec!["LUS2055"]);
     assert_eq!(out.field("entry"), vec!["T"]);
     assert_eq!(out.field("implicit"), vec!["T"]);
 }

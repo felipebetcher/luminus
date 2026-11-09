@@ -180,7 +180,7 @@ const AGAIN: &str = "under a `match` that is stuck and that one of its own branc
 /// Rule 9: the occurrence is in an argument of a definition that calls
 /// itself, given to a parameter its body does not use positively.
 const IN_A_PARAMETER_OF_ITSELF: &str =
-    "in parameter `p` of `f`, a definition that calls itself and does not use it positively";
+    "in a parameter of a definition that calls itself and does not use it positively";
 
 // ---- what the walk looks for ------------------------------------------------
 

@@ -25,5 +25,5 @@ heavy = function (x: Flag) -> Flag { x };
 #[cold, cold]   //~ ERROR LUS1015
 again = function (x: Flag) -> Flag { x };
 
-#[]   //~ ERROR LUS1015
+#[]   //~ WARNING LUS1015
 empty = function (x: Flag) -> Flag { x };

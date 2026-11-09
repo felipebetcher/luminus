@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::codes;
-use crate::diagnostic::{Data, Diagnostic, Edit, Note};
+use crate::diagnostic::{Data, Diagnostic, Edit, Note, Severity};
 use crate::source::{Position, SourceMap};
 use crate::span::Loc;
 
@@ -14,6 +14,11 @@ pub fn render_json(diag: &Diagnostic, sources: &SourceMap) -> String {
     let mut out = String::new();
     out.push('{');
     field(&mut out, "code", &quoted(&diag.code.to_string()), true);
+    let severity = match diag.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    field(&mut out, "severity", &quoted(severity), false);
     field(&mut out, "error", &quoted(codes::title(diag.code)), false);
     place(&mut out, sources, diag.loc, false);
     field(&mut out, "message", &quoted(&diag.message), false);
@@ -162,6 +167,7 @@ mod tests {
         let out = render_json(&diag, &sources);
         let order = [
             "\"code\"",
+            "\"severity\"",
             "\"error\"",
             "\"file\"",
             "\"start\"",
