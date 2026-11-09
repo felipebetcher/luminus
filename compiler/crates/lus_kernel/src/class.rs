@@ -754,7 +754,7 @@ pub fn erased_by_type<S: Terms>(
 /// [`crate::action::loop_acts_by_type`], `crate::action::held_at_zero`,
 /// [`crate::action::is_term`], `crate::atomic::Walk::head`,
 /// [`kind_of_global`], [`crate::formation::Walk::function`],
-/// [`crate::ending::check_code_only`].
+/// [`crate::ending::check_code_only`], `crate::cells::given_values`.
 pub fn kind_of_function<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -815,8 +815,7 @@ pub(crate) fn known_kind_of_function<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`crate::action::is_term`], `crate::cells::given_values`,
-/// `crate::typing::app_type`.
+/// [`crate::action::is_term`], `crate::typing::app_type`.
 pub fn kind_of_global<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,

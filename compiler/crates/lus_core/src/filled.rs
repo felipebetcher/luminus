@@ -558,26 +558,17 @@ pub fn in_hand<'r>(
             };
             (Value::Rigid(Head::Var(level), Spine::new()), spine, ty)
         }
-        // A call of a function that runs, given values, gives values
+        // A global applied is a call of a function, read below by its type
         // (`lang.md` 2.10).
         Value::Rigid(Head::Global(id, levels), spine)
         | Value::Unfold(UnfoldHead::Global(id, levels), spine, _)
             if matches!(spine.first(), Some(Elim::App(_))) =>
         {
-            let Some(Elim::App(args)) = spine.first() else {
+            let Some(decl) = cx.signature().global(id) else {
                 return Ok(false);
             };
-            let Some(ty) = given_values(cx, locals, held, id, args, rec)? else {
-                return Ok(false);
-            };
-            let call = Spine::one(Elim::App(*args));
-            let head = crate::eval::global_value(cx, id, levels)?;
-            let base = crate::eval::apply_spine(cx, head, call, rec)?;
-            (
-                base,
-                Spine::of(cx.region(), spine.get(1..).unwrap_or_default()),
-                ty,
-            )
+            let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
+            (crate::eval::global_value(cx, id, levels)?, spine, ty)
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
@@ -591,8 +582,20 @@ pub fn in_hand<'r>(
         _ => return Ok(false),
     };
     for elim in &spine {
-        let Elim::Proj(field, name) = elim else {
-            return Ok(false);
+        // A call of a function that runs, given values, gives values,
+        // whatever its head: a global, a local function, a function value
+        // or a field of a key. Its type says it runs (`lang.md` 2.10).
+        let (field, name) = match elim {
+            Elim::Proj(field, name) => (field, name),
+            Elim::App(args) => {
+                let Some(given) = given_values(cx, locals, held, ty, args, rec)? else {
+                    return Ok(false);
+                };
+                base = crate::eval::apply_spine(cx, base, Spine::one(Elim::App(*args)), rec)?;
+                ty = given;
+                continue;
+            }
+            _ => return Ok(false),
         };
         let at = *field as usize;
         let (binders, env) = match force_at(cx, ty, rec)? {
@@ -735,23 +738,19 @@ pub fn in_hand_typed<'r>(
     Ok(true)
 }
 
-/// The type of what a call of the global `id` gives, where the call is a
-/// value in hand (`lang.md` 2.10): the global is a function that runs, no
-/// `ghost` or `tracked` function, what it gives is held in the program, and
-/// each argument for a binder held in the program is in hand or a number.
-/// `None` for any other call.
+/// The type of what a call of a function of the type `ty` gives, where the
+/// call is a value in hand (`lang.md` 2.10): `ty` is a function type that
+/// runs, no `ghost` or `tracked` function, what it gives is held in the
+/// program, and each argument for a binder held in the program is in hand
+/// or a number. `None` for any other call.
 fn given_values<'r>(
     cx: &Cx<'r>,
     locals: Locals<'_, 'r>,
     held: &dyn Fn(Lvl) -> bool,
-    id: GlobalId,
+    ty: Value<'r>,
     args: &[Value<'r>],
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Some(decl) = cx.signature().global(id) else {
-        return Ok(None);
-    };
-    let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
     let Value::Pi(closure, PiClass::Computed) = force_at(cx, ty, rec)? else {
         return Ok(None);
     };

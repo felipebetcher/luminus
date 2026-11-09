@@ -783,8 +783,20 @@ pub(crate) fn in_hand<S: Terms>(
         return Ok(false);
     };
     for elim in &spine {
-        let Elim::Proj(field) = elim else {
-            return Ok(false);
+        // A call of a function that runs, given values, gives values,
+        // whatever its head: a global, a local function, a function value
+        // or a field of a key. Its type says it runs (`lang.md` 2.10).
+        let field = match elim {
+            Elim::Proj(field) => field,
+            Elim::App(args) => {
+                let Some(given) = given_values(kernel, cx, &ty, args)? else {
+                    return Ok(false);
+                };
+                base = crate::eval::apply(kernel, &base, args.clone(), Origin::CHECKER)?;
+                ty = given;
+                continue;
+            }
+            _ => return Ok(false),
         };
         let normal = whnf(kernel, &ty)?;
         let (list, types) = match normal.kind() {
@@ -970,8 +982,17 @@ fn held_by_name_at<S: Terms>(
                 ty: Some(ty),
             }));
         }
-        if let Some(named) = given_values(kernel, cx, &value)? {
-            return Ok(Some(named));
+        // A global applied is a call of a function, read in [`in_hand`] by
+        // its type.
+        if let ValueKind::Global(id, spine, instance) = value.kind()
+            && matches!(spine.first(), Some(Elim::App(_)))
+        {
+            let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
+            return Ok(Some(Named {
+                base: Value::new(ValueKind::Global(*id, Few::new(), instance.clone())),
+                spine: spine.clone(),
+                ty: Some(ty),
+            }));
         }
         match crate::eval::step_through(kernel, &value)? {
             Some(next) => value = next,
@@ -1001,33 +1022,23 @@ fn held_by_name_at<S: Terms>(
     }))
 }
 
-/// `value` read off a call that is a term and is given values (`lang.md`
-/// 2.10): a global name applied directly, a definition or an `external` that
-/// runs, whose result is declared at `linear` or `free`, and whose every argument
-/// for a binder held in the program is a value in hand or of an integer
-/// type. An argument for a binder held at `ghost` is not looked at. The fields
-/// read from the call follow it. `None` for any other value: a call of a
-/// local or of a function value has no global for its head, and `absurd`
-/// and `cast` give a result of a class not known.
+/// The type of what a call of a function of the type `ty` gives, where
+/// the call is a term given values (`lang.md` 2.10): `ty` is a function type
+/// that runs, whose result is declared at `linear` or `free`, and every
+/// argument for a binder held in the program is a value in hand or of an
+/// integer type. An argument for a binder held at `ghost` is not looked at.
+/// `None` for any other call: `absurd` and `cast` give a result of a class
+/// not known.
 fn given_values<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    value: &Value,
-) -> Result<Option<Named>, Refusal> {
-    let ValueKind::Global(id, spine, instance) = value.kind() else {
-        return Ok(None);
-    };
-    let Some((Elim::App(args), fields)) = spine.split_first() else {
-        return Ok(None);
-    };
-    if !fields.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+    ty: &Value,
+    args: &Few<Value>,
+) -> Result<Option<Value>, Refusal> {
+    if class::kind_of_function(kernel, cx, ty)? != Some(Kind::Runs) {
         return Ok(None);
     }
-    if class::kind_of_global(kernel, *id, Origin::CHECKER)? != Some(Kind::Runs) {
-        return Ok(None);
-    }
-    let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
-    let ty = whnf(kernel, &ty)?;
+    let ty = whnf(kernel, ty)?;
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
     };
@@ -1065,16 +1076,12 @@ fn given_values<S: Terms>(
         }
         earlier.push(arg.clone());
     }
-    let result = crate::eval::open(kernel, closure, &earlier, Origin::CHECKER)?;
-    Ok(Some(Named {
-        base: Value::new(ValueKind::Global(
-            *id,
-            few![Elim::App(args.clone())],
-            instance.clone(),
-        )),
-        spine: fields.iter().cloned().collect(),
-        ty: Some(result),
-    }))
+    Ok(Some(crate::eval::open(
+        kernel,
+        closure,
+        &earlier,
+        Origin::CHECKER,
+    )?))
 }
 
 /// True when `ty` is an integer type, `FixedInteger(sign, width)` (`lang.md`
