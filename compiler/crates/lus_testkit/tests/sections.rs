@@ -783,7 +783,7 @@ fn a_path_left_behind_by_a_rename_names_no_item() {
     let crates = lus_testkit::repo_root().join("compiler").join("crates");
     let mut texts = BTreeMap::new();
     let mut names = |path: &str| names_an_item(&crates, path, &mut texts);
-    assert!(names("lus_core::check::usage"));
+    assert!(names("lus_core::check::typing"));
     assert!(names("lus_kernel::class::Class4::counted"));
     assert!(names("lus_kernel::class::Class4::Zero"));
     assert!(names("lus_term::library::Known"));
