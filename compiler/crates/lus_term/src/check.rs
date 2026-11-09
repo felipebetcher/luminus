@@ -1,7 +1,7 @@
 //! What the passes of the checker inferred about a run, which the kernel
 //! checks and the backend reads. The passes are `lus_core::check`.
 
-use crate::ids::{GlobalId, Mark};
+use crate::ids::{CtorId, FixId, GlobalId, LetId, Mark, TypeConId};
 
 /// What the passes inferred about a run. Each list is indexed by the id its
 /// comment names, and a pass grows it to the ids it has seen.
@@ -80,6 +80,57 @@ impl CheckInfo {
             None => hasher.u8(0),
             Some(bits) => hasher.u8(bits.saturating_add(1)),
         };
+        hasher.finish_hash()
+    }
+}
+
+impl CheckInfo {
+    /// The hash of what the tables say of the binding `id`: its mark, with
+    /// whether the table reaches it. The kernel reads it where it checks the
+    /// global whose body holds the binding (`crate::identity`).
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one hash of a few bytes.
+    pub fn let_hash(&self, id: LetId) -> lus_image::hash::Hash {
+        let mut hasher = lus_image::hash::Hasher::new("luminus info let");
+        hasher.of(&self.let_marks.get(id.index() as usize));
+        hasher.finish_hash()
+    }
+
+    /// The hash of what the tables say of the local function or loop `id`:
+    /// the marks of its state.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one hash of its marks.
+    pub fn fix_hash(&self, id: FixId) -> lus_image::hash::Hash {
+        let mut hasher = lus_image::hash::Hasher::new("luminus info fix");
+        hasher.of(&self.loop_marks.get(id.index() as usize));
+        hasher.finish_hash()
+    }
+
+    /// The hash of what the tables say of the constructor `id`: the fields
+    /// only code that runs calls.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one hash of its list.
+    pub fn ctor_hash(&self, id: CtorId) -> lus_image::hash::Hash {
+        let mut hasher = lus_image::hash::Hasher::new("luminus info ctor");
+        hasher.of(&self.code_only.get(id.index() as usize));
+        hasher.finish_hash()
+    }
+
+    /// The hash of what the tables say of the type former `id`: its
+    /// parameters used only strictly positively.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one hash of its list.
+    pub fn type_con_hash(&self, id: TypeConId) -> lus_image::hash::Hash {
+        let mut hasher = lus_image::hash::Hasher::new("luminus info type former");
+        hasher.of(&self.positive_params.get(id.index() as usize));
         hasher.finish_hash()
     }
 }

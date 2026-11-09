@@ -609,6 +609,9 @@ pub struct Export<'a> {
     identify: Option<&'a dyn Fn(Outside) -> Option<Hash>>,
     /// Whether `identify` gave nothing for a thing the piece names.
     unidentified: bool,
+    /// Whether a decided hole is written with what its decision found: its
+    /// hypotheses and its evidence.
+    decisions: bool,
     /// Whether each op gets its hash, and the hashes of the children of the
     /// ops being made, innermost last.
     hashed: bool,
@@ -668,6 +671,7 @@ impl<'a> Export<'a> {
             place: None,
             identify: None,
             unidentified: false,
+            decisions: true,
             hashed: true,
             children: Vec::new(),
             scratch: Vec::new(),
@@ -706,6 +710,14 @@ impl<'a> Export<'a> {
     /// (`crate::identity`).
     pub fn with_identities(mut self, identify: &'a dyn Fn(Outside) -> Option<Hash>) -> Export<'a> {
         self.identify = Some(identify);
+        self
+    }
+
+    /// Writes each decided hole as its goal alone, with no hypotheses and
+    /// no evidence: what a decision attaches later, which no reader of the
+    /// hole's type or body depends on (`crate::identity`).
+    pub fn without_decisions(mut self) -> Export<'a> {
+        self.decisions = false;
         self
     }
 
@@ -943,7 +955,12 @@ impl<'a> Export<'a> {
             Slot::Match => Op::Match(store.match_data(MatchId::new(id)).ok_or(CoreError::BadId)?),
             Slot::Fix => Op::Fix(store.fix_data(FixId::new(id)).ok_or(CoreError::BadId)?),
             Slot::Decided => {
-                Op::Decided(store.decided(DecidedId::new(id)).ok_or(CoreError::BadId)?)
+                let mut data = store.decided(DecidedId::new(id)).ok_or(CoreError::BadId)?;
+                if !self.decisions {
+                    data.hypotheses = Range::empty();
+                    data.certificate = None;
+                }
+                Op::Decided(data)
             }
             Slot::Evidence => Op::Evidence(
                 store
