@@ -13,6 +13,9 @@
 //!
 //! A global of the run gets its identity once its piece goes to the
 //! kernel: the passes have run over it, and nothing of it changes after.
+//! The identity names everything outside by the identity the kernel reads
+//! of it, so it covers every body and table the check can reach, and the
+//! kernel notes no reads for it (`lus_kernel::Checking::trace_reads`).
 //! Globals and type formers are hashed by strongly connected components of
 //! what they name, so a cycle through a forward declaration is one unit.
 
@@ -193,36 +196,112 @@ impl Relocate for IntoRun {
 
 impl Verdicts {
     /// Gives each global below `globals` and each type former not
-    /// identified yet the identity the kernel reads: its elaboration
-    /// identity, with its body and what its decisions found, walked once
-    /// with what they name by their elaboration identity, and what the
-    /// tables of the passes say of it. What the kernel reads of anything
-    /// else is in the record's list of reads, so no cycle is hashed whole.
+    /// identified yet the identity the kernel reads. It is a Merkle hash:
+    /// the elaboration identity, the type, the body with what its decisions
+    /// found, and what the tables of the passes say of it, with each thing
+    /// it names by the identity the kernel reads of that thing. So it covers
+    /// every body and every table the check of the global can reach, and the
+    /// verdict needs no list of what the kernel read. What is new is hashed
+    /// by strongly connected components of what it names, callees first; a
+    /// member of a component names another by its place.
     ///
     /// # Cost
     ///
-    /// One walk of the body and the cell of each new global; a few hashes
-    /// for each new type former and constructor.
+    /// Two walks of the type, the body and the cell of each new global and
+    /// of the telescopes of each new type former: one to find what it names,
+    /// one to hash it.
     fn identify(&mut self, ctx: &Ctx<'_, '_>, info: &CheckInfo, elab: &Known, globals: u32) {
         let paused = read_set::pause();
+        let signature = ctx.cx().signature();
+        let formers = signature.type_con_count();
+        let mut nodes: Vec<Thing> = (self.done.0..globals)
+            .map(|at| Thing::Global(GlobalId::new(at)))
+            .collect();
+        nodes.extend((self.done.1..formers).map(|at| Thing::TypeCon(TypeConId::new(at))));
+        let mut place: IdMap<Thing, usize> = IdMap::default();
+        for (at, node) in nodes.iter().enumerate() {
+            place.insert(*node, at);
+        }
+        // What each new thing names among the new ones.
+        let node_of = |outside: Outside| -> Option<usize> {
+            let thing = match outside {
+                Outside::Global(id) => Thing::Global(id),
+                Outside::TypeCon(id) => Thing::TypeCon(id),
+                Outside::Ctor(id) => Thing::TypeCon(signature.ctor(id)?.type_con),
+                _ => return None,
+            };
+            place.get(&thing).copied()
+        };
+        let edges: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|node| {
+                let mut found: Vec<usize> = names_of(ctx, *node)
+                    .into_iter()
+                    .filter_map(node_of)
+                    .collect();
+                found.sort_unstable();
+                found.dedup();
+                found
+            })
+            .collect();
+        for component in components(&edges) {
+            self.identify_component(ctx, info, elab, &nodes, &component);
+        }
+        self.done = (globals.max(self.done.0), formers.max(self.done.1));
+        read_set::resume(paused);
+    }
+
+    /// Hashes the component of the places `component` of `nodes`, whose
+    /// callees outside it are identified. A member with no identity leaves
+    /// the whole component with none.
+    fn identify_component(
+        &mut self,
+        ctx: &Ctx<'_, '_>,
+        info: &CheckInfo,
+        elab: &Known,
+        nodes: &[Thing],
+        component: &[usize],
+    ) {
         let store = ctx.cx().store();
         let signature = ctx.cx().signature();
         let table = equations(ctx);
         let lowest = ctx.levels().lowest();
         let text = |name: Name| name_text(ctx, name);
         let identified = |id: DecidedId| table.contains(&id);
-        for at in self.done.0..globals {
-            let id = GlobalId::new(at);
-            let (Some(base), Some(decl)) =
-                (elab.things.of(Thing::Global(id)), signature.global(id))
-            else {
-                continue;
+        let members: Vec<Thing> = component
+            .iter()
+            .filter_map(|at| nodes.get(*at))
+            .copied()
+            .collect();
+        let local = |thing: Thing| -> Option<Hash> {
+            let (at, number) = match thing {
+                Thing::Ctor(id) => {
+                    let ctor = signature.ctor(id)?;
+                    let former = Thing::TypeCon(ctor.type_con);
+                    (members.iter().position(|m| *m == former)?, ctor.number)
+                }
+                other => (members.iter().position(|m| *m == other)?, 0),
             };
+            Some(
+                Hasher::new("luminus kernel member")
+                    .u64(at as u64)
+                    .u32(number)
+                    .finish_hash(),
+            )
+        };
+        let kernel = &self.kernel;
+        let mut hasher = Hasher::new("luminus kernel component");
+        hasher.u64(members.len() as u64);
+        for member in &members {
             let later: std::cell::RefCell<Vec<LevelId>> = std::cell::RefCell::new(Vec::new());
             let identify = |outside: Outside| match outside {
-                Outside::Global(id) => elab.things.of(Thing::Global(id)),
-                Outside::TypeCon(id) => elab.things.of(Thing::TypeCon(id)),
-                Outside::Ctor(id) => elab.things.of(Thing::Ctor(id)),
+                Outside::Global(id) => {
+                    local(Thing::Global(id)).or_else(|| kernel.of(Thing::Global(id)))
+                }
+                Outside::TypeCon(id) => {
+                    local(Thing::TypeCon(id)).or_else(|| kernel.of(Thing::TypeCon(id)))
+                }
+                Outside::Ctor(id) => local(Thing::Ctor(id)).or_else(|| kernel.of(Thing::Ctor(id))),
                 Outside::Level(id) if Some(id) == lowest => Some(lowest_identity()),
                 Outside::Level(id) => match elab.levels.get(&id) {
                     Some(found) if id.index() < lus_term::ids::WRITTEN_BASE => Some(*found),
@@ -248,26 +327,27 @@ impl Verdicts {
                     .map(equation_identity),
                 Outside::Name(_) => None,
             };
-            let mut export = Export::new(store, &text, &identified).with_identities(&identify);
-            let mut hasher = Hasher::new("luminus kernel identity");
-            hasher.hash(&base).hash(&info.global_hash(id));
-            let mut roots: Vec<TermId> = decl.body_unnoted().into_iter().collect();
-            if let Some(cell) = signature.static_cell(id) {
-                roots.extend([cell.ty, cell.value]);
-            }
-            let mut whole = true;
-            for root in roots {
-                match export
-                    .term(root)
-                    .ok()
-                    .and_then(|place| export.hash_of(place))
-                {
-                    Some(found) => {
-                        hasher.hash(&found);
-                    }
-                    None => whole = false,
+            let Some(base) = elab.things.of(*member) else {
+                return;
+            };
+            hasher.hash(&base);
+            match *member {
+                Thing::Global(id) => {
+                    hasher.u8(0).hash(&info.global_hash(id));
                 }
+                Thing::TypeCon(id) => {
+                    hasher.u8(1).hash(&info.type_con_hash(id));
+                    for &ctor in signature.type_con(id).map_or(&[][..], |decl| &decl.ctors) {
+                        hasher.hash(&info.ctor_hash(ctor));
+                    }
+                }
+                Thing::Ctor(_) => {}
             }
+            let mut export = Export::new(store, &text, &identified).with_identities(&identify);
+            let Some(found) = roots_of(ctx, *member).hash(&mut export) else {
+                return;
+            };
+            hasher.hash(&found);
             let mut lets: Vec<(u32, Hash)> = export
                 .let_places()
                 .into_iter()
@@ -283,32 +363,28 @@ impl Verdicts {
             for (place, found) in lets.iter().chain(&fixes) {
                 hasher.u32(*place).hash(found);
             }
-            if whole && !export.unidentified() {
-                self.kernel.set(Thing::Global(id), hasher.finish_hash());
+            if export.unidentified() {
+                return;
             }
         }
-        let formers = signature.type_con_count();
-        for at in self.done.1..formers {
-            let id = TypeConId::new(at);
-            if let Some(base) = elab.things.of(Thing::TypeCon(id)) {
-                let identity = Hasher::new("luminus kernel former")
-                    .hash(&base)
-                    .hash(&info.type_con_hash(id))
-                    .finish_hash();
-                self.kernel.set(Thing::TypeCon(id), identity);
-            }
-            for &ctor in signature.type_con(id).map_or(&[][..], |decl| &decl.ctors) {
-                if let Some(base) = elab.things.of(Thing::Ctor(ctor)) {
+        let block = hasher.finish_hash();
+        for (at, member) in members.iter().enumerate() {
+            let identity = Hasher::new("luminus kernel identity")
+                .hash(&block)
+                .u64(at as u64)
+                .finish_hash();
+            self.kernel.set(*member, identity);
+            if let Thing::TypeCon(id) = *member {
+                for &ctor in signature.type_con(id).map_or(&[][..], |decl| &decl.ctors) {
+                    let number = signature.ctor(ctor).map_or(0, |found| found.number);
                     let identity = Hasher::new("luminus kernel ctor")
-                        .hash(&base)
-                        .hash(&info.ctor_hash(ctor))
+                        .hash(&identity)
+                        .u32(number)
                         .finish_hash();
                     self.kernel.set(Thing::Ctor(ctor), identity);
                 }
             }
         }
-        self.done = (globals.max(self.done.0), formers.max(self.done.1));
-        read_set::resume(paused);
     }
 
     /// How many globals have an identity.
@@ -499,9 +575,24 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
                 if let Some((_, would)) = verdicts.would.iter().find(|(found, _)| found == key)
                     && *would != bytes
                 {
+                    let held = KeptVerdict::get(&mut lus_image::Reader::new(would)).ok();
+                    let parts: Vec<&str> = match &held {
+                        Some(held) => [
+                            ("members", held.members == record.members),
+                            ("things", held.things == record.things),
+                            ("payload", held.payload == record.payload),
+                            ("reads", held.read == record.read),
+                        ]
+                        .iter()
+                        .filter(|(_, same)| !same)
+                        .map(|(name, _)| *name)
+                        .collect(),
+                        None => vec!["bytes"],
+                    };
                     cache.differ(format!(
-                        "the verdict of {} differs from the one kept",
-                        names(ctx, &verdict.globals)
+                        "the verdict of {} differs from the one kept: {}",
+                        names(ctx, &verdict.globals),
+                        parts.join(", ")
                     ));
                 }
                 continue;
@@ -548,4 +639,140 @@ fn read_identities(verdicts: &Verdicts, reads: &read_set::Packed) -> Option<Vec<
         }
     }
     Some(found)
+}
+
+/// The roots of the terms of one global or type former.
+#[derive(Default)]
+struct Roots {
+    terms: Vec<TermId>,
+    telescopes: Vec<TelescopeId>,
+    lists: Vec<lus_term::term::Range<TermId>>,
+}
+
+impl Roots {
+    /// The hash of the roots, in order; `None` when one has none.
+    fn hash(&self, export: &mut Export<'_>) -> Option<Hash> {
+        let mut places: Vec<u32> = Vec::new();
+        for term in &self.terms {
+            places.push(export.term(*term).ok()?);
+        }
+        for telescope in &self.telescopes {
+            places.push(export.telescope(*telescope).ok()?);
+        }
+        for list in &self.lists {
+            places.push(export.list(*list).ok()?);
+        }
+        let mut hasher = Hasher::new("luminus kernel roots");
+        hasher.u64(places.len() as u64);
+        for place in places {
+            hasher.hash(&export.hash_of(place)?);
+        }
+        Some(hasher.finish_hash())
+    }
+}
+
+/// The roots of the terms of `node`: of a global its type, its body and
+/// its cell; of a type former its telescopes and each constructor's fields
+/// and indices.
+fn roots_of(ctx: &Ctx<'_, '_>, node: Thing) -> Roots {
+    let signature = ctx.cx().signature();
+    let mut roots = Roots::default();
+    match node {
+        Thing::Global(id) => {
+            if let Some(decl) = signature.global(id) {
+                roots.terms.push(decl.ty);
+                roots.terms.extend(decl.body_unnoted());
+            }
+            if let Some(cell) = signature.static_cell(id) {
+                roots.terms.extend([cell.ty, cell.value]);
+            }
+        }
+        Thing::TypeCon(id) => {
+            if let Some(decl) = signature.type_con(id) {
+                roots.telescopes.extend([decl.own_params, decl.own_indices]);
+                for &ctor in &decl.ctors {
+                    if let Some(found) = signature.ctor(ctor) {
+                        roots.telescopes.push(found.own_fields);
+                        roots.lists.push(found.own_result_indices);
+                    }
+                }
+            }
+        }
+        Thing::Ctor(_) => {}
+    }
+    roots
+}
+
+/// What the terms of `node` name outside themselves.
+fn names_of(ctx: &Ctx<'_, '_>, node: Thing) -> Vec<Outside> {
+    let table = equations(ctx);
+    let text = |name: Name| name_text(ctx, name);
+    let identified = |id: DecidedId| table.contains(&id);
+    let mut export = Export::new(ctx.cx().store(), &text, &identified).without_hashes();
+    let roots = roots_of(ctx, node);
+    for term in &roots.terms {
+        let _ = export.term(*term);
+    }
+    for telescope in &roots.telescopes {
+        let _ = export.telescope(*telescope);
+    }
+    for list in &roots.lists {
+        let _ = export.list(*list);
+    }
+    export.outside_list().to_vec()
+}
+
+/// The strongly connected components of the graph whose node `at` has the
+/// edges `edges[at]`, each sorted, callees first (Tarjan's, with a stack of
+/// its own in place of recursion).
+fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let count = edges.len();
+    let mut index = vec![usize::MAX; count];
+    let mut low = vec![0; count];
+    let mut on_stack = vec![false; count];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut found: Vec<Vec<usize>> = Vec::new();
+    let mut next = 0;
+    for root in 0..count {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
+        while let Some(top) = work.last_mut() {
+            let (node, edge) = *top;
+            if edge == 0 && index[node] == usize::MAX {
+                index[node] = next;
+                low[node] = next;
+                next += 1;
+                stack.push(node);
+                on_stack[node] = true;
+            }
+            if let Some(&to) = edges[node].get(edge) {
+                top.1 += 1;
+                if index[to] == usize::MAX {
+                    work.push((to, 0));
+                } else if on_stack[to] {
+                    low[node] = low[node].min(index[to]);
+                }
+                continue;
+            }
+            work.pop();
+            if let Some(&(parent, _)) = work.last() {
+                low[parent] = low[parent].min(low[node]);
+            }
+            if low[node] == index[node] {
+                let mut component = Vec::new();
+                while let Some(member) = stack.pop() {
+                    on_stack[member] = false;
+                    component.push(member);
+                    if member == node {
+                        break;
+                    }
+                }
+                component.sort_unstable();
+                found.push(component);
+            }
+        }
+    }
+    found
 }

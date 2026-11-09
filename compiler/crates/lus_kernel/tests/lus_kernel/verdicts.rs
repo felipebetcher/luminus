@@ -102,6 +102,7 @@ fn verdicts_kept_and_offered_back_are_all_taken_with_the_same_answer() {
                 &some_value,
                 &[],
                 offered,
+                true,
             )
         };
         let (first, accepted) = check(Vec::new());
@@ -194,6 +195,7 @@ fn a_verdict_that_names_a_global_that_does_not_move_is_not_written() {
             &some_value,
             &[],
             Vec::new(),
+            true,
         );
         for verdict in accepted {
             assert_eq!((verdict.payload)(&mut Nowhere as &mut dyn Relocate), None);

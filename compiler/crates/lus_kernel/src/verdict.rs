@@ -46,7 +46,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
-use lus_term::ids::{CtorId, GlobalId, Relocate, TypeConId};
+use lus_term::ids::{CtorId, GlobalId, LevelId, Relocate, TypeConId};
+use lus_term::signature::Signature;
 use lus_term::read_set::{self, Packed, Read};
 use lus_term::store::Terms;
 
@@ -100,6 +101,10 @@ struct Member {
     /// Whether it was `main` (`lang.md` 4.2): only `main` may start with
     /// the `Mask` of the first thread.
     main: bool,
+    /// The level constraints its check derived (`docs/compiler.md` 3.5),
+    /// `from + steps <= to`, the lowest level as `None`, sorted and each
+    /// once: a later mention reads them, so a verdict taken gives them back.
+    derived: Vec<(Option<LevelId>, Option<LevelId>, u32)>,
 }
 
 /// One answer of the checker a check read.
@@ -122,7 +127,11 @@ lus_image::image_struct!(Left {
     depends,
     answers
 });
-lus_image::image_struct!(Member { global, main });
+lus_image::image_struct!(Member {
+    global,
+    main,
+    derived
+});
 lus_image::image_enum!(Answer {
     0 = Ctor { id, fields },
     1 = Former { id, params },
@@ -143,9 +152,18 @@ impl Left {
     pub fn relocate(&self, map: &mut dyn Relocate) -> Option<Left> {
         let mut members = Vec::with_capacity(self.members.len());
         for member in &self.members {
+            let mut level = |named: Option<LevelId>| match named {
+                Some(id) => map.level(id).map(Some),
+                None => Some(None),
+            };
+            let mut derived = Vec::with_capacity(member.derived.len());
+            for (from, to, steps) in &member.derived {
+                derived.push((level(*from)?, level(*to)?, *steps));
+            }
             members.push(Member {
                 global: map.global(member.global)?,
                 main: member.main,
+                derived,
             });
         }
         let mut depends = Vec::with_capacity(self.depends.len());
@@ -254,7 +272,7 @@ pub(crate) struct Runs {
 }
 
 /// Runs `check` as one part of the check of a global whose verdict is kept,
-/// and gives what it read and left. A memo of the kernel that answers in it
+/// and gives what it read, when `trace` asks, and what it left. A memo of the kernel that answers in it
 /// notes again the reads that found the answer, so what was found in the
 /// check of another global is read here too.
 ///
@@ -268,11 +286,21 @@ pub(crate) struct Runs {
 /// [`crate::Checking::module_offered`].
 pub(crate) fn traced<'a, S: Terms, T>(
     kernel: &mut Kernel<'a, S>,
+    trace: bool,
     check: impl FnOnce(&mut Kernel<'a, S>) -> T,
 ) -> (T, Run) {
     kernel.start_global();
     kernel.depends.clear();
     kernel.typed_here.clear();
+    if !trace {
+        let answer = check(kernel);
+        let run = Run {
+            reads: Packed::default(),
+            depends: std::mem::take(&mut kernel.depends),
+            typed_here: std::mem::take(&mut kernel.typed_here),
+        };
+        return (answer, run);
+    }
     read_set::start();
     let answer = check(kernel);
     let reads = Packed::new(read_set::finish());
@@ -294,6 +322,34 @@ impl Taking {
     /// The globals it is for.
     pub(crate) fn globals(&self) -> Vec<GlobalId> {
         self.left.globals()
+    }
+
+    /// Gives back what the checks of its members derived, where those
+    /// checks would have put it, so the end of their block and every later
+    /// mention read it as after a check.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::level::Levels::take_derived`] for each member.
+    pub(crate) fn give_back<S: Terms>(&self, kernel: &mut Kernel<'_, S>, signature: &Signature) {
+        let named = |level: Option<LevelId>| match level {
+            Some(level) => crate::level::Named::At(level),
+            None => crate::level::Named::Lowest,
+        };
+        for member in &self.left.members {
+            let edges = member
+                .derived
+                .iter()
+                .map(|(from, to, steps)| crate::level::Edge {
+                    from: named(*from),
+                    to: named(*to),
+                    steps: *steps,
+                    global: member.global,
+                    origin: lus_term::ids::Origin::CHECKER,
+                })
+                .collect();
+            kernel.levels.take_derived(signature, member.global, edges);
+        }
     }
 }
 
@@ -436,9 +492,22 @@ fn accept<S: Terms>(
     let mut depends: BTreeSet<GlobalId> = BTreeSet::new();
     let mut typed_here: BTreeSet<GlobalId> = BTreeSet::new();
     for (id, typing, rest) in &parts {
+        let named = |named: crate::level::Named| match named {
+            crate::level::Named::Lowest => None,
+            crate::level::Named::At(level) => Some(level),
+        };
+        let mut derived: Vec<(Option<LevelId>, Option<LevelId>, u32)> = kernel
+            .levels
+            .derived(*id)
+            .iter()
+            .map(|edge| (named(edge.from), named(edge.to), edge.steps))
+            .collect();
+        derived.sort_unstable();
+        derived.dedup();
         members.push(Member {
             global: *id,
             main: kernel.is_main(*id),
+            derived,
         });
         for run in [*typing, *rest] {
             depends.extend(run.depends.iter().copied());
@@ -521,10 +590,12 @@ mod tests {
                 Member {
                     global: one,
                     main: false,
+                    derived: vec![(None, Some(LevelId::new(3)), 1)],
                 },
                 Member {
                     global: two,
                     main: true,
+                    derived: Vec::new(),
                 },
             ],
             depends: vec![GlobalId::new(0)],
@@ -634,6 +705,7 @@ mod tests {
                 .map(|global| Member {
                     global: *global,
                     main: false,
+                    derived: Vec::new(),
                 })
                 .collect(),
             depends: depends.to_vec(),

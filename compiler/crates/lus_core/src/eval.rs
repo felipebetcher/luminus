@@ -612,6 +612,28 @@ impl<'r> Cx<'r> {
         )
     }
 
+    /// Forgets the levels named since [`Cx::named_counts`] gave `counts`: a
+    /// read whose terms are taken back takes back the names it made too,
+    /// so whether it ran leaves the names that follow as they were.
+    ///
+    /// # Cost
+    ///
+    /// One removal for each inner level named since, and a cut of the
+    /// instances.
+    pub fn rewind_named(&self, counts: (u32, u32)) {
+        let mut inners = self.inners.borrow_mut();
+        let at = (counts.0 as usize).min(inners.pairs.len());
+        let pairs = inners.pairs.split_off(at);
+        for pair in pairs {
+            inners.names.remove(&pair);
+        }
+        drop(inners);
+        let mut written = self.written.borrow_mut();
+        let keep = written.runs.partition_point(|&(_, first)| first < counts.1);
+        written.runs.truncate(keep);
+        written.count = written.count.min(counts.1);
+    }
+
     /// The levels named since [`Cx::named_counts`] gave `counts`, in the
     /// order they were named: the pair of each inner level, and what each
     /// instance the checker wrote mentions with how many levels it has. A
