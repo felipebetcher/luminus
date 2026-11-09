@@ -3740,7 +3740,10 @@ public Content = ghost type (T: Type) { public Uninitialized, public Initialized
 
 A `T` where a `Content(T)` is expected is its `.Initialized`, and so is a constructor
 `.C(...)` of `T` there: `Access(at, .Node(item, next))` reads
-`.Initialized(.Node(item, next))`. The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
+`.Initialized(.Node(item, next))`. So is a call whose type nothing but that
+place fixes: it is taken at `T`, and `Access(at, from_bytes(_, bytes = b))`
+reads `.Initialized(from_bytes(T = T, ...))`, since a `Content(T)` has no bytes
+(section 3.5). The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
 is a value of `Content(T)` and nothing else: it stands in types, in
 `[.Uninitialized; n]` and for a field of a constructor written into a cell
 (below), never as a value in the program (section 2.11). A content is
@@ -8487,6 +8490,14 @@ public from_bytes = ghost function (T: Type = _, bytes: List(Content(Byte)) = _,
 hold one value: the type keeps every part of it, the value is filled, and the
 bytes fix each scalar. The law `from_to_bytes` says it of the bytes of a
 filled value.
+
+A content `.Initialized(from_bytes(valid))` is full (section 2.10): `valid.filled`
+says that the value is filled, and the checker writes that field as the
+proof of `Filled` there (section 3.1). So a cell that a call filled with
+valid bytes is read whole with nothing more. Whether the bytes are numbers
+does not matter: `Valid` holds `filled`, and bytes that are all numbers may
+still be the value of an array with an empty cell, which `Reads` does not
+look at.
 
 A hole of type `Valid(T, bytes)` is filled by the checker, as `Splits` is: it
 writes the proof as a term, which the kernel checks as it checks any term

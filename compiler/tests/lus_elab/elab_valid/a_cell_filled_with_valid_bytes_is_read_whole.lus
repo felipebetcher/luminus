@@ -1,0 +1,19 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+public Pair = type { public Pair(items: Array(u8, 2), n: u32) };
+
+// Fills the cell with bytes read from somewhere: they are a `Pair`.
+public external fill: function (at: Pointer(Pair), held: ghost Pair = _, access: Access(at, held) = _)
+    -> (values: List(u8), valid: bytes.Valid(Pair, contents(bytes.numbers(values))),
+        access: Access(at, bytes.from_bytes(valid)));
+
+// The cell is read whole after the fill: it is full, since the value the
+// bytes are is filled.
+public filled = function (at: Pointer(Pair), v: ghost Pair, access: Access(at, v))
+    -> (copy: Pair, access: Access(at, _)) {
+    (values) = fill(at);
+    (got) = memory.read(at);
+    (copy = got)
+};
