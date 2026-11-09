@@ -10,7 +10,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Step, Term,
 };
 
 /// What the store held from a mark on, read off before the store goes back
@@ -30,6 +30,7 @@ pub struct Tail {
     term_lists: Vec<TermId>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<crate::ids::Name>,
+    step_lists: Vec<Step>,
     lets: Vec<LetData>,
     matches: Vec<MatchData>,
     fixes: Vec<FixData>,
@@ -133,6 +134,7 @@ impl TermStore {
             term_lists: self.term_lists.split_off(mark.term_lists),
             branch_lists: self.branch_lists.split_off(mark.branch_lists),
             name_lists: self.name_lists.split_off(mark.name_lists),
+            step_lists: self.step_lists.split_off(mark.step_lists),
             lets: self.lets.split_off(mark.lets),
             matches: self.matches.split_off(mark.matches),
             fixes: self.fixes.split_off(mark.fixes),
@@ -327,6 +329,23 @@ impl Tail {
         Ok(store.add_let(made))
     }
 
+    /// A run of steps, copied into the store when it lies past the mark.
+    /// A step names no node of the store, so it is copied as it is.
+    fn steps_at(
+        &self,
+        store: &mut TermStore,
+        range: Range<Step>,
+    ) -> Result<Range<Step>, CoreError> {
+        if (range.start as usize) < self.mark.step_lists {
+            return Ok(range);
+        }
+        let mut steps = Vec::with_capacity(range.len as usize);
+        for at in range.start..range.start.saturating_add(range.len) {
+            steps.push(past(&self.step_lists, self.mark.step_lists, at)?);
+        }
+        Ok(store.add_steps(&steps))
+    }
+
     fn matching(
         &mut self,
         store: &mut TermStore,
@@ -359,6 +378,7 @@ impl Tail {
             };
             branches.push(BranchData {
                 names,
+                trace: self.steps_at(store, branch.trace)?,
                 hypotheses: self.telescope_at(store, branch.hypotheses, rec)?,
                 body: self.term_at(store, branch.body, rec)?,
                 ..branch
@@ -384,6 +404,7 @@ impl Tail {
             None => None,
         };
         let made = MatchData {
+            omitted: self.steps_at(store, data.omitted)?,
             scrutinee: self.term_at(store, data.scrutinee, rec)?,
             motive: self.term_at(store, data.motive, rec)?,
             branches: store.add_branches(&branches),

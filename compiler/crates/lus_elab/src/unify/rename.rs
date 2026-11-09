@@ -433,6 +433,7 @@ impl<'r> Rename<'r> {
             FormValue::Field(_, field, name) => Form::Field(TermId::new(0), *field, *name),
             FormValue::Arm(_, ctor, field) => Form::Arm(TermId::new(0), *ctor, *field),
             FormValue::Cut(_) => Form::Cut(TermId::new(0)),
+            FormValue::Begin(.., ctor) => Form::Begin(TermId::new(0), TermId::new(0), *ctor),
             FormValue::ValueRef(..) => Form::ValueRef(TermId::new(0), TermId::new(0)),
             FormValue::ValueFrozen(..) => Form::ValueFrozen(TermId::new(0), TermId::new(0)),
             FormValue::Sized(..) => Form::Sized(TermId::new(0), TermId::new(0)),
@@ -707,6 +708,8 @@ impl<'r> Rename<'r> {
             let body = eval_at(cx, &env, branch.body, rec)?;
             let body = self.value(cx, level, &body, next)?;
             out.push(BranchData {
+                // A step names equations by number and no node of the store.
+                trace: branch.trace,
                 ctor: branch.ctor,
                 // The names point into this same store, so they are kept as
                 // they are: the core never reads one.
@@ -749,13 +752,13 @@ impl<'r> Rename<'r> {
             None => None,
         };
         let made = cx.store_mut().add_match(MatchData {
+            omitted: data.omitted,
             scrutinee,
             type_con: data.type_con,
             motive_name: data.motive_name,
             motive,
             branches: range,
             default,
-            on_a_binding: false,
             place,
             of,
             respects,

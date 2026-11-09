@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 24;
+const VERSION: u32 = 25;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -1994,6 +1994,9 @@ pub(crate) struct TypeOut {
     tagged: Option<u32>,
     /// Whether it is a `proposition type` (`lang.md` 1.3).
     claim: bool,
+    /// The traces of its pairs of constructors (`lang.md` 3.3). A pair's
+    /// trace names no constructor, so it is kept as it is.
+    tags: Vec<Vec<lus_term::term::Step>>,
     of_item: bool,
     is_pub: bool,
     /// The scheme a mention of it is read under, and the global of its
@@ -2009,6 +2012,7 @@ lus_image::image_struct!(TypeOut {
     class,
     tagged,
     claim,
+    tags,
     of_item,
     is_pub,
     former
@@ -4232,6 +4236,7 @@ fn make_types(
             .cx_mut()
             .signature_mut()
             .add_type_con(lus_term::signature::TypeConDecl {
+                tags: made.tags.clone(),
                 name,
                 own_params: imported.telescope(made.params),
                 own_indices: imported.telescope(made.indices),
@@ -5079,6 +5084,7 @@ fn entry_of(
             class: decl.class,
             tagged: decl.tagged,
             claim: decl.claim,
+            tags: decl.tags.clone(),
             of_item: ctx.type_of_item(pending.item) == Some(id),
             is_pub: info.is_pub,
             former: None,

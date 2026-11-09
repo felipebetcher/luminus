@@ -1,0 +1,21 @@
+// `.Uninitialized` is the content of an empty cell: a value is never half
+// built, so it stands for a field only where a constructor is written into
+// a cell (lang.md 2.10, 2.11).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+
+keep = function (value: Pair) -> u64 { 0 };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Pair).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Pair(left = 3, right = .Uninitialized);
+    keep(value = .Pair(left = 1, right = .Uninitialized));   //~ ERROR LUS2024
+    deallocate(at = p);
+    close_heap();
+};

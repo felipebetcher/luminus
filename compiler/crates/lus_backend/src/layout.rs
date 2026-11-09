@@ -481,6 +481,24 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
     Ok(SizeAlign::new(size, align))
 }
 
+/// Where the field `field` of the struct `id` sits, in bytes from its start
+/// (`lang.md` 5). `Ok(None)` when the struct has no such field. Only the
+/// structs and variants it holds by value are laid out.
+pub fn field_offset(
+    program: &Program,
+    target: Target,
+    id: LayoutId,
+    field: u32,
+) -> Result<Option<u64>, LayoutError> {
+    let mut walk = Walk::new(program, target)?;
+    walk.visit(id.index() as usize)?;
+    Ok(walk
+        .structs
+        .get(id.index() as usize)
+        .and_then(Option::as_ref)
+        .and_then(|laid| laid.offset(field)))
+}
+
 /// Where a field of the constructor `ctor` of the variant `id` sits in a
 /// place of that variant, in bytes from its start: the offset where the
 /// payloads start, after the tag, plus the offset of the field in the struct

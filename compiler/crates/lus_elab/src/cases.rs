@@ -628,7 +628,6 @@ fn rebind<'r>(
     // The binding is the checker's, of a scrutinee that is no name.
     let on_binding = cx.store_mut().add_match(MatchData {
         scrutinee: binding,
-        on_a_binding: false,
         ..data
     });
     let body = cx.store_mut().add(Term::Match(on_binding), origin);
@@ -1658,6 +1657,7 @@ fn case_match<'r>(
             let CheckerBranch {
                 names,
                 hypotheses,
+                trace,
                 made: (body, ty),
             } = made;
             if motive.is_none() {
@@ -1666,7 +1666,9 @@ fn case_match<'r>(
             let names = ctx.cx_mut().store_mut().add_names(&names);
             let hypotheses: Vec<Binder> = hypotheses;
             let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+            let trace = ctx.cx_mut().store_mut().add_steps(&trace);
             branches.push(BranchData {
+                trace,
                 ctor: Some(*ctor),
                 names,
                 hypotheses,
@@ -1688,14 +1690,20 @@ fn case_match<'r>(
             Some(ty) if ctx.is_claim(&ty) => Some(ctx.quote(&ty)?),
             _ => None,
         };
+        let scrutinee_ty = ctx
+            .local_at(level)
+            .map(|local| local.ty)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let taken: Vec<CtorId> = split.cases.iter().map(|(ctor, _)| *ctor).collect();
+        let omitted = crate::matching::omitted_beside(ctx, &scrutinee_ty, &taken, origin)?;
         let id = ctx.cx_mut().store_mut().add_match(MatchData {
+            omitted,
             scrutinee,
             type_con: Some(type_con),
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of,
             respects: None,

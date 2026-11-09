@@ -2998,16 +2998,17 @@ fn app_type<S: Terms>(
     }
     if let Some(id) = hole {
         let at = place(kernel, fun);
-        crate::bound::as_they_are(kernel, |kernel| {
-            // Every evidence is checked once, over the binders of its goal.
-            // Evidence that holds only with what the site defines, a local
-            // bound to the value of a statement before it, is read there:
-            // the checker does not yet close a hole over those definitions.
-            match arith::check_once(kernel, id, at) {
-                Err(_) => arith::check_evidence_at(kernel, cx, id, &values, at),
-                checked => checked,
-            }
-        })?;
+        // Every evidence is checked once, over the binders of its goal.
+        // Evidence that holds only with what the site defines, a local
+        // bound to the value of a statement before it, or what a branch on a
+        // call refined, is read there: the checker does not yet close a hole
+        // over those definitions.
+        let once = crate::bound::as_they_are(kernel, |kernel| {
+            arith::check_once(kernel, id, at).is_ok()
+        });
+        if !once {
+            arith::check_evidence_at(kernel, cx, id, &values, at)?;
+        }
     }
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
@@ -4450,6 +4451,9 @@ fn check_type_con_parts<S: Terms>(
     {
         return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
     }
+    // Which pairs of constructors may meet, which the layout reads
+    // (`lang.md` 3.3).
+    crate::size::check_tags(kernel, id)?;
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,

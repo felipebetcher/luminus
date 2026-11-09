@@ -1632,10 +1632,12 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         if token.root < depth {
             continue;
         }
-        let Some(args) = crate::memory::arguments_of(ctx, &token.ty, shell, 5)? else {
+        let Some(args) =
+            crate::memory::arguments_of(ctx, &token.ty, shell, crate::memory::SHELL_ARITY)?
+        else {
             continue;
         };
-        let [cell, at, _, _, _] = args.as_slice() else {
+        let [cell, at, ..] = args.as_slice() else {
             continue;
         };
         if !lus_core::check::tokens::variant(ctx.cx(), cell, 0)?

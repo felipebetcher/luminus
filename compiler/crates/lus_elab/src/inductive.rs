@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 use lus_core::class::Class4;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::value::{Env, Value};
+use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -389,6 +389,16 @@ fn type_body<'r>(
 
     let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let ctors = add_constructors(ctx, type_con, &made, (kept, is_pub))?;
+    // Which constructors may meet is decided once, here, by the unification
+    // of their results, and kept with the type (`lang.md` 3.3).
+    let base = ctx.depth();
+    let tags = {
+        let (cx, levels) = ctx.core_mut();
+        lus_core::index_unify::pair_traces(cx, levels, base, type_con)?
+    };
+    ctx.cx_mut()
+        .signature_mut()
+        .set_type_con_tags(type_con, tags)?;
     tagged(ctx, item, type_con, kept)?;
     let body = value_of(ctx, type_con, all, binders, origin)?;
     // The self name is a global, and the class of a field that names it is
@@ -834,7 +844,52 @@ fn result<'r>(
         // what is left is the self name written bare where it takes some.
         return Err(wrong_count(ctx, written, declared, args.len()));
     }
+    // A parameter is the same variable in every result (`lang.md` 2.4): one
+    // the result leaves out is that variable, and one the checker would
+    // infer as something else is an index the result writes.
+    for (param, arg) in params.iter().zip(&args) {
+        let value = ctx.eval(*arg)?;
+        // Another variable, a field of the constructor or a local, or a
+        // constructor, is another value: the place is an index. A hole the
+        // checker decides later is left to its decision.
+        let other = match ctx.force(&value)? {
+            Value::Rigid(Head::Var(level), _) => level != param.level,
+            Value::Ctor(..) | Value::Nat(_) | Value::Integer(..) => true,
+            _ => false,
+        };
+        if other {
+            let found = ctx.force(&value)?;
+            let found = ctx.quote(&found)?;
+            return Err(not_the_parameter(ctx, written, param, found));
+        }
+    }
     Ok(args)
+}
+
+/// A result that gives a parameter of the type another value: it is an
+/// index, which the result writes (`lang.md` 2.4).
+fn not_the_parameter<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    written: ExprId,
+    param: &Param<'r>,
+    arg: TermId,
+) -> ElabError<'r> {
+    let names = ctx.names();
+    let found = ctx.print(arg, &names);
+    let name = ctx.text_of(param.name);
+    let loc = ctx.expr_loc(written);
+    ElabError::of(
+        Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            loc,
+            format!(
+                "`{name}` is a parameter, the same variable in every result, and this \
+                 result gives `{found}`: write `{name} = {found}` to make it an index"
+            ),
+        )
+        .with_data("expected", Data::str(name))
+        .with_data("found", Data::str(found)),
+    )
 }
 
 /// How many of the declared parameters stay parameters: parameter `i` stays
@@ -941,6 +996,7 @@ fn declare<'r>(
     let params = ctx.cx_mut().store_mut().add_telescope(params);
     let indices = ctx.cx_mut().store_mut().add_telescope(indices);
     ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,

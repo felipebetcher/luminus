@@ -14,7 +14,7 @@ use lus_core::testing::Prelude;
 use lus_core::value::{Args, Env, UnfoldHead, Value};
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
-use lus_term::term::{Binder, DecidedData, PiClass, Range, Term, Written};
+use lus_term::term::{Binder, DecidedData, PiClass, Range, Side, Step, Term, Written};
 
 /// The answer, or a test that fails saying what the core said.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -44,8 +44,23 @@ fn args<'r>(region: &'r Region, values: Vec<Value<'r>>) -> Args<'r> {
 /// The definitions a fit made, by the level each one is for.
 fn levels_of(answer: &Indices<'_>) -> Vec<Lvl> {
     match answer {
-        Indices::Yes(made) => made.iter().map(|(level, _)| *level).collect(),
+        Indices::Yes { made, .. } => made.iter().map(|(level, _)| *level).collect(),
         other => panic!("expected a fit, found {other:?}"),
+    }
+}
+
+/// Whether the answer is a fit that leaves an equation no rule fits.
+fn is_open(answer: &Indices<'_>) -> bool {
+    matches!(answer, Indices::Yes { open, .. } if !open.is_empty())
+}
+
+/// The first equation a fit leaves open.
+fn first_open<'r>(answer: &Indices<'r>) -> (Value<'r>, Value<'r>) {
+    match answer {
+        Indices::Yes { open, .. } if !open.is_empty() => {
+            (open[0].equation.left, open[0].equation.right)
+        }
+        other => panic!("expected an open answer, found {other:?}"),
     }
 }
 
@@ -220,7 +235,7 @@ fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
     let stuck = f.stuck;
     let k = f.var(2);
     let answer = f.run(3, &[(k, stuck)]);
-    let Indices::Yes(made) = &answer else {
+    let Indices::Yes { made, .. } = &answer else {
         panic!("expected a fit, found {answer:?}");
     };
     assert!(
@@ -303,7 +318,7 @@ fn an_equation_that_no_rule_fits_stays_open() {
     let succ = f.succ(f.var(2));
     let stuck = f.stuck;
     let answer = f.run(3, &[(succ, stuck)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 #[test]
@@ -315,7 +330,7 @@ fn a_variable_under_a_stuck_call_is_open_and_not_no() {
     let a = f.var(1);
     let stuck = f.stuck;
     let answer = f.run(2, &[(a, stuck)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 #[test]
@@ -326,7 +341,7 @@ fn a_variable_under_a_binder_is_open() {
     let n = f.var(0);
     let pi = f.under_binder;
     let answer = f.run(1, &[(n, pi)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 /// A decided hole whose goal is `goal`, applied to the one variable of the
@@ -383,7 +398,7 @@ fn a_variable_the_goal_of_a_decided_hole_reads_is_open() {
     let hole = decided_at_the_variable(&mut f.cx, goal);
     let n = f.var(0);
     let answer = f.run(1, &[(n, hole)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 #[test]
@@ -407,7 +422,7 @@ fn a_variable_in_the_length_of_an_array_type_is_open() {
     let array = Value::Array(region.alloc((f.nat_ty, f.var(0))));
     let n = f.var(0);
     let answer = f.run(1, &[(n, array)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 // ---- closed numbers ---------------------------------------------------------
@@ -434,7 +449,7 @@ fn without_the_builtins_a_closed_number_is_no_constructor() {
     let mut f = Fixture::new(&region, false);
     let succ = f.succ(f.var(0));
     let answer = f.run(1, &[(Value::Nat(region.nat(big(3))), succ)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 // ---- what the indices of a type look like -----------------------------------
@@ -497,7 +512,7 @@ fn a_failure_leaves_the_definitions_as_it_found_them() {
 }
 
 #[test]
-fn an_open_answer_leaves_the_definitions_as_it_found_them() {
+fn an_open_answer_keeps_the_definitions_it_made() {
     let region = Region::new();
     let mut f = Fixture::new(&region, true);
     let before = f.cx.def_count();
@@ -507,8 +522,54 @@ fn an_open_answer_leaves_the_definitions_as_it_found_them() {
     let stuck = f.stuck;
     let n = f.var(0);
     let answer = f.run(3, &[(succ, m), (n, stuck)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
+    assert_eq!(f.cx.def_count(), before + 1);
+}
+
+#[test]
+fn a_clash_after_an_open_equation_omits_the_constructor() {
+    let region = Region::new();
+    // `successor(n) = natural_sum(a, b)` fits no rule, and `zero = successor(m)`
+    // after it clashes: the constructor is omitted (`lang.md` 2.6).
+    let mut f = Fixture::new(&region, true);
+    let before = f.cx.def_count();
+    let succ = f.succ(f.var(2));
+    let stuck = f.stuck;
+    let zero = f.zero();
+    let other = f.succ(f.var(2));
+    let answer = f.run(3, &[(succ, stuck), (zero, other)]);
+    let Indices::No { trace, .. } = &answer else {
+        panic!("expected a refusal, found {answer:?}");
+    };
+    assert!(
+        matches!(trace.as_slice(), [Step::Clash(1)]),
+        "found {trace:?}"
+    );
     assert_eq!(f.cx.def_count(), before);
+}
+
+#[test]
+fn an_open_equation_is_read_again_after_a_later_definition() {
+    let region = Region::new();
+    // `natural_sum(a, b) = zero` fits no rule while `a` is a variable. The
+    // second equation, `a = zero`, defines it, and the first is read again:
+    // `natural_sum(zero, b)` computes to `b`, which is solved. The trace names
+    // the equations by number.
+    let mut f = Fixture::new(&region, true);
+    let stuck = f.stuck;
+    let a = f.var(0);
+    let answer = f.run(2, &[(stuck, f.zero()), (a, f.zero())]);
+    let Indices::Yes { trace, open, .. } = &answer else {
+        panic!("expected a fit, found {answer:?}");
+    };
+    assert!(open.is_empty(), "found {open:?}");
+    assert!(
+        matches!(
+            trace.as_slice(),
+            [Step::Solve(1, Side::Left), Step::Solve(0, Side::Left)]
+        ),
+        "found {trace:?}"
+    );
 }
 
 // ---- what an answer carries -------------------------------------------------
@@ -523,9 +584,7 @@ fn an_open_answer_carries_the_equation_as_it_stood() {
     let zero = f.zero();
     let stuck = f.stuck;
     let answer = f.run(2, &[(zero, stuck)]);
-    let Indices::Open { left, right } = &answer else {
-        panic!("expected an open answer, found {answer:?}");
-    };
+    let (left, right) = &first_open(&answer);
     assert!(matches!(left, Value::Ctor(..)), "found {left:?}");
     assert!(
         matches!(right, Value::Unfold(UnfoldHead::Global(..), _, _)),
@@ -539,7 +598,7 @@ fn a_no_answer_carries_the_equation_as_it_stood() {
     let mut f = Fixture::new(&region, true);
     let zero = f.zero();
     let answer = f.run(1, &[(Value::Nat(region.nat(big(2))), zero)]);
-    let Indices::No { left, right } = &answer else {
+    let Indices::No { left, right, .. } = &answer else {
         panic!("expected a refusal, found {answer:?}");
     };
     assert!(
@@ -558,7 +617,7 @@ fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
     let right = f.succ(f.var(0));
     let cyclic = f.succ(right);
     let answer = f.run(1, &[(left, cyclic)]);
-    let Indices::No { left, right } = &answer else {
+    let Indices::No { left, right, .. } = &answer else {
         panic!("expected a refusal, found {answer:?}");
     };
     // `successor(zero) = successor(successor(n))` gives `zero = successor(n)`.
@@ -649,7 +708,7 @@ fn a_constructor_that_holds_fewer_than_its_parameters_is_open() {
     let one = Value::own_ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty]));
     let other = Value::own_ctor(f.pair_of, args(&region, vec![f.pair_ty, f.nat_ty]));
     let answer = f.run(0, &[(one, other)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }
 
 #[test]
@@ -659,7 +718,7 @@ fn a_constructor_that_holds_fewer_than_its_fields_is_open_on_either_side() {
     let whole = f.pair((f.nat_ty, f.nat_ty), (f.zero(), f.var(0)));
     let partial = Value::own_ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty, f.zero()]));
     let answer = f.run(1, &[(whole, partial)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
     let answer = f.run(1, &[(partial, whole)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    assert!(is_open(&answer), "found {answer:?}");
 }

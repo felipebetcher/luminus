@@ -1557,6 +1557,8 @@ fn a_refined_context_keeps_what_is_closed() {
     let scrutinee = fx.b.var(0);
     let motive = fx.word();
     let matched = fx.b.match_on(scrutinee, fx.eq, motive, &[(fx.refl, body)]);
+    let p_ty = equality(&mut fx, 1);
+    let matched = crate::fixture::traced(&mut fx.b, matched, p_ty);
     // Under [x, k, g, p]: Eq(Eq(u64, g, 3), p, refl(u64, g)).
     let ty = equality(&mut fx, 1);
     let p_var = fx.b.var(0);

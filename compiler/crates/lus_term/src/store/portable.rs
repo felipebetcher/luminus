@@ -24,7 +24,7 @@ use crate::ids::{
     Name, NatId, Origin, StrId, TelescopeId, TermId, TypeConId,
 };
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Step, Term,
 };
 
 /// What a piece names outside itself.
@@ -60,6 +60,8 @@ pub enum Op {
     Names(Vec<Name>),
     /// The branches of a `match`.
     Branches(Vec<BranchData>),
+    /// A run of steps of index unification.
+    Steps(Vec<Step>),
     /// A binding.
     Let(LetData),
     /// A `match`.
@@ -86,7 +88,7 @@ pub enum Op {
 const TERM: u8 = 0;
 const LIST: u8 = 1;
 
-lus_image::image_enum!(Op { 0 = Term(a0), 1 = List(a0), 2 = Telescope(a0), 3 = Names(a0), 4 = Branches(a0), 5 = Let(a0), 6 = Match(a0), 7 = Fix(a0), 8 = Decided(a0), 9 = Evidence(a0), 10 = Form(a0), 11 = Nat(a0), 12 = Str(a0), 13 = Outside(a0) });
+lus_image::image_enum!(Op { 0 = Term(a0), 1 = List(a0), 2 = Telescope(a0), 3 = Names(a0), 4 = Branches(a0), 5 = Let(a0), 6 = Match(a0), 7 = Fix(a0), 8 = Decided(a0), 9 = Evidence(a0), 10 = Form(a0), 11 = Nat(a0), 12 = Str(a0), 13 = Outside(a0), 14 = Steps(a0) });
 
 /// The nodes some roots reach, with their ids local.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -196,6 +198,7 @@ enum Slot {
     Telescope,
     Names,
     Branches,
+    Steps,
     Let,
     Match,
     Fix,
@@ -246,9 +249,23 @@ fn map_ids<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
                     )?);
                 }
                 branch.names.start = f(Slot::Names, branch.names.start, branch.names.len, None)?;
+                branch.trace.start = f(Slot::Steps, branch.trace.start, branch.trace.len, None)?;
                 branch.hypotheses =
                     TelescopeId::new(f(Slot::Telescope, branch.hypotheses.index(), 0, None)?);
                 branch.body = TermId::new(f(Slot::Term, branch.body.index(), 0, None)?);
+            }
+            Ok(())
+        }
+        Op::Steps(steps) => {
+            for step in steps {
+                if let Step::Omits(ctor) = step {
+                    *ctor = CtorId::new(f(
+                        Slot::Outside,
+                        ctor.index(),
+                        0,
+                        Some(Outside::Ctor(*ctor)),
+                    )?);
+                }
             }
             Ok(())
         }
@@ -282,6 +299,7 @@ fn map_ids<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
             )?);
             data.motive = TermId::new(f(Slot::Term, data.motive.index(), 0, None)?);
             data.branches.start = f(Slot::Branches, data.branches.start, data.branches.len, None)?;
+            data.omitted.start = f(Slot::Steps, data.omitted.start, data.omitted.len, None)?;
             if let Some(default) = &mut data.default {
                 *default = TermId::new(f(Slot::Term, default.index(), 0, None)?);
             }
@@ -495,6 +513,21 @@ fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 Some(Outside::Ctor(*ctor)),
             )?);
         }
+        Form::Outer(a, b, c) => {
+            t(a, f)?;
+            t(b, f)?;
+            t(c, f)?;
+        }
+        Form::Begin(a, b, ctor) => {
+            t(a, f)?;
+            t(b, f)?;
+            *ctor = CtorId::new(f(
+                Slot::Outside,
+                ctor.index(),
+                0,
+                Some(Outside::Ctor(*ctor)),
+            )?);
+        }
         Form::Mend(a, rest) | Form::Empty(a, rest) => {
             t(a, f)?;
             rest.start = f(Slot::List, rest.start, rest.len, None)?;
@@ -518,6 +551,7 @@ fn kind_of(op: &Op) -> (Slot, u32) {
         Op::Telescope(_) => (Slot::Telescope, 0),
         Op::Names(names) => (Slot::Names, len(names.len())),
         Op::Branches(branches) => (Slot::Branches, len(branches.len())),
+        Op::Steps(steps) => (Slot::Steps, len(steps.len())),
         Op::Let(_) => (Slot::Let, 0),
         Op::Match(_) => (Slot::Match, 0),
         Op::Fix(_) => (Slot::Fix, 0),
@@ -610,6 +644,7 @@ pub struct Export<'a> {
     telescopes: IdMap<u32, u32>,
     names: std::collections::BTreeMap<(u32, u32), u32>,
     branches: std::collections::BTreeMap<(u32, u32), u32>,
+    steps: std::collections::BTreeMap<(u32, u32), u32>,
     lets: IdMap<u32, u32>,
     matches: IdMap<u32, u32>,
     fixes: IdMap<u32, u32>,
@@ -660,6 +695,7 @@ impl<'a> Export<'a> {
             telescopes: IdMap::default(),
             names: Default::default(),
             branches: Default::default(),
+            steps: Default::default(),
             lets: IdMap::default(),
             matches: IdMap::default(),
             fixes: IdMap::default(),
@@ -848,6 +884,7 @@ impl<'a> Export<'a> {
             Slot::Telescope => self.telescopes.get(&id).copied(),
             Slot::Names => self.names.get(&(id, len)).copied(),
             Slot::Branches => self.branches.get(&(id, len)).copied(),
+            Slot::Steps => self.steps.get(&(id, len)).copied(),
             Slot::Let => self.lets.get(&id).copied(),
             Slot::Match => self.matches.get(&id).copied(),
             Slot::Fix => self.fixes.get(&id).copied(),
@@ -891,6 +928,7 @@ impl<'a> Export<'a> {
             ),
             Slot::Names => Op::Names(store.names(Range::new(id, len)).to_vec()),
             Slot::Branches => Op::Branches(store.branches(Range::new(id, len)).to_vec()),
+            Slot::Steps => Op::Steps(store.steps(Range::new(id, len)).to_vec()),
             Slot::Let => Op::Let(store.let_data(LetId::new(id)).ok_or(CoreError::BadId)?),
             Slot::Match => Op::Match(store.match_data(MatchId::new(id)).ok_or(CoreError::BadId)?),
             Slot::Fix => Op::Fix(store.fix_data(FixId::new(id)).ok_or(CoreError::BadId)?),
@@ -969,6 +1007,10 @@ impl<'a> Export<'a> {
             }
             Slot::Branches => {
                 self.branches.insert((id, len), at);
+                return Ok(at);
+            }
+            Slot::Steps => {
+                self.steps.insert((id, len), at);
                 return Ok(at);
             }
             Slot::Outside => return Err(CoreError::Malformed),
@@ -1195,6 +1237,7 @@ impl TermStore {
             Op::Telescope(binders) => self.add_telescope(&binders).index(),
             Op::Names(names) => self.add_names(&names).start,
             Op::Branches(branches) => self.add_branches(&branches).start,
+            Op::Steps(steps) => self.add_steps(&steps).start,
             Op::Let(data) => self.add_let(data).index(),
             Op::Match(data) => self.add_match(data).index(),
             Op::Fix(data) => self.add_fix(data).index(),

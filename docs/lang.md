@@ -2813,34 +2813,46 @@ cannot unify is omitted, and a `match` with no branches is allowed when no
 constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
 is an error (LUS2042): one is only given back (section 4.2).
 
-Unifying the indices goes equation by equation, left to right, with six
-rules. An equation whose type has one value, a claim, a token, a constructor
-of a type with no other and no field, or a tuple of those, never fails: two
-values of such a type are one value (1.5). Where the rules below solve no
-variable by it, it is dropped, so `.Left(.Unit)` against `.Right(.Unit)` of
-the claim `Or(Unit, Unit)` is no clash and leaves no hypothesis. A variable against a term that does not mention it is solved, on
-either side. Two applications of one constructor give an equation for each
-pair of fields, and so do two tuples of one tuple type. The field equations
-are solved left to right, so a field whose type depends on the fields before
-it is unified once they are. Two different constructors do not unify. A variable against
-a term that has it under a constructor does not unify. An equation between
-two terms that are already equal is dropped, which is the K rule. A closed
-`Natural` counts as `.Zero` or `.Successor`. Unification reads a term up to
-conversion: a proof that 3.1 decided is read by its goal, so a local that
-only its hypotheses read is not in it. The same procedure answers rule 5 of 1.3
-and the question of 3.3.
+Unifying the indices works on a list of equations, one for each index,
+left to right. Each step takes the first equation of the list that a rule
+fits, and applies the rule. A side is read in weak head normal form (1.5).
+The rules, in the order a step tries them on one equation:
+- An equation whose two sides convert is dropped. This is the K rule.
+- A variable against a term that does not mention it, both of one type, is
+  solved, on either side: a field of the constructor, or a local of the
+  scope that has no definition. The solution is applied to the other
+  equations and to the whole context. Of two variables, the one bound later
+  is solved.
+- An equation whose type has one value, a claim, a token, a constructor of a
+  type with no other and no field, or a tuple of those, is dropped: two
+  values of such a type are one value (1.5). So `.Left(.Unit)` against
+  `.Right(.Unit)` of the claim `Or(Unit, Unit)` is no clash and leaves no
+  hypothesis.
+- A variable against a term that has it under constructors only does not
+  unify.
+- Two applications of one constructor, or two tuples of one tuple type,
+  become an equation for each pair of fields, in order, at the end of the
+  list. A closed `Natural` counts as `.Zero` or `.Successor`.
+- Two different constructors of one type do not unify. Two constructors of
+  two types fit no rule.
 
-An equation that no rule fits, such as `natural_sum(a, b)` against `.Successor(n)`,
-stops the unification. The equations solved before it are applied as usual.
-That equation and every one after it are hypotheses of the branch, with no
-name: `Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values of one
-type, so a later equation whose two sides have different types, because
-its type mentions an index still open, is dropped, and so is every one
-after it. The branch is required, its fields are bound, and the scrutinee
-is not refined to the constructor there. So coverage depends on unification
-alone: a constructor whose indices do not unify is omitted, and one whose
-indices unify or stop has a branch (LUS2014). A branch that can never be
-taken is an error (LUS2003).
+An equation that does not unify omits the constructor, whatever was left
+open before it. Unification reads a term up to conversion: a proof that 3.1
+decided is read by its goal, so a local that only its hypotheses read is
+not in it. The same procedure answers rule 5 of 1.3 and the question of
+3.3.
+
+Unification ends when no rule fits any equation left. The equations left,
+such as `natural_sum(a, b)` against `.Successor(n)`, are hypotheses of the
+branch, with no name, in the order of the list:
+`Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values
+of one type, so an equation left whose two sides have different types,
+because its type mentions an index still open, is dropped. A branch with an
+equation left is required, its fields are bound, and the scrutinee is not
+refined to the constructor there. So coverage depends on unification alone:
+a constructor whose indices do not unify is omitted, and one whose indices
+unify or leave an equation has a branch (LUS2014). A branch that can never
+be taken is an error (LUS2003).
 
 A branch that its hypotheses refute closes with `absurd()`. `absurd` is
 the prelude's `function (T: Type, e: Empty) -> T`. `e` is erased and left
@@ -2871,9 +2883,9 @@ refined in the whole context. Any other expression `e` is first a binding
 with no name. Its occurrences in the expected type are read as that
 binding and refined, where the abstracted type still checks; where it does
 not, the expected type keeps `e`, and a type mismatch names what stayed
-unrefined. The types in scope keep `e`: the hypothesis below covers them.
-Inside the branch the binding is not unfolded: its value there is the
-constructor.
+unrefined. The binding is refined as a name is: in each branch `e` is the
+constructor wherever it stands, below. Inside the branch the binding is not
+unfolded: its value there is the constructor.
 
 A name bound to a value is that value (section 2.7), so in a branch on the
 name the value it was bound to is the constructor too. After `B = n;` the
@@ -2881,8 +2893,11 @@ branch `.Successor(b1)` of `match B` has `B` and `n` as `.Successor(b1)`, and af
 = pair(n).bottom;` it has `B` and `pair(n).bottom` so. This holds in the
 whole context: a type that named `B` before the `match` reads the
 constructor in the branch, and `P(B)` and `P(pair(n).bottom)` are one type
-there. The binding with no name of any other expression is no such name:
-the types in scope keep `e`, as above.
+there. The binding with no name of any other expression is refined the same
+way: in a branch of `match rule(state)`, a type that names `rule(state)`
+reads the constructor. A call that is no term (rule 6 of 1.3) stands in no
+type, so there is nothing to refine. A hole reads the binding as its value,
+the call, with the hypothesis that says which constructor it is (3.1).
 
 **A pattern on a value that is known.** A binding is its value (section
 2.7). Where the scrutinee is a binding, a name bound to a value or the
@@ -2961,8 +2976,11 @@ LUS4001.
 **A `match` on an address.** A `match` whose scrutinee is an address,
 `match p { ... }` with `p: Pointer(T)`, takes apart the value in the cell at
 `p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
-`T` is a `type` whose constructors refine no index: a variant, or a record
-(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+`T` is a `type` with constructors, indexed or not (section 2.10). Any
+other `T` is LUS2013. The branches are those whose indices may unify with
+`T`, as for a value. Where `T` keeps a tag (3.3) the `match` reads it;
+where it keeps none, the indices leave one constructor, which is taken as
+for a value. The `match` reads the tag of the
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Initialized(v)` (section 2.10); a
 content that no step brings to `.Initialized` is opened first (section 4.6). With
@@ -3694,8 +3712,9 @@ public Content = ghost type (T: Type) { public Uninitialized, public Initialized
 A `T` where a `Content(T)` is expected is its `.Initialized`, and so is a constructor
 `.C(...)` of `T` there: `Access(at, .Node(item, next))` reads
 `.Initialized(.Node(item, next))`. The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
-is a value of `Content(T)` and nothing else: it stands in types and in
-`[.Uninitialized; n]`, never as a value in the program (section 2.11). A content is
+is a value of `Content(T)` and nothing else: it stands in types, in
+`[.Uninitialized; n]` and for a field of a constructor written into a cell
+(below), never as a value in the program (section 2.11). A content is
 **full** when it is `.Initialized(v)` and `v` has no empty cell in it: an array in
 `v` is the list of the contents of its cells (below), and each of them is
 full, at any depth. `Full(content)` of the prelude says so, and the checker
@@ -4077,16 +4096,18 @@ and the fields. The checker does both, where a field or the whole is asked
   a token at that cell, `Access(at.slot.frame.state.pointer, .Initialized(s), T =
   F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
-- `Shell(at, content, part, taken)` is what is left of the access to the
+- `Shell(at, content, part, taken, kept)` is what is left of the access to the
   record at `at` when its fields are taken: its erased fields and its
   padding. `content` is the content the record had where it was cut, and
   `taken` the `tracked` fields that came out of the cut whose type is not
   all there is of them (below), in the order of the declaration, each with
   its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
   erased, and `.Nil`, the default, where none came out, as from an empty
-  cell. It is a token of `memory.lus`, of
-  class `tracked`. Only the cut makes one and only the mend takes one, and
-  both are built in.
+  cell. `kept` is `.None`, the default, where `content` states the
+  constructor, and `.Some(n)` where a write started the constructor
+  numbered `n` in its declaration, from 0, in the empty cell (below). It is
+  a token of `memory.lus`, of class `tracked`. Only the cut and the start
+  make one and only the mend takes one, and all three are built in.
 - The cut gives what it gives for each field in the order of the
   declaration, and the shell last, whose `taken` names the tokens it gave
   before it. A token that comes out of a cut is new, as each value a pattern
@@ -4287,8 +4308,33 @@ its constructor, `.Initialized(.C(fields))`, the cell is the record of `.C`:
   class `free`, as every write does: the mend of the fields of `.C`, emptied
   or of class `free` and forgotten. So a field of `.C` that is moved out and
   not put back, or whose access went to a callee, keeps the tag from being
-  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
-  tag says `.D` and whose fields hold nothing is no content.
+  written: LUS4006 or LUS4018.
+- In that write a field of `.D` may be `.Uninitialized`, at any depth of the
+  constructors written: `mutable p.dereference = .Page(bytes = .Uninitialized);`.
+  The write **starts** `.D` in the cell: it stores the tag of `.D` where the
+  layout keeps one (section 5), and nothing at the niche shape, whose niche
+  is a field, nor for a record. It leaves the cell cut at `.D`: the shell,
+  which **keeps** `.D` beside the content `.Uninitialized`, and an empty
+  access to the cell of each field in the program. Then each field given a
+  value is written in its cell, in the order written, and a field that is
+  itself a constructor with a field `.Uninitialized` is started in its cell
+  the same way. The program fills the empty cells in place, itself or
+  through a callee given the field's access, and the cell is mended where
+  the whole is asked, as a record built in its cell is: at part 1 it gives
+  `.D` of what the cells hold, or `.Uninitialized` where every cell is still
+  empty, and a cell empty beside a full one is no record (LUS4005). A record
+  is started the same way, and keeps no constructor: its one is its type's.
+  A local is bound the same way, `m: Message = .Page(bytes = .Uninitialized);`:
+  it is a cell from the start, empty, the constructor is started in it, and
+  its name reads the whole cell, which is full once its fields are.
+- Only a field with a cell is written there. An erased field and a `tracked`
+  field have none: they are left out, and the mend finds or decides them at
+  the fields as they are then, as for a record built in its cell (LUS4002
+  where one is written). Each field is written by its name. A cell of an
+  array is written whole (LUS4002).
+- A `match` on the address before the mend finds the shell with no
+  `.Initialized` content, so it reads no tag (below): the program knows the
+  constructor there, and reads the fields by their paths.
 - The shell keeps the tag, so a `match` on the address reads it through
   `Shell(p, .Initialized(v))`, at any part, where no access at `p` is in scope.
   The shell is only mentioned, as the access is (section 2.6), and stands
@@ -4362,19 +4408,19 @@ the position holds the value at, and the mark of a binder says which.
 
 A value in hand is a name held in the program, a field in the program of one,
 and the value a call that is no term gave. A call that is a term is in hand too
-where its callee is a global name applied directly, a definition or an
-`external`, that is a function that runs, not a `ghost` or a `tracked` function;
-its result is declared held in the program, at `linear` or `free`; and each argument
+where its callee is in hand or a global name, and the type of the callee is
+a function that runs, not a `ghost` or a `tracked` function: a definition, an
+`external`, a local function, a function value or a field of a key; its
+result is declared held in the program, at `linear` or `free`; and each argument
 for a binder held in the program is a value in hand or of an integer type.
 An argument for a binder held at `ghost` is not looked at: what runs cannot read
 it. A function that runs, given values, gives values, and a field in the
 program of such a call is in hand as a field of a name is. So `length_field_counts_items =
 counted_of(count = n);`, with `counted_of` an `external` or a definition, names
 a value in hand, and `length_field_counts_items.items[i]` reads a full cell. `id(cells)`, with
-`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a local
-function, of a function value or of a field of a key, a call stuck on a
-variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a
+function held at `ghost`, whose value runs nowhere, nor `absurd` or `cast`,
+whose results are declared of a class not known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
 its fields in the program is a value in hand, of an integer type, or a
 function: a record built of names in hand is in hand, whether a call wrote
 it or computing the call did. A binding is its value, so a name
@@ -4689,17 +4735,10 @@ A type of several constructors asks three questions of its parameters, and
 it is laid out where each has the same answer whatever the variables they
 name:
 
-- whether it needs a tag (section 3.3). The result types of each pair of
-  its constructors are unified as 3.3 asks, with the fields of both as the
-  only unknowns: a variable of the parameters stands as it is. A pair is
-  decided where the unification clashes, where it ends with no equation
-  left open, and where the equation it stops at, with what it solved put
-  in, names no variable but the fields. An equation that names a variable
-  of the parameters and that no rule decides, as `n` against `0`, leaves the
-  pair waiting: a value of the variable may decide it either way. The type
-  needs a tag where one pair is decided to unify, whatever the pairs that
-  wait, and needs none where every pair is decided to clash. Where no pair
-  unifies and one waits, the type is stuck;
+- whether it needs a tag (section 3.3). It is decided at the declaration,
+  with the parameters as variables, so it has the same answer at every
+  instance: `type (n, k) { A: Self(n, n), B: Self(n, 0) }` needs one, since
+  its two constructors meet where `n` is `0`;
 - the layout of every field of every constructor, as for a record;
 - which constructor it is laid out as alone, if one (section 5). A
   constructor is not built where one of its fields is of a `type` of no
@@ -4714,24 +4753,20 @@ name:
   the constructors that wait. Where fewer are built and one waits, the type
   is stuck.
 
-In the first and the third question a value names a variable in every part
-of it, the indices of a `type` among them: a value of the variable may make
-two indices equal, and the unification go on past them. A function, a
-function type and a tuple type name what they were made under.
+In the third question a value names a variable in every part of it, the
+indices of a `type` among them. A function, a function type and a tuple
+type name what they were made under.
 
-Each question is answered for the whole type. A pair or a constructor
-whose answer waits on a variable leaves the type stuck only where the
-answer of the type waits on it: `type (n: Natural, k: Natural) { A(x: u64):
-Self(n, n), B(y: u64): Self(n, n), C(z: u64): Self(n, 0) }` needs a tag
-whatever `n` is, since `A` and `B` unify, and `type (T: Type) { A(x: ghost
-T, never: Empty), B(n: u64) }` is `B` alone whatever `T` is.
+Each question is answered for the whole type. A constructor whose answer
+waits on a variable leaves the type stuck only where the answer of the type
+waits on it: `type (T: Type) { A(x: ghost T, never: Empty), B(n: u64) }` is
+`B` alone whatever `T` is.
 
 `Option(Pointer(T))` is one word for every `T`, and `Result(Pointer(T), E)` of an
 `E` that is laid out is laid out for every `T`: the result types of their
 constructors are the same, and each field is known.
 `type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`
-is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
-none. So is `type (T: Type) { A(x: ghost T), B(n: u64) }`: at a `T` of no
+has a tag at every `n`, as 3.3 decides it once. `type (T: Type) { A(x: ghost T), B(n: u64) }` is stuck where `T` is a variable: at a `T` of no
 constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
 variable each answer is decided, and the type is laid out. A field in the
 program whose layout a variable gives, as `value: T` of a `type` over `T:
@@ -5226,6 +5261,26 @@ Three laws are declared with it, and nothing else is known of it:
 field is at offset 0 and the two numbers are one. So they are two addresses
 for the checker, and an access at one is never taken for an access at the
 other (section 3.5).
+
+**The record of a field.** `outer` of `memory.lus` goes from the address of a
+field to the address of its record, C's `container_of`:
+
+```
+public external outer: function (F: Type = _, at: Pointer(F), field: ghost Pointer(F), is: Equal(at, field) = _) -> Pointer(F);
+```
+
+`field` is read where nothing runs, and its normal form is the address of a
+field of a record, `node.link.pointer`: a field of a record or of a
+constructor of a variant in a cell, whatever term writes it (LUS2011 where
+it is none). `is` says that `at` is that address, found by 3.2 where it is
+left out. The checker writes the call as a form of its own: its type is a
+`Pointer` of the record, it is the record's address by conversion, and what
+runs is `at` less the offset of the field, one subtraction. So an intrusive
+list keeps the address of a link, the ghost state names the node that holds
+it, and `outer(at = link, field = node.link.pointer)` gives back the node's
+address, at which its access is found. No law relates the addresses
+themselves: `outer` gives the record's own address, and its offset is the
+layout's (section 5).
 
 **The number of an address.** Four functions of `memory.lus` go between an
 address and its number:
@@ -5733,8 +5788,10 @@ the checker what `[0; 4]` does.
 
 **`.Uninitialized`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
-`[.Uninitialized; n]`, never as a value in the program, so `x = .Uninitialized;` is an error,
-a value of an erased type in a position that runs (LUS4002).
+`[.Uninitialized; n]`, and for a field of a constructor written into a cell
+(section 2.10), never as a value in the program: a value is never half built.
+So `x = .Uninitialized;` is an error, and so is `.Uninitialized` for a field of
+a value that is no write of a cell (LUS2024).
 
 **`Natural`.** `Natural` is declared in the prelude with `Zero` and `Successor`, and the
 checker keeps closed `Natural` values in binary. `3` and
@@ -7204,7 +7261,9 @@ section with no variable of the program in scope, and section 2.2 states them.
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
   `slice` run in the checker's memory, and so does the cell of a local, of an
-  `alloca` too, as above.
+  `alloca` too, as above, and the start of a constructor in a cell with
+  fields left `.Uninitialized` (section 2.10), whose fields are then written
+  through their addresses, of a record or of a constructor.
 - Any other declared function has no equation and never reduces. A `constant` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.
@@ -8164,9 +8223,16 @@ with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 
 **A tag.** A `type` needs a tag when it has more than one constructor whose
 result types unify: nothing but a tag then tells two of its values apart.
-Whether two result types unify is asked as in 2.6, with the fields of both
-constructors as variables. An equation left open counts as "may unify", so the
-type needs a tag, and an error that rests on it shows the equation. `Option`
+Whether two constructors may meet is decided once, at the declaration of
+the type: their result types are unified as in 2.6, with the parameters of
+the type and the fields of both constructors as variables. Two constructors
+whose unification omits one of them are apart; any other two may meet, and
+the type needs a tag when two of its constructors may meet. An equation left
+open counts as "may meet", and an error that rests on it shows the equation.
+The indices are read in weak head normal form and compared by conversion
+(1.5), so the answer is the language's and the same at every instance. A
+computation that passes a limit of the compiler is an error at the
+declaration (LUS9002), not a tag. `Option`
 needs one: `.None` and `.Some` have the same result type. `Equal`, `Accessible` and
 `Unit` have one constructor and need none, and neither does a type whose
 indices leave one constructor at each instance, as `Holds` of `chain.lus`.
@@ -8405,8 +8471,15 @@ read as above. Each `.No` knows one more number below `t`, by `tag_after` of
 scope keep `t` below the count of the constructors, a goal of 3.1. So with
 `below: t < 2` in scope, `[.Initialized(bytes.number(n = t)),
 .Initialized(bytes.number(n = x))]` is a value of `type { A(x: u8), B(y: u8) }`,
-and with no such fact it is not (LUS3005). A tag of more bytes, and a
-niche, are read from closed numbers only.
+and with no such fact it is not (LUS3005). A tag of more bytes is read the
+same way, one byte at a time from the lowest: each is `bytes.number(n = b)`,
+closed or of a `u8` of the scope, and the digits it may have are those of
+the constructors whose lower digits are the bytes below it, which run from 0
+to the highest. Past the highest, `tag_past` asks that the facts keep the
+byte below it, a goal of 3.1, or `tag_past_last` refutes 255. So the two bytes
+of the tag of `#[tagged(u16)] type { A(x: u8), B(y: u8) }` are read with
+`top: high == 0` and `below: low < 2` in scope, or with `below: low + 256 *
+high < 2`. A niche is read from closed numbers only.
 
 At a function type no bytes are a value, and at a type whose layout is not
 known, a type variable, the hole is not decided. A fact in scope that is the
@@ -9563,7 +9636,7 @@ waits on nobody. What waits on another asks it and gives it back:
   ```
 
 - a call of `system.lus` that may wait on a peer: `connect_tcp` and
-  `open_file` take `may: Blocking`; `read_bytes`, `write_bytes`,
+  `open_file` take `may: Blocking`; `read_bytes`, `read_into`, `write_bytes`,
   `receive_bytes`, `send_bytes` and `accept_connection` take `may:
   May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
   `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
@@ -12644,11 +12717,10 @@ Held `tracked` it has no tag, and a tracked function takes it apart (rule 5
 of 1.3): the fact of the other case is refuted by what the thread knows of
 the state, and one constructor is left. `unlock` of `mutex.lus` takes the
 ticket from a `Guarded(P, book, tickets, state)` and `Equal(rule(state),
-.Held)` this way. A content chosen
-by the state is not written as a `match` on a call, `match rule(state) {
-.Open { P } .Held { Unit } }`. In a branch of `match rule(state)` the types
-in scope keep `rule(state)` (section 2.6), so the type of the token that is
-held does not reduce there, and nothing takes the `P` out of it.
+.Held)` this way. A content chosen by the state may also be a `match` on a
+call, `match rule(state) { .Open { P } .Held { Unit } }`: in a branch of
+`match rule(state)` the call is the constructor (section 2.6), so the type
+of the token reduces there.
 
 What refutes a case may be ghost state, too. The tickets of a mutex of
 `mutex.lus` are a `Law` of one counter (section 4.9), `issued(tickets)`,
@@ -14966,9 +15038,9 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_injective`; `value_of` and `vector_bits`; the values of a statement, `integer_before`, `natural_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `lanes_minimum` and `lanes_maximum`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lanes_less`, `lanes_equal` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
-| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
+| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `outer`; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
 | `effects.lus` | `Text`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
+| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `read_into`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `orders.lus` | the builders of `Order`: `list`, `pair`, `by_key`, `reversed`, and `partial`, the `PartialOrder` of an `Order` (section 4.7) |
 | `decidable_orders.lus` | the builders of `DecidableOrder`: `pair`, `by_key`, `reversed`, `from`, and `equality`, the `DecidableEquality` of a `DecidableOrder` (section 4.7) |
@@ -15184,7 +15256,10 @@ and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
 that came, `fresh`, with `NaturalLessOrEqual(length(fresh), n)` and `Equal(take(length(fresh),
 after), contents(fresh))`, and on `.Ok` a `Came(fresh)` whose `count` is
-`length(fresh)`. `write_bytes` and `send_bytes` read the first `count`
+`length(fresh)`. `read_into` reads as `read_bytes` does into a buffer of any
+content, an empty one too, and gives it back at `append(contents(fresh),
+drop(length(fresh), before))`: the bytes that came, then the cells as they
+were. `write_bytes` and `send_bytes` read the first `count`
 cells of a `Filled` buffer through any part of its access, and on `.Ok`
 give a `Wrote(count)`, whose `written` is at most `count`. The two pairs
 have one shape.
@@ -15426,7 +15501,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2010 | a value that is not a function is called | Its type. |
 | LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type` with constructors: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |

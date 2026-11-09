@@ -1,0 +1,24 @@
+// A local started in its cell with a field left `.Uninitialized` holds
+// nothing there until the program fills it (lang.md 2.10).
+
+(Event, Host, puts) = std.effects;
+(Pointer, Access) = std.memory;
+
+Message = type { Small(code: u64), Page(bytes: Array(u8, 64)) };
+
+fill = function (at: Pointer(Array(u8, 64)), access: Access(at, .Uninitialized) = _)
+    -> (bytes: ghost Array(u8, 64) = _, access: Access(at, bytes) = _, full: Filled(bytes) = _) {
+    mutable at.dereference = [7; 64];
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    m: Message = .Page(bytes = .Uninitialized);
+    p = m.pointer;
+
+    .Page(bytes = all) = m else { .Small { } };   //~ ERROR LUS4005
+    byte = all[0];
+    match byte == 7 {
+        .Yes { puts(text = "the page starts with 7"); }
+        .No { puts(text = "the page starts with another byte"); }
+    };
+};

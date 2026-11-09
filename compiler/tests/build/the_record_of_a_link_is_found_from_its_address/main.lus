@@ -1,0 +1,34 @@
+// An intrusive link: the program holds the address of a link, and the
+// node that holds it is a ghost witness. `outer` gives back the address of
+// the node, one subtraction, and the access to the node is found at it
+// (lang.md 2.10).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate, outer) = std.memory;
+
+Link = type { Link(next: u64) };
+Node = type { Node(value: u64, link: Link) };
+
+// The value of the node whose link is at `link`: the node is known only to
+// the proof, and the program has the address of its link.
+value_of = function (link: Pointer(Link), node: ghost Pointer(Node), is: Equal(link, node.link.pointer),
+                     held: ghost Node = _, access: Access(node, held) = _, full: Full(.Initialized(held)) = _)
+    -> (got: u64, access = _) {
+    back = outer(at = link, field = node.link.pointer, is);
+    (got = back.value)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Node).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Node(value = 5, link = .Link(next = 0));
+    (got) = value_of(link = p.link.pointer, node = p, is = .Reflexivity);
+    match got == 5 {
+        .Yes { puts(text = "the node holds 5"); }
+        .No { puts(text = "the node holds another number"); }
+    };
+    deallocate(at = p);
+    close_heap();
+};

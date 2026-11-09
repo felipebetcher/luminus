@@ -358,8 +358,8 @@ impl Run<'_, '_, '_> {
                     .hash(&params)
                     .hash(&indices)
                     .text(&format!(
-                        "{:?} {:?} {:?}",
-                        decl.class, decl.tagged, decl.claim
+                        "{:?} {:?} {:?} {:?}",
+                        decl.class, decl.tagged, decl.claim, decl.tags
                     ))
                     .text(&self.ctx.text_of(decl.name))
                     .u64(decl.ctors.len() as u64);

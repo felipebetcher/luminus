@@ -1,0 +1,31 @@
+// A page is started in its cell with its bytes left `.Uninitialized`:
+// one store of the tag, and no copy of 4096 bytes. A callee that takes
+// the access to an empty array fills the field where it lies, and the
+// cell is mended where it is asked whole (lang.md 2.10).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Message = type { Small(code: u64), Page(bytes: Array(u8, 4096)) };
+
+// Fills every cell of an empty page with 7.
+fill = function (at: Pointer(Array(u8, 4096)), access: Access(at, .Uninitialized) = _)
+    -> (bytes: ghost Array(u8, 4096) = _, access: Access(at, bytes) = _, full: Filled(bytes) = _) {
+    mutable at.dereference = [7; 4096];
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Message).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Page(bytes = .Uninitialized);
+    fill(at = p.bytes.pointer);
+    byte = p.bytes[0];
+    match byte == 7 {
+        .Yes { puts(text = "the page starts with 7"); }
+        .No { puts(text = "the page starts with another byte"); }
+    };
+    deallocate(at = p);
+    close_heap();
+};

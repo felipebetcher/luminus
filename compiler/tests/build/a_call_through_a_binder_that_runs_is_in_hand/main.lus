@@ -1,0 +1,20 @@
+(Event, Host, puts) = std.effects;
+
+// `k` is a binder its function's type calls through, so `value` is the
+// call `k(x)`, a term. The callee is in hand and its type runs, so the call
+// is a value in hand and every cell of it is full (lang.md 2.10).
+first_of = function (k: function (x: u64) -> Array(u64, 2), x: u64) -> (got: u64, value: Array(u64, 2), same: value == k(x) = _) {
+    value = k(x);
+    got = value[0];
+    (got, value)
+};
+
+twice = function (x: u64) -> Array(u64, 2) { [x; 2] };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    (got) = first_of(k = twice, x = 3);
+    match got == 3 {
+        .Yes { puts(text = "3"); }
+        .No { puts(text = "another number"); }
+    };
+};

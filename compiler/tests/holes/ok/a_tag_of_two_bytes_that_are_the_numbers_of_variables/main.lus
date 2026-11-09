@@ -1,0 +1,16 @@
+// A tag of two bytes, each the number of a variable (lang.md 3.5): the
+// checker reads the lowest byte one constructor digit at a time, then the
+// next one under it, and past the last digit the facts in scope refute the
+// tag. A tag read from a wire, byte by byte, is proved a value so.
+
+bytes = std.bytes;
+
+#[tagged(u16)]
+Wide = type { A(x: u8), B(y: u8) };
+
+wide = function (low: u8, high: u8, top: high == 0, below: low < 2, x: u8)
+    -> bytes.Valid(Wide, [.Initialized(bytes.number(n = low)), .Initialized(bytes.number(n = high)), .Initialized(bytes.number(n = x)), .Uninitialized]) { _ };
+
+// The bound may be on the number of the whole tag.
+sum = function (low: u8, high: u8, below: low + 256 * high < 2, x: u8)
+    -> bytes.Valid(Wide, [.Initialized(bytes.number(n = low)), .Initialized(bytes.number(n = high)), .Initialized(bytes.number(n = x)), .Uninitialized]) { _ };

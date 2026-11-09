@@ -1,0 +1,24 @@
+// The checker computes a constant by running a function that starts a
+// constructor in the cell of a local with a field left `.Uninitialized`,
+// fills the field in place, and reads the cell (lang.md 2.10, 2.15): the
+// start runs in the checker's memory as the write of a whole cell does.
+
+(Host, puts) = std.effects;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+
+sum_of_a_pair = function (a: constant u64, small: a < 100 = _) -> constant u64 {
+    m: Pair = .Pair(left = a, right = .Uninitialized);
+    p = m.pointer;
+    mutable p.right = 4;
+    p.left + p.right
+};
+
+seven = constant sum_of_a_pair(a = 3);
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    match seven == 7 {
+        .Yes { puts(text = "the checker computed 7"); }
+        .No { puts(text = "the checker computed another number"); }
+    };
+};

@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_term::ids::{Class, CtorId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_term::library::Known;
-use lus_term::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
+use lus_term::term::{Binder, BranchData, MatchData, Side, SortClass, Step, Term, Written};
 use num_bigint::BigUint;
 
 use crate::bound::Bound;
@@ -30,60 +30,42 @@ use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class};
 
-/// Whether a constructor fits the indices of a scrutinee's type.
+/// Whether a constructor fits the indices of a scrutinee's type, as a
+/// replayed trace says.
 #[derive(Clone, Debug)]
 pub enum Fit {
-    /// It fits. Each pair is a variable the unification bound, by level (a
-    /// local of the context, or a field of the constructor at the levels after
+    /// It fits. Each pair is a variable the trace bound, by level (a local
+    /// of the context, or a field of the constructor at the levels after
     /// it), and what it was bound to. A branch defines them for its extent.
     Fits(Vec<(Lvl, Value)>),
-    /// It does not fit: a constructor against another, a literal against a
-    /// constructor it is not, or a variable against a term that holds it.
+    /// The trace ends in a clash or a cycle.
     NoFit,
 }
 
-/// Whether the constructor `ctor` fits a scrutinee of type `ty`, in `cx`.
-/// `ty` is in weak head normal form: the type former applied to its
-/// parameters and indices. The fields of the constructor are the variables
-/// at the levels right after the context, as a branch binds them.
+/// Whether the constructor `ctor` fits a scrutinee of type `ty` in `cx`, by
+/// the replay of `trace` (`lang.md` 2.6). `ty` is in weak head normal form.
+/// A step of the trace that does not hold is a refusal.
 ///
 /// # Cost
 ///
-/// One unification of the constructor against the indices of `ty`, with nothing
-/// kept between calls. It reads the shape of the constructor, makes one
-/// variable for each field, evaluates each result index of the constructor and
-/// the type of each index of the former on both sides, and then takes the
-/// equations one at a time (at most the kernel's step limit). Each equation
-/// substitutes both sides whole, takes the `whnf` of both, runs a full
-/// [`crate::conv::conv`], and, when one side is a variable, an occurrence check
-/// over the other. Each binding is applied again to every binding made before
-/// it, so `b` bindings cost `b` squared substitutions. A caller that asks it of
-/// every constructor of a type pays that for each one, and the constructors a
-/// `match` reaches are asked again by every pass that opens its branches.
-///
-/// # Invariants
-///
-/// Never writes the context. The fields of the constructor stand at the levels
-/// right after `cx`, and no other variable is solved.
-///
-/// # Mirrors
-///
-/// `lus_elab::matching::probe`, whether a constructor fits the indices of the
-/// scrutinee's type by index unification, `lang.md` 2.6.
+/// One [`replay_ctor`].
 ///
 /// # Called by
 ///
-/// [`reached`].
+/// Tests of the replay.
 pub fn fits<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     ctor: CtorId,
+    trace: &[Step],
 ) -> Result<Fit, Refusal> {
-    Ok(match unify_ctor(kernel, cx, ty, ctor)? {
-        Some(solution) => Fit::Fits(solution.bindings),
-        None => Fit::NoFit,
-    })
+    Ok(
+        match replay_ctor(kernel, cx, ty, ctor, trace, Origin::CHECKER)? {
+            Some(solution) => Fit::Fits(solution.bindings),
+            None => Fit::NoFit,
+        },
+    )
 }
 
 /// What the unification of a constructor that fits leaves.
@@ -118,18 +100,55 @@ pub(crate) struct Equation {
     pub(crate) types: Option<(Value, Value)>,
 }
 
-/// The unification of `ctor` against a scrutinee of type `ty`, as [`fits`]
-/// does it: `None` when the constructor does not fit.
-fn unify_ctor<S: Terms>(
+/// The replay of the trace the checker wrote for `ctor` against a scrutinee
+/// of type `ty` (`lang.md` 2.6): what the unification leaves where the
+/// constructor fits, and `None` where the trace ends in a `Clash` or a
+/// `Cycle`. `ty` is in weak head normal form: the type former applied to
+/// its parameters and indices. The fields of the constructor are the
+/// variables at the levels right after the context, as a branch binds
+/// them, and every local of `cx` may be solved too.
+///
+/// # Cost
+///
+/// One evaluation of each result index of the constructor and of the type of
+/// each index on both sides, then one [`replay_steps`].
+///
+/// # Mirrors
+///
+/// `lus_core::index_unify::unify_indices_at`, which wrote the trace.
+///
+/// # Called by
+///
+/// [`ctor_match`], [`branch_scope`].
+pub(crate) fn replay_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     ctor: CtorId,
+    trace: &[Step],
+    at: Origin,
 ) -> Result<Option<Solution>, Refusal> {
-    let ValueKind::TypeCon(type_con, args, ..) = ty.kind() else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    // A local the context defines is its definition, as the checker read it
+    // (`lang.md` 2.6): a variable here is one nothing defines.
+    let defined: BTreeMap<Lvl, Value> = cx
+        .locals()
+        .enumerate()
+        .filter_map(|(level, local)| {
+            let level = Lvl(u32::try_from(level).ok()?);
+            Some((level, local.definition.clone()?))
+        })
+        .collect();
+    let ty = match defined.is_empty() {
+        true => ty.clone(),
+        false => {
+            let ty = eval::substitute(kernel, ty, &defined)?;
+            whnf(kernel, &ty)?
+        }
     };
-    let shape = Shape::of(kernel, *type_con, args, ctor, Origin::CHECKER)?;
+    let ValueKind::TypeCon(type_con, args, ..) = ty.kind() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let shape = Shape::of(kernel, *type_con, args, ctor, at)?;
     let depth = cx.depth();
     let fields = fresh(depth, shape.fields);
     let results = result_indices(kernel, ctor, &shape.params, &fields)?;
@@ -138,7 +157,7 @@ fn unify_ctor<S: Terms>(
     let left_types = index_types(kernel, *type_con, &shape.params, &shape.indices)?;
     let right_types = index_types(kernel, *type_con, &shape.params, &results)?;
     if left_types.len() != shape.indices.len() || right_types.len() != results.len() {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        return Err(kernel.refuse(at, Why::Malformed));
     }
     let equations: Vec<Equation> = shape
         .indices
@@ -153,16 +172,43 @@ fn unify_ctor<S: Terms>(
         })
         .collect();
     let limit = depth.0.saturating_add(count(shape.fields));
-    let solvable = |lvl: Lvl| lvl.0 < limit;
-    match unify_typed(kernel, Lvl(limit), equations, &solvable)? {
-        Unified::Solved(solution) => Ok(Some(solution)),
-        Unified::Clash => Ok(None),
+    let solvable = |lvl: Lvl| lvl.0 < limit && !defined.contains_key(&lvl);
+    let refused = Why::Coverage(ctor);
+    match replay_steps(
+        kernel,
+        Lvl(limit),
+        equations,
+        &solvable,
+        trace,
+        (at, refused),
+    )? {
+        Replayed::Solved(solution) => Ok(Some(solution)),
+        Replayed::Omitted => Ok(None),
     }
+}
+
+/// The constructors a `match` omits, each with its trace, read off the run
+/// of `Step::Omits` and the steps after each.
+fn omitted_of(steps: &[Step]) -> Option<Vec<(CtorId, &[Step])>> {
+    let mut found: Vec<(CtorId, &[Step])> = Vec::new();
+    let mut at = 0;
+    while at < steps.len() {
+        let Step::Omits(ctor) = steps[at] else {
+            return None;
+        };
+        let end = steps[at + 1..]
+            .iter()
+            .position(|step| matches!(step, Step::Omits(_)))
+            .map_or(steps.len(), |next| at + 1 + next);
+        found.push((ctor, &steps[at + 1..end]));
+        at = end;
+    }
+    Some(found)
 }
 
 /// The type of each index of `type_con` at these parameters and indices,
 /// each read at the indices before it.
-fn index_types<S: Terms>(
+pub(crate) fn index_types<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     type_con: TypeConId,
     params: &[Value],
@@ -339,17 +385,29 @@ fn ctor_match<S: Terms>(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     claim_taken(kernel, cx, data, ty, type_con, &ctors)?;
-    let mut fitting: Vec<(CtorId, Solution)> = Vec::new();
-    for &ctor in &ctors {
-        if let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? {
-            fitting.push((ctor, solution));
-        }
-    }
     let branches = kernel.store.branches(data.branches).to_vec();
     let order = |ctor: CtorId| ctors.iter().position(|&each| each == ctor);
-    // The branches name constructors that fit, in the order the type declares
-    // them, each once; with no catch-all, every constructor that fits.
+    // Each constructor the `match` omits is refuted by its trace, which
+    // ends in a clash or a cycle (`lang.md` 2.6).
+    let steps = kernel.store.steps(data.omitted).to_vec();
+    let Some(omitted) = omitted_of(&steps) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut gone: Vec<CtorId> = Vec::with_capacity(omitted.len());
+    for (ctor, trace) in omitted {
+        if order(ctor).is_none() || gone.contains(&ctor) {
+            return Err(kernel.refuse(at, Why::Coverage(ctor)));
+        }
+        if replay_ctor(kernel, cx, ty, ctor, trace, at)?.is_some() {
+            return Err(kernel.refuse(at, Why::Coverage(ctor)));
+        }
+        gone.push(ctor);
+    }
+    // The branches name constructors the `match` does not omit, in the
+    // order the type declares them, each once, and each one's trace leaves
+    // it fitting.
     let mut last: Option<usize> = None;
+    let mut solutions: Vec<Solution> = Vec::with_capacity(branches.len());
     for branch in &branches {
         let Some(ctor) = branch.ctor else {
             return Err(kernel.refuse(at, Why::Malformed));
@@ -357,28 +415,30 @@ fn ctor_match<S: Terms>(
         let Some(place) = order(ctor) else {
             return Err(kernel.refuse(at, Why::Coverage(ctor)));
         };
-        if last.is_some_and(|last| place <= last) {
+        if last.is_some_and(|last| place <= last) || gone.contains(&ctor) {
             return Err(kernel.refuse(at, Why::Coverage(ctor)));
         }
-        if !fitting.iter().any(|(each, _)| *each == ctor) {
+        let trace = kernel.store.steps(branch.trace).to_vec();
+        let Some(solution) = replay_ctor(kernel, cx, ty, ctor, &trace, at)? else {
             return Err(kernel.refuse(at, Why::Coverage(ctor)));
-        }
+        };
+        solutions.push(solution);
         last = Some(place);
     }
-    let missing = fitting
+    // A constructor neither omitted nor a branch is the catch-all's; with
+    // none, a catch-all can never be taken, which is an error (`lang.md`
+    // 2.6). It names the last constructor that has a branch, after which the
+    // catch-all stands, or the first of the type when none has one.
+    let rest = ctors
         .iter()
-        .find(|(ctor, _)| !branches.iter().any(|branch| branch.ctor == Some(*ctor)))
-        .map(|(ctor, _)| *ctor);
-    match (missing, data.default) {
+        .find(|ctor| !gone.contains(ctor) && !branches.iter().any(|b| b.ctor == Some(**ctor)))
+        .copied();
+    match (rest, data.default) {
         (Some(missing), None) => return Err(kernel.refuse(at, Why::Coverage(missing))),
-        // A catch-all that no constructor reaches is a branch that can never
-        // be taken, which is an error (`lang.md` 2.6). It names the last
-        // constructor that has a branch, after which the catch-all stands,
-        // or the first of the type when none has one.
         (None, Some(_)) => {
-            let named = fitting
+            let named = branches
                 .last()
-                .map(|(ctor, _)| *ctor)
+                .and_then(|branch| branch.ctor)
                 .or_else(|| ctors.first().copied());
             let why = named.map_or(Why::Malformed, Why::Coverage);
             return Err(kernel.refuse(at, why));
@@ -392,14 +452,7 @@ fn ctor_match<S: Terms>(
         }
         None => return Err(kernel.refuse(at, Why::Malformed)),
     };
-    for branch in &branches {
-        let Some(solution) = branch
-            .ctor
-            .and_then(|ctor| fitting.iter().find(|(each, _)| *each == ctor))
-            .map(|(_, solution)| solution.clone())
-        else {
-            return Err(kernel.refuse(at, Why::Malformed));
-        };
+    for (branch, solution) in branches.iter().zip(solutions) {
         let taking = Taking {
             params: &params,
             scrutinee,
@@ -629,16 +682,16 @@ fn ctor_branch<S: Terms>(
     let had = eval::substitute(kernel, scrutinee, &before)?;
     let inner = bind_fields(kernel, cx, data, scrutinee, outer, &list, fields)?;
     let owed: Vec<Owed> = if stuck {
-        // A hypothesis equates two values of one type, so the list stops
-        // before the first equation whose two sides have types that do not
-        // convert, and drops every one after it (`lang.md` 2.6).
+        // A hypothesis equates two values of one type, so an equation left
+        // whose two sides have types that do not convert is dropped
+        // (`lang.md` 2.6).
         let top = Lvl(depth.0.saturating_add(count(list.len())));
         let mut owed = Vec::with_capacity(open.len());
         for equation in open {
             if let Some((left_ty, right_ty)) = &equation.types
                 && !crate::conv::conv(kernel, top, left_ty, right_ty)?
             {
-                break;
+                continue;
             }
             owed.push(Owed {
                 ty: None,
@@ -1036,12 +1089,10 @@ fn take_apart<S: Terms>(
     let mut bound = None;
     if binding {
         let value = whnf(kernel, scrutinee)?;
-        // Only a name the program bound has its value read as the
-        // constructor: the binding the checker makes of a scrutinee that is
-        // no name leaves the types in scope with that value (`lang.md` 2.6).
-        if data.on_a_binding {
-            bound = Some([scrutinee.clone(), value.clone()]);
-        }
+        // The value of a binding is read as the constructor, whether the
+        // program named it or the checker bound a scrutinee that is no name
+        // (`lang.md` 2.6).
+        bound = Some([scrutinee.clone(), value.clone()]);
         if tuple {
             if let ValueKind::Tuple(elements) = value.kind()
                 && elements.len() == length
@@ -1483,7 +1534,17 @@ pub(crate) fn branch_scope<S: Terms>(
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
     let (piece, list) = match (taking, ty.kind()) {
         (Some((ctor, params)), ValueKind::TypeCon(..)) => {
-            let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? else {
+            let Some(branch) = kernel
+                .store
+                .branches(data.branches)
+                .iter()
+                .find(|branch| branch.ctor == Some(ctor))
+                .copied()
+            else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let trace = kernel.store.steps(branch.trace).to_vec();
+            let Some(solution) = replay_ctor(kernel, cx, ty, ctor, &trace, at)? else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             ctor_piece(kernel, ctor, params, solution, at)?
@@ -1575,24 +1636,21 @@ pub(crate) struct Reached {
 ///
 /// # Cost
 ///
-/// For each constructor of the type, a scan of the branches, and, when there is
-/// a catch-all and the constructor has no branch, one [`fits`], which is a
-/// whole unification. So with a catch-all it unifies every constructor that has
-/// no branch of its own, once for each call, and the same `match` is asked
-/// again by each pass that walks it.
+/// For each constructor of the type, a scan of the branches and of the run of
+/// omitted constructors. No unification: the traces were replayed where the
+/// `match` was checked.
 ///
 /// # Mirrors
 ///
 /// `lus_elab::matching::fits`, which constructors a pattern match reaches:
-/// those with a branch and those the catch-all stands for that fit the type,
-/// rule 5 of `lang.md` 1.3 and 2.6.
+/// those with a branch and those the catch-all stands for that the `match`
+/// does not omit, rule 5 of `lang.md` 1.3 and 2.6.
 ///
 /// # Called by
 ///
 /// `crate::atomic::Walk::matched`, `crate::marks::Walk::count_match`.
 pub(crate) fn reached<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    cx: &Context,
     data: &MatchData,
     ty: &Value,
     at: Origin,
@@ -1607,11 +1665,17 @@ pub(crate) fn reached<S: Terms>(
     let count = store.telescope_len(decl.own_params) as usize;
     let params: Vec<Value> = args.iter().take(count).cloned().collect();
     let branches = store.branches(data.branches);
+    // The constructors the `match` omits were refuted where it was checked
+    // (`ctor_match`), so a constructor the catch-all stands for is one it
+    // does not omit.
+    let Some(omitted) = omitted_of(store.steps(data.omitted)) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
     let mut out = Vec::new();
     for &ctor in &decl.ctors {
         let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
         let fitting = has_branch
-            || (data.default.is_some() && matches!(fits(kernel, cx, ty, ctor)?, Fit::Fits(_)));
+            || (data.default.is_some() && !omitted.iter().any(|(gone, _)| *gone == ctor));
         if fitting {
             out.push((ctor, has_branch));
         }
@@ -1775,6 +1839,240 @@ fn unify_typed<S: Terms>(
         .filter_map(|lvl| map.get(&lvl).map(|value| (lvl, value.clone())))
         .collect();
     Ok(Unified::Solved(Solution { bindings, open }))
+}
+
+/// What a replayed trace ends with.
+#[derive(Clone, Debug)]
+pub(crate) enum Replayed {
+    /// No step omitted the constructor: the variables bound, in order, and
+    /// the equations left, which no step read.
+    Solved(Solution),
+    /// The last step is a `Clash` or a `Cycle`.
+    Omitted,
+}
+
+/// Replays a trace of index unification on `equations`, numbered from 0 in
+/// order, the equations an `Inject` gives numbered after the last
+/// (`lang.md` 2.6). Each step is checked where it stands, positive
+/// conditions only: the equation it names is still in the list, and the
+/// rule holds of it once the bindings so far are applied and both sides are
+/// in weak head normal form. A step that does not hold is refused with
+/// `refused` at `at`. Nothing is searched: an equation the trace leaves is
+/// left, and a checker that unifies less only leaves the branch more
+/// hypotheses.
+///
+/// # Cost
+///
+/// For each step, the substitution of both sides of its equation and a `whnf`
+/// of each, then the one check its rule asks: a type read by
+/// `claims::all_one`, a conversion, an occurrence check and a conversion of
+/// the two types, a split, or a walk under constructors. Each binding is
+/// applied again to every earlier one, so `b` bindings cost `b` squared
+/// substitutions. The equations left are substituted once at the end.
+///
+/// # Mirrors
+///
+/// `lus_core::index_unify::unify_indices_at`, which wrote the trace.
+///
+/// # Called by
+///
+/// [`replay_ctor`], `crate::size`.
+pub(crate) fn replay_steps<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    equations: Vec<Equation>,
+    solvable: &dyn Fn(Lvl) -> bool,
+    trace: &[Step],
+    (at, refused): (Origin, Why),
+) -> Result<Replayed, Refusal> {
+    let mut list: Vec<Option<Equation>> = equations.into_iter().map(Some).collect();
+    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut order: Vec<Lvl> = Vec::new();
+    for (place, step) in trace.iter().enumerate() {
+        let last = place + 1 == trace.len();
+        let number = match *step {
+            Step::Irrelevant(number)
+            | Step::Delete(number)
+            | Step::Solve(number, _)
+            | Step::Inject(number)
+            | Step::Clash(number)
+            | Step::Cycle(number, _) => number as usize,
+            Step::Omits(_) => return Err(kernel.refuse(at, refused)),
+        };
+        let Some(Equation { left, right, types }) = list.get_mut(number).and_then(Option::take)
+        else {
+            return Err(kernel.refuse(at, refused));
+        };
+        let left = eval::substitute(kernel, &left, &map)?;
+        let left = whnf(kernel, &left)?;
+        let right = eval::substitute(kernel, &right, &map)?;
+        let right = whnf(kernel, &right)?;
+        let types = match types {
+            Some((left_ty, right_ty)) => Some((
+                eval::substitute(kernel, &left_ty, &map)?,
+                eval::substitute(kernel, &right_ty, &map)?,
+            )),
+            None => None,
+        };
+        let holds = match *step {
+            // The equation's type has one value: `claims::all_one` reads it
+            // on the scrutinee's side (`lang.md` 1.5, 2.6).
+            Step::Irrelevant(_) => match &types {
+                Some((left_ty, _)) => {
+                    let cx = crate::claims::unknowns(kernel, depth);
+                    crate::claims::all_one(kernel, &cx, left_ty)?
+                }
+                None => false,
+            },
+            Step::Delete(_) => crate::conv::conv(kernel, depth, &left, &right)?,
+            Step::Solve(_, side) => {
+                let (var, term) = match side {
+                    Side::Left => (&left, &right),
+                    Side::Right => (&right, &left),
+                };
+                let homogeneous = match &types {
+                    Some((left_ty, right_ty)) => {
+                        crate::conv::conv(kernel, depth, left_ty, right_ty)?
+                    }
+                    None => true,
+                };
+                match variable(var, solvable) {
+                    Some(lvl) if homogeneous && !read_in(kernel, term, lvl, depth)? => {
+                        bind(kernel, &mut map, lvl, term.clone())?;
+                        order.push(lvl);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            Step::Inject(_) => match split(kernel, &left, &right, types.as_ref())? {
+                Split::Pairs(pairs) => {
+                    list.extend(pairs.into_iter().map(Some));
+                    true
+                }
+                Split::Clash | Split::Open => false,
+            },
+            // Two constructors of one former, or two numbers: the equation's
+            // type is that former applied, as the rule asks.
+            Step::Clash(_) => {
+                last && matches!(split(kernel, &left, &right, types.as_ref())?, Split::Clash)
+                    && same_owner(kernel, &left, &right)
+            }
+            Step::Cycle(_, side) => {
+                let (var, term) = match side {
+                    Side::Left => (&left, &right),
+                    Side::Right => (&right, &left),
+                };
+                match var.kind() {
+                    ValueKind::Var(lvl, spine) if spine.is_empty() => {
+                        last && matches!(term.kind(), ValueKind::Ctor(..))
+                            && rigid(kernel, term, *lvl)?
+                    }
+                    _ => false,
+                }
+            }
+            Step::Omits(_) => false,
+        };
+        if !holds {
+            return Err(kernel.refuse(at, refused));
+        }
+        if step.omits() {
+            return Ok(Replayed::Omitted);
+        }
+    }
+    let mut open = Vec::new();
+    for Equation { left, right, types } in list.into_iter().flatten() {
+        let left = eval::substitute(kernel, &left, &map)?;
+        let right = eval::substitute(kernel, &right, &map)?;
+        let types = match types {
+            Some((left_ty, right_ty)) => Some((
+                eval::substitute(kernel, &left_ty, &map)?,
+                eval::substitute(kernel, &right_ty, &map)?,
+            )),
+            None => None,
+        };
+        open.push(Equation { left, right, types });
+    }
+    let bindings = order
+        .into_iter()
+        .filter_map(|lvl| map.get(&lvl).map(|value| (lvl, value.clone())))
+        .collect();
+    Ok(Replayed::Solved(Solution { bindings, open }))
+}
+
+/// Whether no rule of index unification fits `equation` (`lang.md` 2.6),
+/// once both sides are in weak head normal form: the sides do not convert,
+/// its type has more than one value, no side is a variable to solve or one
+/// under constructors in the other, and the sides neither split nor clash.
+/// It is the check that a pair of constructors whose trace leaves the
+/// equation may meet, since a tag is in the ABI (`lang.md` 3.3).
+///
+/// # Cost
+///
+/// Two `whnf`, a conversion of the sides and one of the types, an
+/// occurrence check and a walk under constructors for each variable side,
+/// and a split.
+///
+/// # Called by
+///
+/// `crate::size::check_tags`.
+pub(crate) fn fits_no_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    equation: &Equation,
+    solvable: &dyn Fn(Lvl) -> bool,
+) -> Result<bool, Refusal> {
+    let left = whnf(kernel, &equation.left)?;
+    let right = whnf(kernel, &equation.right)?;
+    if crate::conv::conv(kernel, depth, &left, &right)? {
+        return Ok(false);
+    }
+    if let Some((left_ty, _)) = &equation.types {
+        let cx = crate::claims::unknowns(kernel, depth);
+        if crate::claims::all_one(kernel, &cx, left_ty)? {
+            return Ok(false);
+        }
+    }
+    let homogeneous = match &equation.types {
+        Some((left_ty, right_ty)) => crate::conv::conv(kernel, depth, left_ty, right_ty)?,
+        None => true,
+    };
+    for (var, term) in [(&left, &right), (&right, &left)] {
+        if let Some(lvl) = variable(var, solvable)
+            && homogeneous
+            && !read_in(kernel, term, lvl, depth)?
+        {
+            return Ok(false);
+        }
+        if let ValueKind::Var(lvl, spine) = var.kind()
+            && spine.is_empty()
+            && matches!(term.kind(), ValueKind::Ctor(..))
+            && rigid(kernel, term, *lvl)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(
+        match split(kernel, &left, &right, equation.types.as_ref())? {
+            Split::Pairs(_) => false,
+            Split::Clash => !same_owner(kernel, &left, &right),
+            Split::Open => true,
+        },
+    )
+}
+
+/// Whether two values in weak head normal form that clash are of one type
+/// former: two constructors of it, or a number against a constructor of
+/// `Natural`, or two numbers.
+fn same_owner<S: Terms>(kernel: &Kernel<'_, S>, left: &Value, right: &Value) -> bool {
+    let natural = kernel.signature.builtins().type_con(Known::PreludeNatural);
+    let owner = |value: &Value| match value.kind() {
+        ValueKind::Ctor(ctor, ..) => kernel.signature.ctor(*ctor).map(|decl| decl.type_con),
+        ValueKind::Nat(_) => natural,
+        _ => None,
+    };
+    let (one, other) = (owner(left), owner(right));
+    one.is_some() && one == other
 }
 
 /// The level of a value that is a bare variable the unification may solve.

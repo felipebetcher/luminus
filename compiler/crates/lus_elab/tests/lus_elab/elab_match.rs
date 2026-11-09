@@ -1146,8 +1146,10 @@ fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
         "a_mismatch_in_a_branch_prints_the_scrutinee_it_refined"
     ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
+    // The branch refines the call to its constructor in the whole branch
+    // (`lang.md` 2.6), so the expected type shows the constructor.
     assert!(
-        out.message().contains("expected `Is(natural_sum(a, b))`"),
+        out.message().contains("expected `Is(Zero)`"),
         "{}",
         out.message()
     );

@@ -202,6 +202,52 @@ pub(crate) fn equated<'r>(
     Ok(None)
 }
 
+/// The step a local address is, as an equation in scope says, with the
+/// address it is written as, the level of that equation and whether it is
+/// written with the local on the right. `None` where no equation of the
+/// scope says it.
+pub(crate) fn equated_by<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Step<'r>, lus_term::ids::Lvl, bool)>> {
+    if !of_a_local(ctx, at)? {
+        return Ok(None);
+    }
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
+        return Ok(None);
+    };
+    let equations: Vec<(lus_term::ids::Lvl, Value<'r>)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| (local.level, local.ty))
+        .collect();
+    for (level, ty) in equations {
+        let Value::TypeCon(id, args, ..) = ctx.force(&ty)? else {
+            continue;
+        };
+        let [_, left, right] = args.as_ref() else {
+            continue;
+        };
+        if id != eq {
+            continue;
+        }
+        for (one, other, flipped) in [(left, right, false), (right, left, true)] {
+            if let Some(step) = written_step(ctx, other)?
+                && crate::call::converts_as_is(ctx, one, at)?
+            {
+                return Ok(Some((*other, step, level, flipped)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The steps of an address from its root, outermost first, and the root.
 pub(crate) fn path<'r>(
     ctx: &mut Ctx<'_, 'r>,

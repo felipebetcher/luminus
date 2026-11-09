@@ -1112,6 +1112,11 @@ fn quote_form<'r, V: Vars<'r>, S: Sink<'r>>(
             *field,
         ),
         FormValue::Cut(access) => Form::Cut(quote_in(cx, sink, vars, depth, access, mode, rec)?),
+        FormValue::Begin(at, access, ctor) => Form::Begin(
+            quote_in(cx, sink, vars, depth, at, mode, rec)?,
+            quote_in(cx, sink, vars, depth, access, mode, rec)?,
+            *ctor,
+        ),
         FormValue::Mend(content, parts) => {
             let content = quote_in(cx, sink, vars, depth, content, mode, rec)?;
             Form::Mend(
@@ -1912,6 +1917,8 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             names: branch.names,
             hypotheses,
             body,
+            // A step names equations by number and no node of the store.
+            trace: branch.trace,
         });
     }
     let range = sink.branches(cx, &out);
@@ -1956,7 +1963,7 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             motive,
             branches: range,
             default,
-            on_a_binding: data.on_a_binding,
+            omitted: data.omitted,
             place,
             of,
             respects,

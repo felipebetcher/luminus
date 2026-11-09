@@ -1,0 +1,28 @@
+// A local of a variant that holds an array lives in a cell. A callee that
+// takes the `Host` fills the field in place through its address, and the
+// local is read after: the cell is mended at its end from what the field
+// holds, typed as its access says (lang.md 2.10).
+
+(Event, Host, puts) = std.effects;
+(Pointer, Access) = std.memory;
+
+Message = type { Small(code: u64), Page(bytes: Array(u8, 64)) };
+
+// Fills every cell with 7, and says so.
+fill = function (done: List(Event) = _, host: Host(done) = _,
+                 at: Pointer(Array(u8, 64)), access: Access(at, .Uninitialized) = _)
+    -> (host: Host(append(_, done)) = _, bytes: ghost Array(u8, 64) = _, access: Access(at, bytes) = _, full: Filled(bytes) = _) {
+    mutable at.dereference = [7; 64];
+    puts(text = "filled");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    m: Message = .Page(bytes = [0; 64]);
+    p = m.pointer;
+    fill(at = p.bytes.pointer);
+    byte = p.bytes[0];
+    match byte == 7 {
+        .Yes { puts(text = "the page starts with 7"); }
+        .No { puts(text = "the page starts with another byte"); }
+    };
+};

@@ -2782,6 +2782,7 @@ impl<'r> Conversion<'_, 'r> {
             (FormValue::Arm(_, mine, one), FormValue::Arm(_, theirs, other)) => {
                 mine == theirs && one == other
             }
+            (FormValue::Begin(.., mine), FormValue::Begin(.., theirs)) => mine == theirs,
             (FormValue::Cell(_), FormValue::Cell(_))
             | (FormValue::Frame(_), FormValue::Frame(_))
             | (FormValue::End(..), FormValue::End(..))

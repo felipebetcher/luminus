@@ -49,6 +49,10 @@ struct Def<'r> {
     /// For a binding a branch defines as its constructor, the value it was
     /// bound to, which computes to no constructor, in weak head normal form.
     bound: Option<Value<'r>>,
+    /// Whether the checker knows it ahead of a `match` that teaches it: the
+    /// index unification of that `match` does not read it, so that its
+    /// trace is one the kernel replays (`lang.md` 2.6).
+    ahead: bool,
 }
 
 /// What a cached value rests on: one local definition, by its place on the
@@ -1158,6 +1162,7 @@ impl<'r> Cx<'r> {
             number,
             glue: None,
             bound: None,
+            ahead: false,
         });
     }
 
@@ -1173,6 +1178,37 @@ impl<'r> Cx<'r> {
         if let Some(def) = self.defs.last_mut() {
             def.glue = Some(glue);
         }
+    }
+
+    /// Gives a variable a definition the checker knows ahead of a `match`
+    /// that teaches it, whose index unification does not read it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::push_def`].
+    pub fn push_def_ahead(&mut self, level: Lvl, value: Value<'r>) {
+        self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.ahead = true;
+        }
+    }
+
+    /// The definitions in force less the ones known ahead of a `match`, when
+    /// there is one: what index unification reads. `None` when every
+    /// definition is read.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the stack; where one is known ahead, a copy of the rest.
+    pub fn defs_unification_reads(&self) -> Option<SavedDefs<'r>> {
+        if !self.defs.iter().any(|def| def.ahead) {
+            return None;
+        }
+        self.ask_defs();
+        Some(SavedDefs {
+            defs: self.defs.iter().filter(|def| !def.ahead).cloned().collect(),
+            names: self.names.at,
+        })
     }
 
     /// Marks the innermost definition as one a branch gave a binding whose
@@ -2136,6 +2172,18 @@ pub fn eval_at<'r>(
             if let Form::View(at, _) = form {
                 return eval_at(cx, env, at, next);
             }
+            // The record whose field is at an address is the record the
+            // address of the field names (`lang.md` 2.10).
+            if let Form::Outer(_, field, _) = form {
+                let field = eval_at(cx, env, field, next)?;
+                return match force_at(cx, field, next)? {
+                    Value::Rigid(Head::Form(form), _) => match *form {
+                        FormValue::Field(record, ..) | FormValue::Arm(record, ..) => Ok(record),
+                        _ => Err(CoreError::Malformed),
+                    },
+                    _ => Err(CoreError::Malformed),
+                };
+            }
             Ok(form_value(cx.region(), form_parts(cx, env, form, next)?))
         }
         Term::Cast(parts) => {
@@ -2532,8 +2580,13 @@ fn form_parts<'r>(
         Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
         Form::Arm(at, ctor, field) => FormValue::Arm(eval_at(cx, env, at, depth)?, ctor, field),
         // Read by `eval_at`, which gives the address itself.
-        Form::View(..) => return Err(CoreError::Malformed),
+        Form::View(..) | Form::Outer(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
+        Form::Begin(at, access, ctor) => FormValue::Begin(
+            eval_at(cx, env, at, depth)?,
+            eval_at(cx, env, access, depth)?,
+            ctor,
+        ),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,

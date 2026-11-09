@@ -44,7 +44,7 @@ use lus_core::check::typing::{
 };
 use lus_core::class::{self, Class4, class_of};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::index_unify::{Equation, Indices, index_types, unify_indices_at};
+use lus_core::index_unify::{Indices, unify_ctor_at};
 use lus_core::level::LevelGraph;
 use lus_core::value::{Closure, Elim, Env, Head, Value};
 use lus_term::check::{CheckInfo, Kind};
@@ -1243,50 +1243,20 @@ fn fits<'r>(
     indices: &[Value<'r>],
 ) -> Result<bool, CoreError> {
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-    let binders = cx
-        .store()
-        .telescope(decl.own_fields)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
-    for place in 0..binders.len() {
-        env = env.push(
-            cx.region(),
-            Value::var(Lvl(depth.0.saturating_add(count(place)))),
-        );
-    }
-    let written = cx.store().terms(decl.own_result_indices).to_vec();
-    if written.len() != indices.len() {
-        return Err(CoreError::Malformed);
-    }
-    // Each equation carries the type of the scrutinee's side, so that two
-    // values of a type that has one value are not read as a clash (`lang.md`
-    // 2.6).
-    let types = index_types(
+    let mut args = params.to_vec();
+    args.extend_from_slice(indices);
+    let answer = unify_ctor_at(
         cx,
-        (decl.type_con, lus_core::value::Levels::empty()),
-        params,
-        indices,
+        levels,
+        depth,
+        (decl.type_con, lus_core::value::Levels::empty(), &args),
+        ctor,
         0,
     )?;
-    let mut types = types.into_iter();
-    let mut equations = Vec::with_capacity(written.len());
-    for (term, index) in written.iter().zip(indices.iter()) {
-        equations.push(Equation {
-            left: eval(cx, &env, *term)?,
-            right: *index,
-            ty: types.next(),
-        });
-    }
-    let above = Lvl(depth.0.saturating_add(count(binders.len())));
-    let before = cx.def_count();
-    let answer = unify_indices_at(cx, levels, above, Origin::CHECKER, &equations, 0);
-    // A fit leaves its definitions in force, and nothing is read under them.
-    cx.truncate_defs(before);
-    match answer? {
-        Indices::Yes(_) => Ok(true),
+    match answer {
+        Indices::Yes { open, .. } if open.is_empty() => Ok(true),
         Indices::No { .. } => Ok(false),
-        Indices::Open { .. } => Err(CoreError::Malformed),
+        Indices::Yes { .. } => Err(CoreError::Malformed),
     }
 }
 

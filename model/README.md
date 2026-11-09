@@ -251,6 +251,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `decide_address_equal` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `decide_address_not_equal` | instruction | | | none | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
+| `outer` | instruction | | | none: the checker writes the call as the form `Outer`, which is the record's address by conversion, and the model has no reading of the offset of a field yet | |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |

@@ -18,7 +18,7 @@ use crate::region::Region;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::class::{Class4, Locals, Unified, class_of, needs_tag, unify_fields};
+use crate::class::{Class4, Locals, class_of, needs_tag};
 use crate::count;
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::float::{Float, float_at};
@@ -1029,12 +1029,8 @@ const FIELDS: u32 = 1 << 30;
 /// The fields of every constructor stand as variables from a level at or
 /// above `level`, the next one the caller opens, and above every variable
 /// `arguments` holds. So a variable below the first field is one the parameters
-/// name. A pair is decided where the unification of its result indices,
-/// with only the fields solved, clashes, ends with no equation open, or
-/// stops at an equation that, with what it solved put in, names no variable
-/// below the first field. The tag is decided where one pair is decided to
-/// meet, whatever the others: a tag is needed at every value. Otherwise every
-/// pair has to be decided.
+/// name. The tag is decided at the declaration, whatever the parameters
+/// (`lang.md` 3.3), so only which constructor is alone can wait.
 ///
 /// A constructor is not built, whatever its other fields, where the type of
 /// one of its fields is a `type` of no constructor. It is built where the
@@ -1050,9 +1046,7 @@ const FIELDS: u32 = 1 << 30;
 /// One pass over `arguments` to find the variables they hold, without forcing.
 /// Then, for each constructor, one [`eval_at`] and one [`force_at`] of each
 /// field type, and a walk of each field type with no former at its head. Then
-/// one [`eval_at`] of each result index, and one
-/// [`crate::class::unify_fields`] for each pair of constructors, which is
-/// quadratic in them, with a walk of the equation where one stops.
+/// nothing more: the tag is read off the declaration.
 ///
 /// # Mirrors
 ///
@@ -1112,43 +1106,7 @@ pub(crate) fn decided<'r>(
             (false, false) => built += 1,
         }
     }
-    if waiting && built < 2 {
-        return Ok(false);
-    }
-    let mut next = first;
-    let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
-    for &ctor in &ctors {
-        let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-        let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
-        for _ in 0..cx.store().telescope_len(decl.own_fields) {
-            env = env.push(cx.region(), Value::var(Lvl(next)));
-            next = next.saturating_add(1);
-        }
-        let mut found = Vec::new();
-        for index in cx.store().terms(decl.own_result_indices).to_vec() {
-            found.push(eval_at(cx, &env, index, rec)?);
-        }
-        results.push(found);
-    }
-    let mut open = false;
-    for (at, one) in results.iter().enumerate() {
-        for other in results.get(..at).unwrap_or(&[]) {
-            match unify_fields(cx, other, one, Lvl(first), Lvl(next))? {
-                Unified::Clash => {}
-                Unified::Done => return Ok(true),
-                Unified::Stopped(left, right, made) => {
-                    if names_below(cx, &left, first, &made, rec)?
-                        || names_below(cx, &right, first, &made, rec)?
-                    {
-                        open = true;
-                    } else {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-    }
-    Ok(!open)
+    Ok(!(waiting && built < 2))
 }
 
 /// Whether a forced type has a former at its head whose constructors no

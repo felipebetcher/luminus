@@ -999,6 +999,7 @@ fn proposition(b: &mut Builder, name: &str) -> TypeConId {
     let indices = b.telescope(&[]);
     let level = b.level();
     b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: params,
         own_indices: indices,
@@ -1112,6 +1113,52 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
     }
     let branches = b.store.add_branches(&branches);
     let made = b.store.add_match(MatchData { branches, ..data });
+    let term = b.add_at(Term::Match(made), origin);
+    traced(b, term, scrutinee_ty)
+}
+
+/// The same `match` with the traces the checker writes (`lang.md` 2.6): one
+/// for each branch, and the run of the constructors it omits, found by the
+/// core's index unification against `scrutinee_ty`, the type of the
+/// scrutinee where the `match` stands. A trace names equations by number,
+/// so the type is read under any context deep enough for it.
+pub fn traced(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
+    const DEPTH: u32 = 64;
+    let Some(Term::Match(id)) = b.store.term(term) else {
+        panic!("traced takes a match");
+    };
+    let Some(data) = b.store.match_data(id) else {
+        panic!("the store does not hold that match");
+    };
+    let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
+    let mut branches = b.store.branches(data.branches).to_vec();
+    let taken: Vec<CtorId> = branches.iter().filter_map(|branch| branch.ctor).collect();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
+    let env = (0..DEPTH).fold(lus_core::value::Env::empty(), |env, level| {
+        env.push(
+            &region,
+            lus_core::value::Value::var(lus_term::ids::Lvl(level)),
+        )
+    });
+    let found = lus_core::eval::eval(&cx, &env, scrutinee_ty).and_then(|ty| {
+        lus_core::index_unify::traces_at(&mut cx, lus_term::ids::Lvl(DEPTH), &ty, &taken)
+    });
+    b.store = std::mem::take(cx.store_mut());
+    b.signature = std::mem::take(cx.signature_mut());
+    let (traces, omitted) = found.unwrap_or_else(|error| panic!("no traces: {error}"));
+    let mut traces = traces.into_iter();
+    for branch in branches.iter_mut().filter(|branch| branch.ctor.is_some()) {
+        if let Some(trace) = traces.next() {
+            branch.trace = trace;
+        }
+    }
+    let branches = b.store.add_branches(&branches);
+    let made = b.store.add_match(MatchData {
+        branches,
+        omitted,
+        ..data
+    });
     b.add_at(Term::Match(made), origin)
 }
 
@@ -1161,9 +1208,19 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                     Form::Arm(shift_from(b, at, by, cutoff), ctor, field)
                 }
                 Form::Cut(access) => Form::Cut(shift_from(b, access, by, cutoff)),
+                Form::Begin(at, access, ctor) => Form::Begin(
+                    shift_from(b, at, by, cutoff),
+                    shift_from(b, access, by, cutoff),
+                    ctor,
+                ),
                 Form::View(place, access) => Form::View(
                     shift_from(b, place, by, cutoff),
                     shift_from(b, access, by, cutoff),
+                ),
+                Form::Outer(place, field, proof) => Form::Outer(
+                    shift_from(b, place, by, cutoff),
+                    shift_from(b, field, by, cutoff),
+                    shift_from(b, proof, by, cutoff),
                 ),
                 Form::Empty(access, parts) => {
                     let access = shift_from(b, access, by, cutoff);
@@ -1298,6 +1355,11 @@ fn shift_telescope(
 }
 
 impl Fx {
+    /// [`traced`] on the fixture's program.
+    pub fn traced(&mut self, term: TermId, scrutinee_ty: TermId) -> TermId {
+        traced(&mut self.b, term, scrutinee_ty)
+    }
+
     /// [`with_eq`] on the fixture's program.
     pub fn with_eq(&mut self, term: TermId, scrutinee_ty: TermId) -> TermId {
         with_eq(&mut self.b, term, scrutinee_ty)

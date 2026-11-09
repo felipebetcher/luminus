@@ -500,6 +500,22 @@ pub fn no_constructor<'r>(
     let loc = ctx.loc_of_span(name.span);
     let names = ctx.names();
     let mut shown = ctx.show(&forced, &names);
+    // The content of an empty cell is no value of any type the program
+    // computes with: it stands only for a field of a constructor written
+    // into a cell (`lang.md` 2.10, 2.11).
+    if text == "Uninitialized" {
+        if let Value::TypeCon(type_con, ..) = &forced {
+            shown = named_from_here(ctx, *type_con, shown);
+        }
+        let message = format!(
+            "`.Uninitialized` is the content of an empty cell, and no value of `{shown}`: a value is never half built, and `.Uninitialized` stands only for a field of a constructor written into a cell, `mutable p.dereference = .C(f = .Uninitialized);` or `m: T = .C(f = .Uninitialized);`"
+        );
+        return ElabError::of(
+            Diagnostic::new(codes::UNKNOWN_CONSTRUCTOR, loc, message)
+                .with_data("name", Data::str(text))
+                .with_data("expected", Data::str(shown)),
+        );
+    }
     let (message, ctors) = match &forced {
         Value::TypeCon(type_con, ..) => {
             shown = named_from_here(ctx, *type_con, shown);

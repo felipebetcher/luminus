@@ -3566,13 +3566,36 @@ impl<'r> Decide<'_, 'r> {
         let Value::TypeCon(former, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
-        let count = cx
+        let constructors = cx
             .signature()
             .type_con(former)
             .map_or(0, |decl| decl.ctors.len());
-        if count == 0 || count > 256 {
+        // The tag is its bytes, lowest first, each read on its own: the
+        // bytes below this one are closed, and the digits this one may
+        // have are those of the constructors that agree with them, which
+        // run from 0 (`lang.md` 3.5).
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let Some(lus_core::layout::Laid::Tagged(_, width, ..)) =
+            lus_core::layout::laid(cx, locals, ty)?
+        else {
+            return Ok(None);
+        };
+        if byte >= u64::from(width) || constructors == 0 {
             return Ok(None);
         }
+        let mut low: u128 = 0;
+        for j in 0..byte {
+            let Some(digit) = tag_digit(cx, bytes, j)? else {
+                return Ok(None);
+            };
+            low = low.saturating_add(u128::from(digit) << (8 * j));
+        }
+        let last = (constructors as u128).saturating_sub(1);
+        if low > last {
+            return Ok(None);
+        }
+        let highest = ((last - low) >> (8 * byte)).min(255);
+        let count = usize::try_from(highest).unwrap_or(255).saturating_add(1);
         let (Some(after), Some(past), Some(past_last)) = (
             builtins.global(Known::BytesTagAfter),
             builtins.global(Known::BytesTagPast),
@@ -4175,12 +4198,12 @@ impl<'r> Decide<'_, 'r> {
                         "is not known to be a number"
                     }
                 };
-                // A tag of one byte may also be the number of a variable that
-                // a fact keeps below the count (`lang.md` 3.5).
+                // A tag may also be the numbers of variables that facts keep
+                // below the count (`lang.md` 3.5).
                 let or = match found {
                     Found::NotKnown => {
-                        ", or one `bytes.number(n = t)` of a `u8` that a fact in scope keeps below \
-                         the count of the constructors"
+                        ", or a `bytes.number(n = t)` of a `u8` for each byte, whose number facts in \
+                         scope keep below the count of the constructors"
                     }
                     _ => "",
                 };
@@ -10254,14 +10277,15 @@ impl<'r> Decide<'_, 'r> {
             // (`lang.md` 1.5).
             let stated = equation(cx, &built.ty, &built.left, &built.right);
             let of = quote(cx, depth, &stated, QuoteMode::Folded)?;
+            let (_, omitted) = lus_core::index_unify::traces_at(cx, depth, &stated, &[])?;
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee: proof,
                 type_con: Some(eq),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default: None,
-                on_a_binding: false,
                 place: None,
                 of: Some(of),
                 respects: None,
@@ -10368,7 +10392,13 @@ impl<'r> Decide<'_, 'r> {
             let hypotheses =
                 cx.store_mut()
                     .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+            let (traces, omitted) =
+                lus_core::index_unify::traces_at(cx, under, &built.ty, &[*one])?;
             let branches = cx.store_mut().add_branches(&[BranchData {
+                trace: traces
+                    .first()
+                    .copied()
+                    .unwrap_or(lus_term::term::Range::empty()),
                 ctor: Some(*one),
                 names,
                 hypotheses,
@@ -10380,13 +10410,13 @@ impl<'r> Decide<'_, 'r> {
             };
             let scrutinee = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee,
                 type_con: Some(decl.type_con),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default,
-                on_a_binding: false,
                 place: None,
                 of: None,
                 respects: None,
@@ -10660,13 +10690,13 @@ fn no_branch<'r>(
         _ => None,
     };
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: empty,
         motive_name: NO_NAME,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
@@ -11029,7 +11059,13 @@ impl<'r> OpenTag<'r> {
         let refl_hypothesis =
             cx.store_mut()
                 .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+        let (traces, refl_omitted) =
+            lus_core::index_unify::traces_at(cx, body_depth, &said, &[refl])?;
         let refl_branch = cx.store_mut().add_branches(&[BranchData {
+            trace: traces
+                .first()
+                .copied()
+                .unwrap_or(lus_term::term::Range::empty()),
             ctor: Some(refl),
             names: none,
             hypotheses: refl_hypothesis,
@@ -11039,13 +11075,13 @@ impl<'r> OpenTag<'r> {
         let of = quote(cx, body_depth, &said, QuoteMode::Folded)?;
         let equation_var = variable(cx, body_depth, field);
         let taken = cx.store_mut().add_match(MatchData {
+            omitted: refl_omitted,
             scrutinee: equation_var,
             type_con: Some(eq),
             motive_name: NO_NAME,
             motive,
             branches: refl_branch,
             default: None,
-            on_a_binding: false,
             place: None,
             of: Some(of),
             respects: None,
@@ -11087,12 +11123,14 @@ impl<'r> OpenTag<'r> {
         let no_hypothesis = taken_as(cx, no)?;
         let branches = cx.store_mut().add_branches(&[
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(yes),
                 names: one,
                 hypotheses: yes_hypothesis,
                 body: taken,
             },
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(no),
                 names: one,
                 hypotheses: no_hypothesis,
@@ -11101,13 +11139,13 @@ impl<'r> OpenTag<'r> {
         ]);
         let motive = quote(cx, Lvl(depth.0.saturating_add(1)), &goal, QuoteMode::Folded)?;
         let decided = cx.store_mut().add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee: decision,
             type_con: Some(decision_type),
             motive_name: NO_NAME,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
@@ -11156,6 +11194,27 @@ fn lemma_binder<'r>(
 /// list of bytes: `.Initialized(number(t))` with `t` a variable. `None` for
 /// any other content, and where the list is not written out that far.
 fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<Lvl>, CoreError> {
+    Ok(match tag_number(cx, bytes, byte)? {
+        Some(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() => Some(level),
+        _ => None,
+    })
+}
+
+/// The closed number of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = k))` with `k` a literal.
+fn tag_digit<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<u64>, CoreError> {
+    Ok(tag_number(cx, bytes, byte)?
+        .and_then(|number| number.as_integer())
+        .map(|(_, number)| number))
+}
+
+/// The number `t` of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = t))`, in weak head normal form.
+fn tag_number<'r>(
+    cx: &Cx<'r>,
+    bytes: &Value<'r>,
+    byte: u64,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(prepend), Some(initialized), Some(number)) = (
         builtins.ctor(Known::PreludeListPrepend),
@@ -11198,10 +11257,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
     if head != number {
         return Ok(None);
     }
-    Ok(match force_at_with(cx, *t, 0, Unfolding::Yes)? {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
-        _ => None,
-    })
+    Ok(Some(force_at_with(cx, *t, 0, Unfolding::Yes)?))
 }
 
 /// A value under `depth` binders with the variable at `level` given the

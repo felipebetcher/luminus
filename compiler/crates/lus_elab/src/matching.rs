@@ -20,8 +20,6 @@
 //! the scrutinee being a path: the value is taken apart at the mark of the
 //! path, and a catch-all names the same value and does not compute it again.
 
-use std::collections::VecDeque;
-
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::eval::{Unfolding, eval, force, force_at_with, see_through_local};
@@ -41,7 +39,7 @@ use lus_term::ids::{
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
 use lus_term::term::{
-    Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
+    Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Step, Term, Written,
 };
 
 use crate::closest::closest;
@@ -188,23 +186,15 @@ fn in_place<'r>(
     let Some(cell) = crate::memory::pointee(ctx, ty)? else {
         return Ok(None);
     };
-    // A variant, or a record: a `type` whose constructors refine no index.
+    // A `type` with constructors, indexed or not: the branches are those
+    // whose indices may unify with the cell's type, as for a value (`lang.md`
+    // 2.6).
     let fits = match ctx.force(&cell)? {
-        Value::TypeCon(type_con, ..) => {
-            let ctors = ctx
-                .cx()
-                .signature()
-                .type_con(type_con)
-                .map(|decl| decl.ctors.clone())
-                .unwrap_or_default();
-            !ctors.is_empty()
-                && ctors.iter().all(|ctor| {
-                    ctx.cx()
-                        .signature()
-                        .ctor(*ctor)
-                        .is_some_and(|decl| decl.own_result_indices.is_empty())
-                })
-        }
+        Value::TypeCon(type_con, ..) => ctx
+            .cx()
+            .signature()
+            .type_con(type_con)
+            .is_some_and(|decl| !decl.ctors.is_empty()),
         _ => false,
     };
     if !fits {
@@ -1299,12 +1289,27 @@ fn close_binding<'r>(
 
 /// What one constructor of the matched type turned out to be.
 enum Fit {
-    /// Index unification says it fits, or stops at an equation no rule
-    /// settles; either way it needs a branch (`lang.md` 2.6).
+    /// No equation of its indices clashes; it needs a branch, whether every
+    /// equation was settled or some are left (`lang.md` 2.6).
     Yes,
     /// It cannot fit. The two texts are the indices that clash, written out
-    /// while the constructor's fields were still in scope.
-    No(String, String),
+    /// while the constructor's fields were still in scope, and the trace
+    /// that ends in the clash, which the `match` keeps for the kernel.
+    No(String, String, Vec<Step>),
+}
+
+/// The run of a `match`'s omitted constructors: `Step::Omits` and the trace
+/// of each constructor that cannot fit, in declaration order (`lang.md`
+/// 2.6).
+fn omitted_run<'r>(ctx: &mut Ctx<'_, 'r>, ctors: &[CtorId], fits: &[Fit]) -> TermRange<Step> {
+    let mut run = Vec::new();
+    for (ctor, fit) in ctors.iter().zip(fits) {
+        if let Fit::No(_, _, trace) = fit {
+            run.push(Step::Omits(*ctor));
+            run.extend_from_slice(trace);
+        }
+    }
+    ctx.cx_mut().store_mut().add_steps(&run)
 }
 
 /// Which branch, if any, has taken a constructor.
@@ -1365,7 +1370,7 @@ fn inductive<'r>(
                 if let Some(covered) = covered_by(&taken, position) {
                     return Err(unreachable(ctx, cases, case.pat, covered));
                 }
-                if let Some(Fit::No(left, right)) = fits.get(position) {
+                if let Some(Fit::No(left, right, _)) = fits.get(position) {
                     let (left, right) = (left.clone(), right.clone());
                     return Err(ruled_out(ctx, case.pat, left, right));
                 }
@@ -1510,6 +1515,7 @@ fn inductive<'r>(
         None if fieldless => Some(ctx.quote(&shape.subject.ty)?),
         None => None,
     };
+    let omitted = omitted_run(ctx, &ctors, &fits);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1517,7 +1523,7 @@ fn inductive<'r>(
         motive: shape.motive_term,
         branches: range,
         default: default_body,
-        on_a_binding: shape.named.is_some(),
+        omitted,
         place,
         of,
         respects,
@@ -1772,29 +1778,69 @@ fn probe<'r>(
         // The two values mention the fields, which go out of scope below, so
         // they are written out here.
         Ok(match answer {
-            Answer::Yes => Probed::Yes,
-            Answer::No(left, right) => Probed::No(written(ctx, &left)?.0, written(ctx, &right)?.0),
-            Answer::Open(left, right, _) => {
-                let (left, one) = written(ctx, &left)?;
-                let (right, other) = written(ctx, &right)?;
-                Probed::Open(left, right, one.or(other))
+            // The constructor's side first, as the error shows them.
+            Answer::No(left, right, trace) => {
+                Probed::No(written(ctx, &right)?.0, written(ctx, &left)?.0, trace)
+            }
+            Answer::Yes { stuck: false, .. } => Probed::Yes,
+            Answer::Yes { .. } => {
+                // An equation left open that names an unknown is the unknown's
+                // to settle, not the constructor's.
+                let mut found = Probed::Yes;
+                for open in left_open(ctx, ctor, params, &fields, indices, origin)? {
+                    let (left, one) = written(ctx, &open.left)?;
+                    let (right, other) = written(ctx, &open.right)?;
+                    if let Some(meta) = one.or(other) {
+                        found = Probed::Open(left, right, meta);
+                        break;
+                    }
+                }
+                found
             }
         })
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
     match made? {
-        Probed::Yes => Ok(Fit::Yes),
-        Probed::No(left, right) => Ok(Fit::No(left, right)),
-        // What the checker cannot decide is the unknown, not the constructor.
-        Probed::Open(left, right, Some(meta)) => {
-            Err(cannot_infer_index(ctx, meta, left, right, origin))
-        }
         // An equation no rule settles leaves the constructor in: its branch
         // is required, and the equation is what the branch knows
         // (`lang.md` 2.6).
-        Probed::Open(_, _, None) => Ok(Fit::Yes),
+        Probed::Yes => Ok(Fit::Yes),
+        Probed::No(left, right, trace) => Ok(Fit::No(left, right, trace)),
+        // What the checker cannot decide is the unknown, not the constructor.
+        Probed::Open(left, right, meta) => Err(cannot_infer_index(ctx, meta, left, right, origin)),
     }
+}
+
+/// Every equation index unification leaves open for `ctor`, typed or not,
+/// for the probe to look for an unknown in. It unifies again, the
+/// definitions popped at once: only a constructor that leaves one asks.
+fn left_open<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ctor: CtorId,
+    params: Params<'_, 'r>,
+    fields: &[Value<'r>],
+    indices: &[Value<'r>],
+    origin: Origin,
+) -> Elab<'r, Vec<Equation<'r>>> {
+    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let equations = lus_core::index_unify::ctor_equations(
+        ctx.cx(),
+        (decl.type_con, params.levels),
+        (params.values, indices),
+        ctor,
+        fields,
+        0,
+    )?;
+    let defs = ctx.cx().def_count();
+    let answer = unify_in(ctx, origin, &equations);
+    ctx.cx_mut().truncate_defs(defs);
+    Ok(match answer? {
+        Indices::Yes { open, .. } => open.into_iter().map(|open| open.equation).collect(),
+        Indices::No { .. } => Vec::new(),
+    })
 }
 
 /// Whether a constructor fits the indices of a type, as rule 5 of
@@ -1823,11 +1869,11 @@ pub(crate) fn fits<'r>(
 enum Probed {
     /// The constructor fits and needs a branch.
     Yes,
-    /// It cannot fit: the two indices that clash.
-    No(String, String),
-    /// No rule settles it: the two sides of the equation, and the unsolved
-    /// unknown one of them mentions, when there is one.
-    Open(String, String, Option<MetaId>),
+    /// It cannot fit: the two indices that clash, and the trace.
+    No(String, String, Vec<Step>),
+    /// No rule settles an equation that names an unknown: its two sides,
+    /// and the unknown.
+    Open(String, String, MetaId),
 }
 
 /// A value as an error shows it, and the first unsolved unknown it mentions.
@@ -1878,43 +1924,49 @@ fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
 
 /// What index unification answered for a branch.
 enum Answer<'r> {
-    /// Every equation held, and what it solved is in force.
-    Yes,
-    /// Two indices clash.
-    No(Value<'r>, Value<'r>),
-    /// An equation no rule settles, as the unifier held it (the constructor's
-    /// side first), and then the equations the branch keeps as hypotheses:
-    /// that one and every one after it, up to the first whose two sides have
-    /// two types (`lang.md` 2.6). What the equations before it solved is in
-    /// force; these are not.
-    Open(Value<'r>, Value<'r>, Vec<OpenEquation<'r>>),
+    /// No equation clashes, and what it solved is in force.
+    Yes {
+        /// The steps, which the branch keeps for the kernel.
+        trace: Vec<Step>,
+        /// Whether an equation is left that no rule fits: the scrutinee is
+        /// then not refined to the constructor (`lang.md` 2.6).
+        stuck: bool,
+        /// The equations left whose two sides have one type, which the
+        /// branch keeps as hypotheses, in the order of their numbers.
+        open: Vec<OpenEquation<'r>>,
+    },
+    /// Two indices clash, or a variable stands under constructors in the
+    /// other side; the trace ends there.
+    No(Value<'r>, Value<'r>, Vec<Step>),
 }
 
-/// One equation of indices, as a branch whose unification stopped keeps it:
-/// `Equal(ty, scrutinee, ctor)`. Each side has its own type, read where its
-/// telescope puts it: once an equation stays open, a later one whose type
-/// mentions it can have two sides of two types (`lang.md` 2.6).
+/// One equation of indices that a branch keeps as a hypothesis:
+/// `Equal(ty, scrutinee, ctor)`.
 #[derive(Clone)]
 struct OpenEquation<'r> {
     /// The side of the scrutinee's type.
     scrutinee: Value<'r>,
-    /// The type of that side.
-    scrutinee_ty: Value<'r>,
+    /// The type of the two sides.
+    ty: Value<'r>,
     /// The side of the constructor's result type.
     ctor: Value<'r>,
-    /// The type of that side.
-    ctor_ty: Value<'r>,
+}
+
+impl<'r> OpenEquation<'r> {
+    /// The hypothesis the equation is.
+    fn owed(self) -> Owed<'r> {
+        Owed {
+            ty: self.ty,
+            left: self.scrutinee,
+            written: None,
+            right: self.ctor,
+        }
+    }
 }
 
 /// Index unification between the constructor's result indices, under its
-/// fields, and the indices of the scrutinee's type.
-///
-/// The equations are taken one at a time, left to right, so that the ones
-/// before an open equation stay solved (`lang.md` 2.6). Two applications of
-/// one constructor are split here into the equations of their fields, so
-/// that an open field leaves the fields before it solved and the ones after
-/// it kept, as the rule of 2.6 reads them. Every definition made here is the
-/// caller's to pop.
+/// fields, and the indices of the scrutinee's type (`lang.md` 2.6). Every
+/// definition made here is the caller's to pop.
 fn index_answer<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ctor: CtorId,
@@ -1926,231 +1978,31 @@ fn index_answer<'r>(
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(owner) = ctx.cx().signature().type_con(decl.type_con) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let written = ctx.cx().store().terms(decl.own_result_indices).to_vec();
-    let Some(index_binders) = ctx
-        .cx()
-        .store()
-        .telescope(owner.own_indices)
-        .map(<[Binder]>::to_vec)
-    else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    if written.len() != indices.len() || index_binders.len() != indices.len() {
-        return Err(ElabError::Core(CoreError::Malformed));
-    }
-    let env = params.env.extend(ctx.cx().region(), fields.iter().cloned());
-    let mut scrutinee_env = params.env;
-    let mut ctor_env = scrutinee_env;
-    let mut queue: VecDeque<OpenEquation> = VecDeque::new();
-    for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
-        // The type of an index is read at the indices before it, where the
-        // telescope of the type former puts it: the scrutinee's side at the
-        // scrutinee's indices, the constructor's side at its own.
-        let ctor = ctx.eval_in(&env, *term)?;
-        let scrutinee_ty = ctx.eval_in(&scrutinee_env, binder.ty)?;
-        let ctor_ty = ctx.eval_in(&ctor_env, binder.ty)?;
-        scrutinee_env = scrutinee_env.push(ctx.cx().region(), *index);
-        ctor_env = ctor_env.push(ctx.cx().region(), ctor);
-        queue.push_back(OpenEquation {
-            scrutinee: *index,
-            scrutinee_ty,
-            ctor,
-            ctor_ty,
-        });
-    }
-    let mut steps: u32 = 0;
-    while let Some(equation) = queue.pop_front() {
-        steps = steps.saturating_add(1);
-        if steps >= MAX_DEPTH {
-            return Err(ElabError::Core(CoreError::TooDeep));
-        }
-        if let Some(pairs) = same_constructor(ctx, &equation)? {
-            for pair in pairs.into_iter().rev() {
-                queue.push_front(pair);
-            }
-            continue;
-        }
-        let pair = Equation {
-            left: equation.ctor,
-            right: equation.scrutinee,
-            ty: Some(equation.scrutinee_ty),
-        };
-        match unify_in(ctx, origin, &[pair])? {
-            Indices::Yes(_) => {}
-            Indices::No { left, right } => return Ok(Answer::No(left, right)),
-            Indices::Open { left, right } => {
-                let mut kept = Vec::with_capacity(queue.len().saturating_add(1));
-                for one in std::iter::once(equation).chain(queue) {
-                    // A hypothesis equates two values of one type: the first
-                    // equation whose sides have two types ends the list, with
-                    // every one after it (`lang.md` 2.6).
-                    if !same_type(ctx, origin, &one)? {
-                        break;
-                    }
-                    kept.push(one);
-                }
-                return Ok(Answer::Open(left, right, kept));
-            }
-        }
-    }
-    Ok(Answer::Yes)
-}
-
-/// The equations of the fields when both sides of `equation` are one
-/// constructor applied to all its fields, or two tuples of one length, each
-/// side typed by its own telescope; a closed number counts as `successor` against
-/// that constructor (`lang.md` 2.6). The kernel splits the same pairs, so the
-/// equations a stuck branch keeps are the ones it reads. `None` for anything
-/// else, which the unifier then reads whole.
-fn same_constructor<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    equation: &OpenEquation<'r>,
-) -> Elab<'r, Option<Vec<OpenEquation<'r>>>> {
-    let scrutinee = ctx.force(&equation.scrutinee)?;
-    let other = ctx.force(&equation.ctor)?;
-    let builtins = *ctx.cx().signature().builtins();
-    match (&scrutinee, &other) {
-        (Value::Ctor(one, mine, mine_at), Value::Ctor(two, theirs, their_at)) if one == two => {
-            let Some(decl) = ctx.cx().signature().ctor(*one) else {
-                return Ok(None);
-            };
-            let Some(owner) = ctx.cx().signature().type_con(decl.type_con) else {
-                return Ok(None);
-            };
-            let params = ctx.cx().store().telescope_len(owner.own_params) as usize;
-            let Some(binders) = ctx
-                .cx()
-                .store()
-                .telescope(decl.own_fields)
-                .map(<[Binder]>::to_vec)
-            else {
-                return Ok(None);
-            };
-            let whole = params.saturating_add(binders.len());
-            if mine.len() != whole || theirs.len() != whole {
-                return Ok(None);
-            }
-            // Each side's fields are typed by its own parameters and its own
-            // fields before them.
-            let mut left_env = lus_core::eval::former_env(ctx.cx(), decl.type_con, *mine_at)
-                .extend(ctx.cx().region(), mine.iter().take(params).cloned());
-            let mut right_env = lus_core::eval::former_env(ctx.cx(), decl.type_con, *their_at)
-                .extend(ctx.cx().region(), theirs.iter().take(params).cloned());
-            let mut pairs = Vec::with_capacity(binders.len());
-            let fields = mine.iter().skip(params).zip(theirs.iter().skip(params));
-            for (binder, (left, right)) in binders.iter().zip(fields) {
-                let scrutinee_ty = ctx.eval_in(&left_env, binder.ty)?;
-                let ctor_ty = ctx.eval_in(&right_env, binder.ty)?;
-                left_env = left_env.push(ctx.cx().region(), *left);
-                right_env = right_env.push(ctx.cx().region(), *right);
-                pairs.push(OpenEquation {
-                    scrutinee: *left,
-                    scrutinee_ty,
-                    ctor: *right,
-                    ctor_ty,
-                });
-            }
-            Ok(Some(pairs))
-        }
-        // Two tuples of one length give an equation for each pair of fields,
-        // as two applications of one constructor do.
-        (Value::Tuple(_, mine), Value::Tuple(_, theirs)) if mine.len() == theirs.len() => {
-            let left_ty = ctx.force(&equation.scrutinee_ty)?;
-            let right_ty = ctx.force(&equation.ctor_ty)?;
-            let (Value::TupleTy(left_closure, _), Value::TupleTy(right_closure, _)) =
-                (&left_ty, &right_ty)
-            else {
-                return Ok(None);
-            };
-            let (Some(left_binders), Some(right_binders)) = (
-                ctx.cx().store().telescope(left_closure.telescope),
-                ctx.cx().store().telescope(right_closure.telescope),
-            ) else {
-                return Ok(None);
-            };
-            let left_binders = left_binders.to_vec();
-            let right_binders = right_binders.to_vec();
-            if left_binders.len() != mine.len() || right_binders.len() != theirs.len() {
-                return Ok(None);
-            }
-            let mut left_env = left_closure.env;
-            let mut right_env = right_closure.env;
-            let mut pairs = Vec::with_capacity(mine.len());
-            let binders = left_binders.iter().zip(&right_binders);
-            for ((left_binder, right_binder), (left, right)) in
-                binders.zip(mine.iter().zip(theirs.iter()))
-            {
-                let scrutinee_ty = ctx.eval_in(&left_env, left_binder.ty)?;
-                let ctor_ty = ctx.eval_in(&right_env, right_binder.ty)?;
-                left_env = left_env.push(ctx.cx().region(), *left);
-                right_env = right_env.push(ctx.cx().region(), *right);
-                pairs.push(OpenEquation {
-                    scrutinee: *left,
-                    scrutinee_ty,
-                    ctor: *right,
-                    ctor_ty,
-                });
-            }
-            Ok(Some(pairs))
-        }
-        (Value::Nat(number), Value::Ctor(id, args, ..))
-        | (Value::Ctor(id, args, ..), Value::Nat(number))
-            if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
-        {
-            let (Some(before), Some(nat), [inner]) = (
-                lus_core::nat::pred(number),
-                builtins.type_con(Known::PreludeNatural),
-                args.as_ref(),
-            ) else {
-                return Ok(None);
-            };
-            let before = Value::Nat(ctx.cx().region().nat(before));
-            let (left, right) = if matches!(scrutinee, Value::Nat(_)) {
-                (before, *inner)
-            } else {
-                (*inner, before)
-            };
-            let ty =
-                lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
-            Ok(Some(vec![OpenEquation {
-                scrutinee: left,
-                scrutinee_ty: ty,
-                ctor: right,
-                ctor_ty: ty,
-            }]))
-        }
-        _ => Ok(None),
-    }
-}
-
-/// Whether the two sides of an equation have one type, by conversion, with
-/// nothing unknown solved by the question. An answer the checker cannot give
-/// counts as no, which ends the hypotheses there.
-fn same_type<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    origin: Origin,
-    equation: &OpenEquation<'r>,
-) -> Elab<'r, bool> {
-    let at = ConvAt {
-        depth: ctx.depth(),
-        mode: ConvMode::Full,
-        origin,
-    };
-    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
-    let answer = convert_at(
-        ctx.cx_mut(),
-        &mut levels,
-        at,
-        &equation.scrutinee_ty,
-        &equation.ctor_ty,
-        &mut NoSolving,
+    let type_con = decl.type_con;
+    let equations = lus_core::index_unify::ctor_equations(
+        ctx.cx(),
+        (type_con, params.levels),
+        (params.values, indices),
+        ctor,
+        fields,
         0,
-    );
-    *ctx.levels_mut() = levels;
-    Ok(answer.is_ok_and(|conv| conv.is_equal()))
+    )?;
+    Ok(match unify_in(ctx, origin, &equations)? {
+        Indices::Yes { trace, open, .. } => Answer::Yes {
+            trace,
+            stuck: !open.is_empty(),
+            open: open
+                .into_iter()
+                .filter(|open| open.one_type)
+                .map(|open| OpenEquation {
+                    scrutinee: open.equation.left,
+                    ty: open.equation.types.map_or(open.equation.left, |(ty, _)| ty),
+                    ctor: open.equation.right,
+                })
+                .collect(),
+        },
+        Indices::No { left, right, trace } => Answer::No(left, right, trace),
+    })
 }
 
 /// The parameters of the type a `match` takes apart, and the environment
@@ -2256,8 +2108,12 @@ fn branch<'r>(
         whole.extend(params.values.iter().cloned());
         whole.extend(opened.values.iter().cloned());
         let applied = Value::Ctor(ctor, ctx.cx().region().run(whole), params.levels);
-        let (known, owed, refined) = match answer {
-            Answer::Yes => {
+        let (known, owed, refined, trace) = match answer {
+            Answer::Yes {
+                trace,
+                stuck: false,
+                ..
+            } => {
                 let computed = fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
                 let refines = refines_the_name(ctx, shape);
                 let known = define_scrutinee(ctx, shape, applied)?;
@@ -2267,7 +2123,7 @@ fn branch<'r>(
                     written: Some((shape.scrutinee, shape.depth_match)),
                     right: applied,
                 };
-                (known, vec![owed], refines || computed)
+                (known, vec![owed], refines || computed, trace)
             }
             // The probe asked the same question, and its answer was that the
             // constructor fits.
@@ -2276,17 +2132,9 @@ fn branch<'r>(
             // scrutinee to its constructor, and its hypotheses are the
             // equations left open, not `Equal(e, .C(fields))`, which would equate
             // values of two different types (`lang.md` 2.6).
-            Answer::Open(_, _, kept) => {
-                let owed = kept
-                    .into_iter()
-                    .map(|equation| Owed {
-                        ty: equation.scrutinee_ty,
-                        left: equation.scrutinee,
-                        written: None,
-                        right: equation.ctor,
-                    })
-                    .collect();
-                (shape.inner_value, owed, false)
+            Answer::Yes { trace, open, .. } => {
+                let owed = open.into_iter().map(OpenEquation::owed).collect();
+                (shape.inner_value, owed, false, trace)
             }
         };
         let expected = shape.expected(ctx, &known)?;
@@ -2298,18 +2146,20 @@ fn branch<'r>(
                 })
             })
         })?;
-        Ok((opened.names, hypotheses, body))
+        Ok((opened.names, hypotheses, body, trace))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
-    let (names, hypotheses, body) = made?;
+    let (names, hypotheses, body, trace) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
     let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+    let trace = ctx.cx_mut().store_mut().add_steps(&trace);
     Ok(BranchData {
         ctor: Some(ctor),
         names,
         hypotheses,
         body,
+        trace,
     })
 }
 
@@ -2422,56 +2272,58 @@ pub(crate) fn open_token<'r>(
         whole.extend(values.iter().cloned());
         let applied = Value::Ctor(ctor, ctx.cx().region().run(whole), mention);
         let mut refined = false;
-        let owed = match answer {
-            Answer::Yes => {
+        let (owed, trace) = match answer {
+            Answer::Yes {
+                trace,
+                stuck: false,
+                ..
+            } => {
                 if let Some(level) = learns
                     && ctx.cx().def(level).is_none()
                 {
                     ctx.cx_mut().push_def(level, applied);
                     refined = true;
                 }
-                vec![Owed {
+                let owed = vec![Owed {
                     ty: *ty,
                     left: value,
                     written: Some((scrutinee, depth)),
                     right: applied,
-                }]
+                }];
+                (owed, trace)
             }
             // The search opens a token only where this constructor fits.
             Answer::No(..) => return Err(ElabError::Core(CoreError::Malformed)),
-            Answer::Open(_, _, kept) => kept
-                .into_iter()
-                .map(|equation| Owed {
-                    ty: equation.scrutinee_ty,
-                    left: equation.scrutinee,
-                    written: None,
-                    right: equation.ctor,
-                })
-                .collect(),
+            Answer::Yes { trace, open, .. } => {
+                (open.into_iter().map(OpenEquation::owed).collect(), trace)
+            }
         };
         let hypotheses = hypotheses_at(ctx, &owed, loc, refined)?;
         let body = body(ctx)?;
-        Ok((names, hypotheses, body))
+        Ok((names, hypotheses, body, trace))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
-    let (names, hypotheses, body) = made?;
+    let (names, hypotheses, body, trace) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
     let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+    let trace = ctx.cx_mut().store_mut().add_steps(&trace);
     let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+        trace,
         ctor: Some(ctor),
         names,
         hypotheses,
         body,
     }]);
+    let omitted = omitted_beside(ctx, ty, &[ctor], at)?;
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted,
         scrutinee,
         type_con: Some(type_con),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
@@ -2486,8 +2338,43 @@ pub(crate) struct CheckerBranch<T> {
     pub names: Vec<Name>,
     /// The hypotheses of the branch (`lang.md` 2.6).
     pub hypotheses: Vec<Binder>,
+    /// The steps of its index unification, for the kernel.
+    pub trace: Vec<Step>,
     /// What `inside` made under them.
     pub made: T,
+}
+
+/// The run of omitted constructors of a `match` the checker writes on a
+/// value of type `ty`, whose branches are `taken`: the trace of each other
+/// constructor whose indices clash (`lang.md` 2.6). A constructor that fits
+/// and has no branch is the writer's to cover, and the kernel refuses the
+/// `match` without it.
+pub(crate) fn omitted_beside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    taken: &[CtorId],
+    origin: Origin,
+) -> Elab<'r, TermRange<Step>> {
+    let Value::TypeCon(type_con, applied, mention) = ctx.force(ty)? else {
+        return Ok(TermRange::empty());
+    };
+    let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let arity = ctx.cx().store().telescope_len(decl.own_params) as usize;
+    let (Some(given), Some(indices)) = (applied.get(..arity), applied.get(arity..)) else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (given, indices) = (given.to_vec(), indices.to_vec());
+    let params = Params::of(ctx, (type_con, mention), &given);
+    let mut run = Vec::new();
+    for ctor in decl.ctors.iter().filter(|ctor| !taken.contains(ctor)) {
+        if let Fit::No(_, _, trace) = probe(ctx, *ctor, params, &indices, origin)? {
+            run.push(Step::Omits(*ctor));
+            run.extend(trace);
+        }
+    }
+    Ok(ctx.cx_mut().store_mut().add_steps(&run))
 }
 
 /// Runs `inside` in the branch of `ctor` of a `match` the checker writes
@@ -2574,35 +2461,35 @@ pub(crate) fn checker_branch_of<'r, T>(
         whole.extend(values.iter().cloned());
         let applied = Value::Ctor(ctor, ctx.cx().region().run(whole), mention);
         let mut refined = false;
-        let owed = match answer {
-            Answer::Yes => {
+        let (owed, trace) = match answer {
+            Answer::Yes {
+                trace,
+                stuck: false,
+                ..
+            } => {
                 if ctx.cx().def(level).is_none() {
                     ctx.cx_mut().push_def(level, applied);
                     refined = true;
                 }
-                vec![Owed {
+                let owed = vec![Owed {
                     ty,
                     left: *value,
                     written: Some((scrutinee, depth)),
                     right: applied,
-                }]
+                }];
+                (owed, trace)
             }
             Answer::No(..) => return Ok(None),
-            Answer::Open(_, _, kept) => kept
-                .into_iter()
-                .map(|equation| Owed {
-                    ty: equation.scrutinee_ty,
-                    left: equation.scrutinee,
-                    written: None,
-                    right: equation.ctor,
-                })
-                .collect(),
+            Answer::Yes { trace, open, .. } => {
+                (open.into_iter().map(OpenEquation::owed).collect(), trace)
+            }
         };
         let hypotheses = hypotheses_at(ctx, &owed, loc, refined)?;
         let made = inside(ctx)?;
         Ok(Some(CheckerBranch {
             names,
             hypotheses,
+            trace,
             made,
         }))
     })(ctx);
@@ -2913,6 +2800,19 @@ fn define_scrutinee<'r>(
     };
     if ctx.cx().def(level).is_none() {
         ctx.cx_mut().push_def(level, applied);
+        // The binding with no name of any other expression is refined as a
+        // name is (`lang.md` 2.6): its value, stuck, is the constructor
+        // wherever it stands in the branch, and a hole reads the binding as
+        // that value, with the hypothesis that says which constructor it is.
+        if shape.learns.is_none()
+            && shape.bound == Some(level)
+            && let stuck @ Value::Rigid(..) = ctx.force(&shape.value)?
+            && !matches!(&stuck, Value::Rigid(Head::Var(found), spine)
+                if *found == level && spine.is_empty())
+        {
+            ctx.cx_mut().bind_innermost(stuck);
+            return Ok(applied);
+        }
     }
     Ok(Value::var(level))
 }
@@ -2948,7 +2848,7 @@ fn stated_in_branch<'r>(
         crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
     let args = match crate::memory::arguments_of(ctx, &ty, access, 4)? {
         Some(args) => Some(args),
-        None => crate::memory::arguments_of(ctx, &ty, shell, 5)?,
+        None => crate::memory::arguments_of(ctx, &ty, shell, crate::memory::SHELL_ARITY)?,
     };
     let Some(args) = args else {
         return body(ctx);
@@ -2956,7 +2856,8 @@ fn stated_in_branch<'r>(
     let [cell, _, content, _, ..] = args.as_slice() else {
         return body(ctx);
     };
-    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
+    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, (content, None), 0)?
+    {
         return body(ctx);
     }
     let to =
@@ -4037,13 +3938,13 @@ fn tuple<'r>(
     };
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee: shape.scrutinee,
         type_con: None,
         motive_name: shape.motive_name,
         motive: shape.motive_term,
         branches: range,
         default,
-        on_a_binding: shape.named.is_some(),
         place: None,
         of: None,
         respects: None,
@@ -4110,6 +4011,7 @@ fn tuple_branch<'r>(
     let names = ctx.cx_mut().store_mut().add_names(&names);
     let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
     Ok(BranchData {
+        trace: lus_term::term::Range::empty(),
         ctor: None,
         names,
         hypotheses,
