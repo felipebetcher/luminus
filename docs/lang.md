@@ -2025,8 +2025,12 @@ Erased unknowns get one more step: two applications of the same defined
 function that do not reduce are unified argument by argument, so
 `append(left, right)` against `append(take(n, items), rest)` gives both
 lists. The step may choose one solution among several; the solution is
-checked like any term. It is taken last and in one way, so that two
-checkers agree. When nothing else can move, the checker takes the first
+checked like any term. It is taken in one way, so that two checkers agree.
+Where such an equation would wait, it is tried at once: when every pair of
+arguments is equal, solving what it meets, the equation holds by those
+solutions, so `?k <= ?k` against `a <= a` gives `?k` as `a` before a later
+argument can fix `?k` another way. Where a pair is not equal, nothing it
+solved is kept, the equation waits, and the step is taken last. When nothing else can move, the checker takes the first
 waiting equation, in the order of the source, whose two sides are stuck
 calls of the same defined function, that mentions an unknown, and whose
 unknowns are all erased. It replaces it by one equation for each pair of

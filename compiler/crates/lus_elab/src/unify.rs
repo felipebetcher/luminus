@@ -576,8 +576,7 @@ impl<'r> Unifier<'r> {
             }
             Conv::Stuck(_) => {
                 equation.read = Some(Read::end(cx, levels));
-                self.made = Some(equation.mark);
-                self.postponed.push(equation);
+                return self.wait(cx, levels, equation, solved);
             }
             Conv::Different {
                 left,
@@ -595,8 +594,7 @@ impl<'r> Unifier<'r> {
                 let read = Read::end(cx, levels);
                 if waits? {
                     equation.read = Some(read);
-                    self.made = Some(equation.mark);
-                    self.postponed.push(equation);
+                    return self.wait(cx, levels, equation, solved);
                 } else {
                     return Err(UnifyError::Mismatch(equation.mismatch(Some(found))));
                 }
@@ -608,6 +606,86 @@ impl<'r> Unifier<'r> {
             self.round(cx, levels)?;
         }
         Ok(())
+    }
+
+    /// Keeps an equation that waits. One between two stuck calls of one
+    /// function whose unknowns are all erased first compares the two calls
+    /// argument by argument, first-order (`lang.md` 2.3): where every pair of
+    /// arguments is equal, solving what it meets, the equation holds by
+    /// those solutions, before anything later fixes an unknown of it
+    /// another way. Where a pair is not, every solution the attempt made is
+    /// taken back and the equation waits as it is.
+    fn wait(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        equation: Postponed<'r>,
+        solved: bool,
+    ) -> Result<(), UnifyError<'r>> {
+        if let Some(parts) = pinned_parts(cx, &equation)?
+            && self.first_order(cx, levels, &equation, &parts)?
+        {
+            self.made = None;
+            return Ok(self.round(cx, levels)?);
+        }
+        self.made = Some(equation.mark);
+        self.postponed.push(equation);
+        if solved {
+            self.round(cx, levels)?;
+        }
+        Ok(())
+    }
+
+    /// Whether each pair of `parts` converts, the solutions found kept. Where
+    /// one does not, nothing the attempt solved or joined is kept.
+    fn first_order(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        equation: &Postponed<'r>,
+        parts: &[(Value<'r>, Value<'r>)],
+    ) -> Result<bool, UnifyError<'r>> {
+        let metas = cx.metas_mut().mark();
+        let graph = levels.mark();
+        let mut owed = Vec::new();
+        let mut holds = true;
+        for (left, right) in parts {
+            let part = Postponed {
+                mark: equation.mark,
+                held: equation.held,
+                cumulative: false,
+                at: equation.at.clone(),
+                left: *left,
+                right: *right,
+                types: Rc::clone(&equation.types),
+                defs: equation.defs.clone(),
+                metas: Vec::new(),
+                read: None,
+            };
+            let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
+            Read::begin(cx);
+            let answer = part.convert(cx, levels, &mut solver);
+            let _ = Read::end(cx, levels);
+            match answer {
+                Ok(Conv::Equal) => owed.extend(solver.owed),
+                Ok(_) => {
+                    holds = false;
+                    break;
+                }
+                Err(error) => {
+                    cx.metas_mut().rewind(metas);
+                    levels.rewind(graph);
+                    return Err(error.into());
+                }
+            }
+        }
+        if !holds {
+            cx.metas_mut().rewind(metas);
+            levels.rewind(graph);
+            return Ok(false);
+        }
+        owe_levels(cx, levels, &owed)?;
+        Ok(true)
     }
 
     /// Solves an unknown that stands in its own scope with a term written
