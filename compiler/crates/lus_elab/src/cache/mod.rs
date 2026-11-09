@@ -17,6 +17,7 @@
 //! tokens of the statement.
 
 mod key;
+pub(crate) mod known;
 mod slots;
 pub(crate) mod values;
 pub(crate) mod verdict;
@@ -2172,6 +2173,8 @@ struct Timing {
     statements_taken: std::time::Duration,
     /// The other statements, from begin to end.
     statements_elaborated: std::time::Duration,
+    /// Giving blocks their identities.
+    identified: std::time::Duration,
 }
 
 /// What the run knows of the statements it went through, for the entries.
@@ -2295,6 +2298,8 @@ pub(crate) struct State {
     ended: bool,
     /// The identities the kernel reads, and the verdicts kept by them.
     verdicts: verdict::Verdicts,
+    /// The identities a block's elaboration reads of the blocks before it.
+    elab: known::Known,
 }
 
 impl State {
@@ -2349,6 +2354,7 @@ impl State {
             made: Default::default(),
             ended: Default::default(),
             verdicts: Default::default(),
+            elab: Default::default(),
         }))
     }
 
@@ -2932,6 +2938,27 @@ pub(crate) fn end_statement(
     });
     if stops {
         record_stops(ctx);
+    }
+    block_ends(ctx);
+}
+
+/// Gives the things a block made the identity a later block's elaboration
+/// reads (`known`): a block ends with each top-level statement, and a
+/// global declared ahead waits for the statement that gives its body.
+///
+/// # Cost
+///
+/// Two walks of what the block made.
+pub(crate) fn block_ends(ctx: &mut Ctx<'_, '_>) {
+    let Some(mut elab) = ctx.cache_mut().map(|state| std::mem::take(&mut state.elab)) else {
+        return;
+    };
+    let clock = std::time::Instant::now();
+    let globals = ctx.cx().signature().global_count();
+    elab.identify(ctx, None, globals);
+    if let Some(state) = ctx.cache_mut() {
+        state.elab = elab;
+        state.timing.identified += clock.elapsed();
     }
 }
 
@@ -5634,7 +5661,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken ({} statements whole, {} by the records of modules, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
+        "lus: cache: {} bodies taken ({} statements whole, {} by the records of modules, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {} things identified in {:?}",
         state.taken,
         state.taken_whole,
         state.by_record,
@@ -5648,7 +5675,17 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         state.timing.taken,
         state.timing.written,
         state.timing.statements_taken,
-        state.timing.statements_elaborated
+        state.timing.statements_elaborated,
+        (0..run.ctx().cx().signature().global_count())
+            .filter(|at| {
+                state
+                    .elab
+                    .things
+                    .of(lus_term::identity::Thing::Global(GlobalId::new(*at)))
+                    .is_some()
+            })
+            .count(),
+        state.timing.identified
     );
 }
 

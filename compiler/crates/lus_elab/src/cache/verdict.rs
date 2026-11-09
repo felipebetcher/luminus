@@ -19,7 +19,7 @@
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
-use lus_term::identity::{self, Block, Identities, Thing};
+use lus_term::identity::Thing;
 use lus_term::ids::{
     CtorId, DecidedId, FixId, GlobalId, IdMap, LetId, LevelId, MatchId, Name, Relocate,
     TelescopeId, TermId, TypeConId,
@@ -27,41 +27,20 @@ use lus_term::ids::{
 use lus_term::read_set::{self, Read};
 use lus_term::store::portable::{Export, Outside};
 
+use super::known::{Known, Node, equations, lowest_identity, name_text, names};
 use crate::ctx::Ctx;
-use crate::session::ModuleId;
-
-/// A global or a type former, as the components of identities number them.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-enum Node {
-    Global(u32),
-    Former(u32),
-}
 
 /// What the run knows of the identities the kernel reads, and of the
 /// verdicts it was offered and found.
 #[derive(Default)]
 pub(crate) struct Verdicts {
-    /// The identity of each global, type former and constructor identified.
-    kernel: Identities,
-    /// The identity of each level of the context of an identified block,
-    /// and the level of each such identity.
-    levels: IdMap<LevelId, Hash>,
-    #[allow(clippy::disallowed_types)]
-    level_of: std::collections::HashMap<Hash, LevelId>,
-    /// The globals and type formers below these counts were hashed, with an
-    /// identity or with none.
-    done: (u32, u32),
+    /// The identities the kernel reads.
+    kernel: Known,
     /// The key of the verdict of each global sent to the kernel.
     keys: IdMap<GlobalId, Hash>,
     /// Under `verify`: what a verdict found under each key holds, to compare
     /// with what the run keeps.
     would: Vec<(Hash, Vec<u8>)>,
-    /// Under `verify`: the globals and type formers each one names, to tell
-    /// a read of the kernel the key does not hold.
-    names: IdMap<Node, Vec<Node>>,
-    /// The levels each node not hashed yet names, in the order its terms
-    /// first name them.
-    node_levels: IdMap<Node, Vec<LevelId>>,
     /// How many verdicts were offered and kept, and the time spent on
     /// identities, for `LUS_CACHE_SAY`.
     offered: u32,
@@ -93,404 +72,7 @@ const FORMER: u8 = 1;
 const CTOR: u8 = 2;
 const LEVEL: u8 = 3;
 
-/// The text of a name of the run.
-fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
-    ctx.text_of(name)
-}
-
-/// The name of a module, by its number in the run.
-fn module_name(ctx: &Ctx<'_, '_>, module: u32) -> Option<String> {
-    Some(ctx.session().name_of(ModuleId::new(module)).to_string())
-}
-
-/// The decided holes the table of the library holds by their ids, each with
-/// its place in the table.
-fn equations(ctx: &Ctx<'_, '_>) -> Vec<DecidedId> {
-    super::equations(ctx)
-        .into_iter()
-        .filter_map(|(_, found)| found)
-        .collect()
-}
-
-/// The identity of a decided hole of the table of the library: its place.
-fn equation_identity(at: usize) -> Hash {
-    Hasher::new("luminus verdict equation")
-        .u64(at as u64)
-        .finish_hash()
-}
-
-/// The identity of the lowest level.
-fn lowest_identity() -> Hash {
-    Hasher::new("luminus verdict lowest level").finish_hash()
-}
-
 impl Verdicts {
-    /// Gives an identity to every global below `globals` and every type
-    /// former of the signature not hashed yet, component by component.
-    /// What names a thing with no identity gets none either.
-    ///
-    /// # Cost
-    ///
-    /// Two walks of the nodes the new globals and formers reach: one for
-    /// what each names, one for the hashes.
-    fn identify(&mut self, ctx: &Ctx<'_, '_>, info: &CheckInfo, globals: u32, verify: bool) {
-        let paused = read_set::pause();
-        self.identify_unnoted(ctx, info, globals, verify);
-        read_set::resume(paused);
-    }
-
-    fn identify_unnoted(
-        &mut self,
-        ctx: &Ctx<'_, '_>,
-        info: &CheckInfo,
-        globals: u32,
-        verify: bool,
-    ) {
-        let store = ctx.cx().store();
-        let signature = ctx.cx().signature();
-        let formers = signature.type_con_count();
-        let (from_global, from_former) = self.done;
-        if globals <= from_global && formers <= from_former {
-            return;
-        }
-        let mut nodes: Vec<Node> = (from_global..globals).map(Node::Global).collect();
-        nodes.extend((from_former..formers).map(Node::Former));
-        let place: IdMap<Node, usize> = nodes
-            .iter()
-            .enumerate()
-            .map(|(at, node)| (*node, at))
-            .collect();
-        let text = |name: Name| name_text(ctx, name);
-        let table = equations(ctx);
-        let identified = |id: DecidedId| table.contains(&id);
-        // What each new node names among the new nodes.
-        let mut edges: Vec<Vec<usize>> = Vec::with_capacity(nodes.len());
-        for node in &nodes {
-            let mut export = Export::new(store, &text, &identified).without_hashes();
-            let mut extra = Vec::new();
-            match *node {
-                Node::Global(at) => {
-                    let id = GlobalId::new(at);
-                    if let Some(decl) = signature.global(id) {
-                        let _ = export.term(decl.ty);
-                        if let Some(body) = decl.body_unnoted() {
-                            let _ = export.term(body);
-                        }
-                    }
-                }
-                Node::Former(at) => {
-                    let id = TypeConId::new(at);
-                    if let Some(decl) = signature.type_con(id) {
-                        let _ = export.telescope(decl.own_params);
-                        let _ = export.telescope(decl.own_indices);
-                        for ctor in &decl.ctors {
-                            if let Some(ctor) = signature.ctor(*ctor) {
-                                let _ = export.telescope(ctor.own_fields);
-                                let _ = export.list(ctor.own_result_indices);
-                            }
-                        }
-                    }
-                    if let Some(global) = signature.former_global(id) {
-                        extra.push(Node::Global(global.index()));
-                    }
-                }
-            }
-            let mut named: Vec<Node> = extra;
-            let mut levels = Vec::new();
-            for outside in export.outside_list() {
-                match *outside {
-                    Outside::Level(id) => levels.push(id),
-                    Outside::Global(id) => named.push(Node::Global(id.index())),
-                    Outside::TypeCon(id) => named.push(Node::Former(id.index())),
-                    Outside::Ctor(id) => {
-                        if let Some(ctor) = signature.ctor(id) {
-                            named.push(Node::Former(ctor.type_con.index()));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            named.sort_unstable();
-            named.dedup();
-            self.node_levels.insert(*node, levels);
-            if verify {
-                self.names.insert(*node, named.clone());
-            }
-            edges.push(
-                named
-                    .iter()
-                    .filter_map(|named| place.get(named).copied())
-                    .collect(),
-            );
-        }
-        for component in components(&edges) {
-            self.identify_component(ctx, info, &nodes, &component, &table);
-        }
-        self.node_levels.clear();
-        self.done = (globals.max(from_global), formers.max(from_former));
-    }
-
-    /// Hashes one component, whose members are the places `component` of
-    /// `nodes`.
-    fn identify_component(
-        &mut self,
-        ctx: &Ctx<'_, '_>,
-        info: &CheckInfo,
-        nodes: &[Node],
-        component: &[usize],
-        table: &[DecidedId],
-    ) {
-        let store = ctx.cx().store();
-        let signature = ctx.cx().signature();
-        let mut globals = Vec::new();
-        let mut formers = Vec::new();
-        for &at in component {
-            match nodes.get(at) {
-                Some(Node::Global(id)) => globals.push(GlobalId::new(*id)),
-                Some(Node::Former(id)) => formers.push(TypeConId::new(*id)),
-                None => {}
-            }
-        }
-        globals.sort_unstable();
-        formers.sort_unstable();
-        let qualified = |module: Option<u32>, name: Name| {
-            let module = module
-                .and_then(|module| module_name(ctx, module))
-                .unwrap_or_default();
-            format!("{module}.{}", name_text(ctx, name))
-        };
-        let global_names: Vec<String> = globals
-            .iter()
-            .map(|id| {
-                let module = signature.marks_of(*id).and_then(|marks| marks.module);
-                let name = signature.global(*id).map_or(Name(0), |decl| decl.name);
-                qualified(module, name)
-            })
-            .collect();
-        let former_names: Vec<String> = formers
-            .iter()
-            .map(|id| {
-                let module = signature
-                    .former_global(*id)
-                    .and_then(|global| signature.marks_of(global))
-                    .and_then(|marks| marks.module);
-                let name = signature.type_con(*id).map_or(Name(0), |decl| decl.name);
-                qualified(module, name)
-            })
-            .collect();
-        // The levels of the contexts of the members, each once, in order;
-        // then each other level the members name that no block before holds
-        // and that is not the lowest, by where it is first named: a level of
-        // a former, an end of an edge of a context, a level of a term. The
-        // levels design leaves none of these (`lang.md` 1.4).
-        let lowest = ctx.levels().lowest();
-        let mut levels: Vec<LevelId> = Vec::new();
-        let contexts: Vec<&lus_term::level::LevelContext> = globals
-            .iter()
-            .filter_map(|id| signature.level_context(*id))
-            .chain(
-                formers
-                    .iter()
-                    .filter_map(|id| signature.former_context(*id)),
-            )
-            .collect();
-        let add = |level: LevelId, levels: &mut Vec<LevelId>| {
-            if Some(level) != lowest
-                && !self.levels.contains_key(&level)
-                && !levels.contains(&level)
-            {
-                levels.push(level);
-            }
-        };
-        for context in &contexts {
-            for level in context.levels.iter().chain(&context.inner) {
-                add(*level, &mut levels);
-            }
-        }
-        for id in &formers {
-            if let Some(decl) = signature.type_con(*id) {
-                add(decl.own_level, &mut levels);
-            }
-        }
-        for context in &contexts {
-            let ends = context
-                .edges
-                .iter()
-                .chain(&context.within)
-                .flat_map(|(from, to, _)| [*from, *to])
-                .chain(context.mark)
-                .chain(
-                    context
-                        .aliases
-                        .iter()
-                        .flat_map(|(path, inner)| path.iter().copied().chain([*inner])),
-                );
-            for level in ends {
-                add(level, &mut levels);
-            }
-        }
-        for &at in component {
-            let Some(named) = nodes.get(at).and_then(|node| self.node_levels.get(node)) else {
-                continue;
-            };
-            for level in named {
-                add(*level, &mut levels);
-            }
-        }
-        let known_levels = &self.levels;
-        let level = |id: LevelId| {
-            if Some(id) == lowest {
-                return Some(lowest_identity());
-            }
-            known_levels.get(&id).copied()
-        };
-        let text = |name: Name| name_text(ctx, name);
-        let module = |at: u32| module_name(ctx, at);
-        let identified = |id: DecidedId| table.contains(&id);
-        let decided = |id: DecidedId| {
-            table
-                .iter()
-                .position(|found| *found == id)
-                .map(equation_identity)
-        };
-        let derived = |_: GlobalId| None;
-        let block = Block {
-            globals: &globals,
-            global_names: &global_names,
-            type_cons: &formers,
-            type_con_names: &former_names,
-            levels: &levels,
-            name_text: &text,
-            module_name: &module,
-            level: &level,
-            identified: &identified,
-            decided: &decided,
-            derived: &derived,
-            info: Some(info),
-        };
-        let Ok(Some(found)) = identity::block(store, signature, &block, &self.kernel) else {
-            if ctx.cache().is_some_and(|state| state.cache.debug) {
-                let why = self.why_unidentified(ctx, &globals, &formers, &levels, table);
-                eprintln!("cache: no identity for {}: {why}", names(ctx, &globals));
-            }
-            return;
-        };
-        for (id, hash) in globals.iter().zip(&found.globals) {
-            self.kernel.set(Thing::Global(*id), *hash);
-        }
-        for (id, hash) in formers.iter().zip(&found.type_cons) {
-            self.kernel.set(Thing::TypeCon(*id), *hash);
-        }
-        for (id, hash) in &found.ctors {
-            self.kernel.set(Thing::Ctor(*id), *hash);
-        }
-        for (at, id) in levels.iter().enumerate() {
-            let hash = Hasher::new("luminus verdict level")
-                .hash(&found.block)
-                .u64(at as u64)
-                .finish_hash();
-            if !self.levels.contains_key(id) && !self.level_of.contains_key(&hash) {
-                self.levels.insert(*id, hash);
-                self.level_of.insert(hash, *id);
-            }
-        }
-    }
-
-    /// What a component with no identity names that has none, to say.
-    fn why_unidentified(
-        &self,
-        ctx: &Ctx<'_, '_>,
-        globals: &[GlobalId],
-        formers: &[TypeConId],
-        levels: &[LevelId],
-        table: &[DecidedId],
-    ) -> String {
-        let store = ctx.cx().store();
-        let signature = ctx.cx().signature();
-        let text = |name: Name| name_text(ctx, name);
-        let identified = |id: DecidedId| table.contains(&id);
-        let mut export = Export::new(store, &text, &identified).without_hashes();
-        for id in globals {
-            if let Some(decl) = signature.global(*id) {
-                let _ = export.term(decl.ty);
-                if let Some(body) = decl.body_unnoted() {
-                    let _ = export.term(body);
-                }
-            }
-        }
-        for id in formers {
-            if let Some(decl) = signature.type_con(*id) {
-                let _ = export.telescope(decl.own_params);
-                let _ = export.telescope(decl.own_indices);
-            }
-        }
-        let lowest = ctx.levels().lowest();
-        let mut missing = Vec::new();
-        for outside in export.outside_list() {
-            let lacks = match *outside {
-                Outside::Global(id) => {
-                    !globals.contains(&id) && self.kernel.of(Thing::Global(id)).is_none()
-                }
-                Outside::TypeCon(id) => {
-                    !formers.contains(&id) && self.kernel.of(Thing::TypeCon(id)).is_none()
-                }
-                Outside::Ctor(id) => {
-                    self.kernel.of(Thing::Ctor(id)).is_none()
-                        && signature
-                            .ctor(id)
-                            .is_none_or(|ctor| !formers.contains(&ctor.type_con))
-                }
-                Outside::Level(id) => {
-                    !levels.contains(&id) && Some(id) != lowest && !self.levels.contains_key(&id)
-                }
-                Outside::Decided(_) | Outside::Name(_) => false,
-            };
-            if lacks {
-                missing.push(format!("{outside:?}"));
-            }
-        }
-        let contexts = globals
-            .iter()
-            .filter_map(|id| signature.level_context(*id))
-            .chain(
-                formers
-                    .iter()
-                    .filter_map(|id| signature.former_context(*id)),
-            );
-        for context in contexts {
-            let named = context
-                .edges
-                .iter()
-                .chain(&context.within)
-                .flat_map(|(from, to, _)| [*from, *to])
-                .chain(
-                    context
-                        .aliases
-                        .iter()
-                        .flat_map(|(path, inner)| path.iter().copied().chain([*inner])),
-                );
-            for id in named {
-                if !levels.contains(&id) && Some(id) != lowest && !self.levels.contains_key(&id) {
-                    missing.push(format!("context level {id:?}"));
-                }
-            }
-        }
-        for id in formers {
-            if let Some(global) = signature.former_global(*id)
-                && !globals.contains(&global)
-                && self.kernel.of(Thing::Global(global)).is_none()
-            {
-                missing.push(format!("the global {global:?} of the former {id:?}"));
-            }
-        }
-        if missing.is_empty() {
-            "a set of the table of identities failed".to_owned()
-        } else {
-            missing.truncate(6);
-            missing.join(", ")
-        }
-    }
-
     /// The hash of the tables of the signature as the kernel reads them now:
     /// the names of the table of builtins, the equations, the first thread
     /// and the some-type, the cells of static memory, the devices and
@@ -507,7 +89,7 @@ impl Verdicts {
         let store = ctx.cx().store();
         let signature = ctx.cx().signature();
         let builtins = signature.builtins();
-        let global = |id: GlobalId| self.kernel.of(Thing::Global(id));
+        let global = |id: GlobalId| self.kernel.things.of(Thing::Global(id));
         let mut hasher = Hasher::new("luminus verdict tables");
         for known in lus_term::library::Known::ALL {
             match builtins.found_unnoted(*known) {
@@ -518,10 +100,12 @@ impl Verdicts {
                     hasher.u8(1).hash(&global(id)?);
                 }
                 Some(lus_term::library::Found::Type(id)) => {
-                    hasher.u8(2).hash(&self.kernel.of(Thing::TypeCon(id))?);
+                    hasher
+                        .u8(2)
+                        .hash(&self.kernel.things.of(Thing::TypeCon(id))?);
                 }
                 Some(lus_term::library::Found::Ctor(id)) => {
-                    hasher.u8(3).hash(&self.kernel.of(Thing::Ctor(id))?);
+                    hasher.u8(3).hash(&self.kernel.things.of(Thing::Ctor(id))?);
                 }
             }
         }
@@ -529,14 +113,14 @@ impl Verdicts {
         let text = |name: Name| name_text(ctx, name);
         let identified = |_: DecidedId| false;
         let identify = |outside: Outside| match outside {
-            Outside::Global(id) => self.kernel.of(Thing::Global(id)),
-            Outside::TypeCon(id) => self.kernel.of(Thing::TypeCon(id)),
-            Outside::Ctor(id) => self.kernel.of(Thing::Ctor(id)),
+            Outside::Global(id) => self.kernel.things.of(Thing::Global(id)),
+            Outside::TypeCon(id) => self.kernel.things.of(Thing::TypeCon(id)),
+            Outside::Ctor(id) => self.kernel.things.of(Thing::Ctor(id)),
             Outside::Level(id) => {
                 if Some(id) == ctx.levels().lowest() {
                     Some(lowest_identity())
                 } else {
-                    self.levels.get(&id).copied()
+                    self.kernel.levels.get(&id).copied()
                 }
             }
             Outside::Decided(_) | Outside::Name(_) => None,
@@ -576,68 +160,6 @@ impl Verdicts {
     }
 }
 
-/// The strongly connected components of the graph `edges`, each a list of
-/// places, those a component names before it: Tarjan's algorithm, with an
-/// explicit stack.
-///
-/// # Cost
-///
-/// Linear in the nodes and the edges.
-fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    const NONE: usize = usize::MAX;
-    let count = edges.len();
-    let mut index = vec![NONE; count];
-    let mut low = vec![0usize; count];
-    let mut on_stack = vec![false; count];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut found: Vec<Vec<usize>> = Vec::new();
-    let mut next = 0usize;
-    for root in 0..count {
-        if index[root] != NONE {
-            continue;
-        }
-        // Each frame: a node and the place of its next edge.
-        let mut frames: Vec<(usize, usize)> = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (node, ref mut at)) = frames.last_mut() {
-            if let Some(&child) = edges[node].get(*at) {
-                *at += 1;
-                if index[child] == NONE {
-                    index[child] = next;
-                    low[child] = next;
-                    next += 1;
-                    stack.push(child);
-                    on_stack[child] = true;
-                    frames.push((child, 0));
-                } else if on_stack[child] {
-                    low[node] = low[node].min(index[child]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                found.push(component);
-            }
-        }
-    }
-    found
-}
-
 /// The key of the verdict of a global of identity `identity` under tables
 /// of hash `tables`.
 fn key(tables: &Hash, identity: &Hash) -> Hash {
@@ -669,19 +191,19 @@ impl IntoThings<'_> {
 
 impl Relocate for IntoThings<'_> {
     fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-        let identity = self.verdicts.kernel.of(Thing::Global(id));
+        let identity = self.verdicts.kernel.things.of(Thing::Global(id));
         self.place(GLOBAL, id.index(), identity).map(GlobalId::new)
     }
     fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-        let identity = self.verdicts.kernel.of(Thing::TypeCon(id));
+        let identity = self.verdicts.kernel.things.of(Thing::TypeCon(id));
         self.place(FORMER, id.index(), identity).map(TypeConId::new)
     }
     fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-        let identity = self.verdicts.kernel.of(Thing::Ctor(id));
+        let identity = self.verdicts.kernel.things.of(Thing::Ctor(id));
         self.place(CTOR, id.index(), identity).map(CtorId::new)
     }
     fn level(&mut self, id: LevelId) -> Option<LevelId> {
-        let identity = self.verdicts.levels.get(&id).copied();
+        let identity = self.verdicts.kernel.levels.get(&id).copied();
         self.place(LEVEL, id.index(), identity).map(LevelId::new)
     }
     fn term(&mut self, _: TermId) -> Option<TermId> {
@@ -749,15 +271,20 @@ impl Relocate for IntoRun {
 
 impl Verdicts {
     /// How many globals have an identity.
-    fn kernel_count(&self) -> usize {
-        (0..self.done.0)
-            .filter(|at| self.kernel.of(Thing::Global(GlobalId::new(*at))).is_some())
+    fn kernel_count(&self, globals: u32) -> usize {
+        (0..globals)
+            .filter(|at| {
+                self.kernel
+                    .things
+                    .of(Thing::Global(GlobalId::new(*at)))
+                    .is_some()
+            })
             .count()
     }
 
     /// The thing of this run a kept verdict names by `kind` and `identity`.
     fn thing(&self, kind: u8, identity: &Hash) -> Option<u32> {
-        match (kind, self.kernel.find(identity)?) {
+        match (kind, self.kernel.things.find(identity)?) {
             (GLOBAL, Thing::Global(id)) => Some(id.index()),
             (FORMER, Thing::TypeCon(id)) => Some(id.index()),
             (CTOR, Thing::Ctor(id)) => Some(id.index()),
@@ -767,7 +294,7 @@ impl Verdicts {
 
     fn thing_or_level(&self, kind: u8, identity: &Hash) -> Option<u32> {
         if kind == LEVEL {
-            return self.level_of.get(identity).map(|id| id.index());
+            return self.kernel.level_of.get(identity).map(|id| id.index());
         }
         self.thing(kind, identity)
     }
@@ -797,13 +324,16 @@ pub(crate) fn offers(
         None => return Vec::new(),
     };
     let clock = std::time::Instant::now();
-    verdicts.identify(ctx, info, end, verify);
+    if verify && verdicts.kernel.names.is_none() {
+        verdicts.kernel = std::mem::take(&mut verdicts.kernel).keeping_names();
+    }
+    verdicts.kernel.identify(ctx, Some(info), end);
     let tables = verdicts.tables(ctx);
     verdicts.identifying += clock.elapsed();
     let mut asked: Vec<(GlobalId, Hash)> = Vec::new();
     if let Some(tables) = tables {
         for id in globals {
-            if let Some(identity) = verdicts.kernel.of(Thing::Global(*id)) {
+            if let Some(identity) = verdicts.kernel.things.of(Thing::Global(*id)) {
                 let key = key(&tables, &identity);
                 verdicts.keys.insert(*id, key);
                 asked.push((*id, key));
@@ -891,7 +421,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
         let members: Option<Vec<Hash>> = verdict
             .globals
             .iter()
-            .map(|id| verdicts.kernel.of(Thing::Global(*id)))
+            .map(|id| verdicts.kernel.things.of(Thing::Global(*id)))
             .collect();
         let (Some(keys), Some(members)) = (keys, members) else {
             continue;
@@ -941,6 +471,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
     // The verdicts are the last the run keeps: they are written before the
     // process can end.
     cache.store.flush();
+    let globals = ctx.cx().signature().global_count();
     if let Some(state) = ctx.cache_mut() {
         let verdicts = &mut state.verdicts;
         verdicts.kept += kept;
@@ -949,7 +480,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
                 "lus: cache: verdicts: {} offered, {} kept, {} globals identified in {:?}",
                 verdicts.offered,
                 verdicts.kept,
-                verdicts.kernel_count(),
+                verdicts.kernel_count(globals),
                 verdicts.identifying
             );
         }
@@ -1000,7 +531,12 @@ fn uncovered(
         if !reached.insert(node) {
             continue;
         }
-        if let Some(named) = verdicts.names.get(&node) {
+        if let Some(named) = verdicts
+            .kernel
+            .names
+            .as_ref()
+            .and_then(|names| names.get(&node))
+        {
             work.extend(named.iter().copied());
         }
     }
@@ -1011,39 +547,4 @@ fn uncovered(
         Read::TypeCon(id) => !reached.contains(&Node::Former(id.index())),
         _ => false,
     })
-}
-
-/// The names of `globals`, to say.
-fn names(ctx: &Ctx<'_, '_>, globals: &[GlobalId]) -> String {
-    let signature = ctx.cx().signature();
-    let paused = read_set::pause();
-    let found: Vec<String> = globals
-        .iter()
-        .map(|id| {
-            signature
-                .global(*id)
-                .map_or_else(|| format!("{id:?}"), |decl| ctx.text_of(decl.name))
-        })
-        .collect();
-    read_set::resume(paused);
-    found.join(", ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::components;
-
-    #[test]
-    fn components_come_after_what_they_name() {
-        // 0 -> 1 -> 2 -> 1, 3 alone, 4 -> 0.
-        let edges = vec![vec![1], vec![2], vec![1], vec![], vec![0]];
-        let found: Vec<Vec<usize>> = components(&edges)
-            .into_iter()
-            .map(|mut component| {
-                component.sort_unstable();
-                component
-            })
-            .collect();
-        assert_eq!(found, vec![vec![1, 2], vec![0], vec![3], vec![4]]);
-    }
 }
