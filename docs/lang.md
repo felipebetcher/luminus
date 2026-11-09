@@ -7138,12 +7138,21 @@ into its bytes, those `to_bytes` of `bytes.lus` gives of its value (section
 3.5), and the value is kept beside them while no byte is written. An
 address there is its eight pieces, `piece(at, k)`. A read through a view
 reads the bytes back: at the type of the place, the value they were made
-from; at a byte array, the bytes; at `Byte`, the byte; at an integer type,
-the number its bytes are, the lowest first, where each is a `number`. Any
-other read is stuck at `retype`, and so is a byte that is a piece where a
-number is asked. A write through a view puts the bytes of the value written
-in place of the first ones, and a write at the type of the place puts a
-value there again. `number(n)` of a literal is a value form there, and
+from while no byte was written; at a byte array, the bytes; and at any
+other type by its layout (section 5): an integer from its bytes, the lowest
+first, where each is a `number`; a `Byte`; an address from the eight pieces
+of one address, in order; an array element by element; a record field by
+field at its offsets, a field with no bytes as a name; and a type of
+several constructors by the number of its tag, or by its niche, where a
+number in the niche is the constructor it stands for and the pieces of an
+address are the one held. A field or an element of a view is the range of
+the bytes its layout gives, so `value_at(T = Halves, raw).low` reads the
+bytes of `low`. A step into bytes a write changed, other than a view, reads
+them back the same way first. A byte that holds nothing where one is read,
+and a piece where a number is read, are stuck there, and so is a function's
+code address or a type with no layout. A write through a view puts the bytes
+of the value written in place of those of the place it names, and a write
+at the type of the place puts a value there again. `number(n)` of a literal is a value form there, and
 `value(number(n))` is `n`. `freeze_bytes` gives the numbers of bytes that
 are numbers: a byte that nothing defined becomes some number the checker
 does not know, and the number of a piece is the number of an address, so

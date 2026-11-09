@@ -281,7 +281,8 @@ pub fn agrees<S: Terms>(
     form: TermId,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    let Outcome::Value(value) = normalize(kernel, cx, term, ty)? else {
+    let outcome = normalize(kernel, cx, term, ty)?;
+    let Outcome::Value(value) = outcome else {
         return Ok(false);
     };
     let written = match eval::eval(kernel, cx.env(), form) {

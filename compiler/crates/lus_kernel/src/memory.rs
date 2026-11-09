@@ -38,9 +38,10 @@ pub(crate) enum Content {
     /// The fields of a record, the first one first: a value of it taken
     /// apart, or a record written field by field.
     Record(Head, Vec<Content>),
-    /// The bytes of the place, each a `Byte` or nothing, and the value of
-    /// the type of the place they were made from, while no byte was written.
-    Bytes(Vec<Content>, Option<Value>),
+    /// The bytes of the place, each a `Byte` or nothing, the value of the
+    /// type of the place they were made from, while no byte was written,
+    /// and that type.
+    Bytes(Vec<Content>, Option<Value>, Value),
 }
 
 /// What a record taken apart is a value of.
@@ -135,11 +136,11 @@ pub(crate) fn folded(path: &[Step]) -> Result<Vec<Step>, Fault> {
 fn part_of(content: &Content, step: Step, parts: &Parts) -> Result<Content, Fault> {
     match (content, step) {
         (_, Step::View(_)) => Ok(content.clone()),
-        (Content::Bytes(cells, _), Step::Index { index, .. }) => {
+        (Content::Bytes(cells, _, _), Step::Index { index, .. }) => {
             let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
             cells.get(at).cloned().ok_or(Fault::Wrong)
         }
-        (Content::Bytes(cells, _), Step::Range { from, count, .. }) => {
+        (Content::Bytes(cells, _, _), Step::Range { from, count, .. }) => {
             let range = span(from, count, cells.len())?;
             Ok(Content::Array(cells[range].to_vec()))
         }
@@ -247,7 +248,7 @@ fn part_in<'c>(
             cells.get_mut(at).ok_or(Fault::Wrong)
         }
         // A byte written: the bytes are no longer those of the value.
-        (Content::Bytes(cells, was), Step::Index { index, .. }) => {
+        (Content::Bytes(cells, was, _), Step::Index { index, .. }) => {
             *was = None;
             let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
             cells.get_mut(at).ok_or(Fault::Wrong)
@@ -265,7 +266,7 @@ impl Content {
         while let Some(content) = todo.pop() {
             match content {
                 Content::Empty | Content::Value(_) => total = total.saturating_add(1),
-                Content::Array(cells) | Content::Record(_, cells) | Content::Bytes(cells, _) => {
+                Content::Array(cells) | Content::Record(_, cells) | Content::Bytes(cells, _, _) => {
                     todo.extend(cells.iter());
                 }
             }
@@ -293,7 +294,7 @@ impl Content {
                 Content::Empty => {}
                 Content::Value(value) => out.push(value),
                 Content::Array(cells) => todo.extend(cells),
-                Content::Bytes(cells, was) => {
+                Content::Bytes(cells, was, _) => {
                     out.extend(was);
                     todo.extend(cells);
                 }
@@ -491,7 +492,7 @@ impl Memory {
                 let _ = part_in(place, index, parts, &mut grown)?;
                 let cells = match place {
                     Content::Array(cells) => cells,
-                    Content::Bytes(cells, was) => {
+                    Content::Bytes(cells, was, _) => {
                         *was = None;
                         cells
                     }

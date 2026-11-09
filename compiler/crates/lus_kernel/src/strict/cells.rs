@@ -8,7 +8,7 @@
 //! for each element, so a write at an index changes one of them. A record
 //! in a cell is taken apart into its fields where a field is written.
 
-use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
 use lus_term::library::Known;
 use lus_term::store::Terms;
 use lus_term::term::{Form, Range, Term};
@@ -400,7 +400,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let cells = match content {
             Content::Empty => return Ok(None),
             Content::Value(value) => return Ok(Some(value.clone())),
-            Content::Bytes(items, was) => return self.read_bytes((ty, ty), items, was.as_ref()),
+            Content::Bytes(items, was, _) => return self.read_bytes((ty, ty), items, was.as_ref()),
             Content::Array(cells) => cells,
             Content::Record(head, fields) => return self.load_record(ty, head, fields),
         };
@@ -683,12 +683,15 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         if let Some((len, index)) = index {
             path.push(Step::Index { index, len });
         }
+        if !self.settle_bytes(cell, &path)? {
+            return stuck(self);
+        }
         let Some((path, view)) = self.through_views(cell, &path, at)? else {
             return stuck(self);
         };
         self.tick()?;
-        if let Some((from, to)) = view {
-            return self.view_call(id, (cell, &path), (&from, &to), (args, shape), at);
+        if let Some((from, to, offset)) = view {
+            return self.view_call(id, (cell, &path), (&from, &to, offset), (args, shape), at);
         }
         let done = match shape.value {
             Some(value) => {
@@ -1007,9 +1010,30 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let ValueKind::TypeCon(id, args, ..) = ty.kind() else {
             return Ok(None);
         };
-        let content = match self.get_place(cell, path) {
+        // A record seen through a view is the value its bytes are read as.
+        if !self.settle_bytes(cell, path)? {
+            return Ok(None);
+        }
+        let Some((path, view)) = self.through_views(cell, path, at)? else {
+            return Ok(None);
+        };
+        let content = match self.get_place(cell, &path) {
             Ok(content) => content,
             Err(_) => return Ok(None),
+        };
+        let content = match (view, content) {
+            (None, content) => content,
+            (Some((from, to, offset)), Content::Bytes(items, was, _)) => {
+                let was = was.filter(|_| offset == 0);
+                let Some(tail) = items.get(offset..) else {
+                    return Ok(None);
+                };
+                match self.read_bytes((&from, &to), tail, was.as_ref())? {
+                    Some(value) => Content::Value(value),
+                    None => return Ok(None),
+                }
+            }
+            (Some(_), _) => return Ok(None),
         };
         let signature = self.kernel.signature;
         let store = self.kernel.store;
@@ -1019,7 +1043,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let count = store.telescope_len(decl.own_params) as usize;
         let kernel: &Kernel<'_, S> = self.kernel;
         let (ctor, params, held): (_, Vec<Value>, Vec<Option<Value>>) = match &content {
-            Content::Value(value) | Content::Bytes(_, Some(value)) => {
+            Content::Value(value) | Content::Bytes(_, Some(value), _) => {
                 match record_fields(kernel, value) {
                     Some((Head::Ctor(ctor, params), fields)) => {
                         (ctor, params, fields.into_iter().map(Some).collect())
@@ -1027,7 +1051,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                     _ => return Ok(None),
                 }
             }
-            Content::Bytes(_, None) => return Ok(None),
+            Content::Bytes(_, None, _) => return Ok(None),
             Content::Record(head, fields) => {
                 let (ctor, params) = match head {
                     Head::Ctor(ctor, params) => (*ctor, params.clone()),
@@ -1118,7 +1142,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             },
             _ => return Ok(None),
         };
-        let Some((cell, path)) = self.place_of(&place) else {
+        let Some((cell, path)) = self.place_of_value(&place, 0)? else {
             return Ok(None);
         };
         let Some(fields) = self.record_at(cell, &path, &record)? else {
@@ -1190,7 +1214,10 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             let Some(piece) = pieces.next() else {
                 return Err(self.malformed(at));
             };
-            if class == lus_term::ids::Class::Tracked {
+            // A token has no bytes, so a record seen through a view holds
+            // none to put back.
+            let viewed = path.iter().any(|step| matches!(step, Step::View(_)));
+            if class == lus_term::ids::Class::Tracked && !viewed {
                 let mut inside = path.clone();
                 inside.push(Step::Field(number));
                 if let Err(fault) = self.put_place(cell, &inside, Content::Value(piece.clone())) {
@@ -1268,7 +1295,12 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
 /// A path with its views taken, and the last view with its two types where
 /// a read or a write is at the type it sees.
-type Viewed = (Vec<Step>, Option<(Value, Value)>);
+type Viewed = (Vec<Step>, Option<View>);
+
+/// A read or a write at a type it sees of the bytes of a place: the type
+/// of the place, the type seen, and the offset in the bytes where the
+/// value seen starts.
+type View = (Value, Value, usize);
 
 impl<S: Terms> Machine<'_, '_, '_, S> {
     /// `retype(T, U, at, fits)` of a place of this memory: the address of
@@ -1292,6 +1324,57 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         };
         self.places.insert(symbol, (cell, path));
         Ok(Some(Next::Go(Control::Return(place))))
+    }
+
+    /// The place an address names where it is a value the run made, or a
+    /// term an erased position computed: `retype` of a place, the view of
+    /// it, and a field of one. `None` where it names no place of this
+    /// memory.
+    fn place_of_value(
+        &mut self,
+        value: &Value,
+        rec: u32,
+    ) -> Result<Option<(Lvl, Vec<Step>)>, Refusal> {
+        if let Some(found) = self.place_of(value) {
+            return Ok(Some(found));
+        }
+        if rec >= 64 {
+            return Ok(None);
+        }
+        let forced = apart(self.kernel, |kernel| eval::whnf(kernel, value))?;
+        if let Some(found) = self.place_of(&forced) {
+            return Ok(Some(found));
+        }
+        let retype = self.kernel.signature.builtins().global(Known::MemoryRetype);
+        match forced.kind() {
+            ValueKind::Global(id, spine, ..) if Some(*id) == retype => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(None);
+                };
+                let [from, to, inner, _] = args.as_slice() else {
+                    return Ok(None);
+                };
+                let Some((cell, mut path)) = self.place_of_value(inner, rec + 1)? else {
+                    return Ok(None);
+                };
+                let number = u32::try_from(self.views.len())
+                    .map_err(|_| self.kernel.refuse(self.at, Why::Limit))?;
+                self.views.push((from.clone(), to.clone()));
+                path.push(Step::View(number));
+                Ok(Some((cell, path)))
+            }
+            ValueKind::FieldAt(base, field) | ValueKind::ArmAt(base, _, field) => {
+                let Ok(field) = usize::try_from(*field) else {
+                    return Ok(None);
+                };
+                let Some((cell, mut path)) = self.place_of_value(base, rec + 1)? else {
+                    return Ok(None);
+                };
+                path.push(Step::Field(field));
+                Ok(Some((cell, path)))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The calls of `bytes.lus` and of `memory.lus` on bytes that have an
@@ -1366,6 +1449,9 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let Some((cell, path)) = self.place_of(&args[4]) else {
             return Ok(None);
         };
+        if !self.settle_bytes(cell, &path)? {
+            return stuck(self);
+        }
         let Some((path, view)) = self.through_views(cell, &path, at)? else {
             return stuck(self);
         };
@@ -1375,7 +1461,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             Err(fault) => return self.fault(fault, at).map(Some),
         };
         let cells = match (&content, view) {
-            (Content::Bytes(cells, _), _) => cells.clone(),
+            (Content::Bytes(cells, _, _), _) => cells.clone(),
             (Content::Array(cells), None) => cells.clone(),
             _ => return stuck(self),
         };
@@ -1445,12 +1531,19 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 return Ok(None);
             }
             if place.saturating_add(1) == path.len() {
-                return Ok(Some((out, Some((from, to)))));
+                return Ok(Some((out, Some((from, to, 0)))));
             }
-            // Inside a view, only the elements of a byte array are places.
-            if self.byte_element(&to)?.is_none() {
+            // The elements of a byte array are the bytes themselves.
+            if self.byte_element(&to)?.is_some() {
+                continue;
+            }
+            // A place inside the view is a range of the bytes, where the
+            // layout of the view puts it.
+            let rest = path.get(place.saturating_add(1)..).unwrap_or_default();
+            let Some((inner, offset)) = self.inside_view(&to, rest, at)? else {
                 return Ok(None);
-            }
+            };
+            return Ok(Some((out, Some((from, inner, offset)))));
         }
         Ok(Some((out, None)))
     }
@@ -1476,7 +1569,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 let Some(size) = self.size_of(ty)? else {
                     return Ok(false);
                 };
-                Content::Bytes(vec![Content::Empty; size], None)
+                Content::Bytes(vec![Content::Empty; size], None, ty.clone())
             }
             other => {
                 let Some(value) = self.load(ty, &other)? else {
@@ -1485,7 +1578,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 let Some(items) = self.bytes_of_value(ty, &value, at)? else {
                     return Ok(false);
                 };
-                Content::Bytes(items, Some(value))
+                Content::Bytes(items, Some(value), ty.clone())
             }
         };
         match self.put_place(cell, path, bytes) {
@@ -1506,14 +1599,16 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         &mut self,
         id: GlobalId,
         (cell, path): (Lvl, &[Step]),
-        (from, to): (&Value, &Value),
+        (from, to, offset): (&Value, &Value, usize),
         (args, shape): (&[Value], Shape),
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
         let stuck = |machine: &Self| Ok(Some(Next::Stuck(machine.waiting(id, args.to_vec()))));
-        let Ok(Content::Bytes(mut items, was)) = self.get_place(cell, path) else {
+        let Ok(Content::Bytes(mut items, was, of)) = self.get_place(cell, path) else {
             return stuck(self);
         };
+        // The value the bytes were made from is the one at offset 0 only.
+        let was = was.filter(|_| offset == 0);
         let done = match shape.value {
             Some(value) => {
                 let Some(value) = args.get(value) else {
@@ -1529,16 +1624,16 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                         None => return stuck(self),
                     },
                 };
-                if written.len() > items.len() {
+                if offset.saturating_add(written.len()) > items.len() {
                     return Err(self.malformed(at));
                 }
                 self.spend(written.len() as u64)?;
                 for (place, byte) in written.into_iter().enumerate() {
-                    if let Some(slot) = items.get_mut(place) {
+                    if let Some(slot) = items.get_mut(offset.saturating_add(place)) {
                         *slot = byte;
                     }
                 }
-                match self.put_place(cell, path, Content::Bytes(items, None)) {
+                match self.put_place(cell, path, Content::Bytes(items, None, of)) {
                     Ok(old) => {
                         let mut held = Vec::new();
                         old.values_into(&mut held);
@@ -1549,12 +1644,21 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 vec![self.token(at)?]
             }
             None => {
-                let Some(got) = self.read_bytes((from, to), &items, was.as_ref())? else {
+                let Some(tail) = items.get(offset..) else {
+                    return stuck(self);
+                };
+                let Some(got) = self.read_bytes((from, to), tail, was.as_ref())? else {
                     return stuck(self);
                 };
                 self.spend(1)?;
                 let access = if shape.moves {
-                    let emptied = Content::Bytes(vec![Content::Empty; items.len()], None);
+                    let Some(size) = self.size_of(to)? else {
+                        return stuck(self);
+                    };
+                    for slot in items.iter_mut().skip(offset).take(size) {
+                        *slot = Content::Empty;
+                    }
+                    let emptied = Content::Bytes(items, None, of);
                     if let Err(fault) = self.put_place(cell, path, emptied) {
                         return self.fault(fault, at).map(Some);
                     }
@@ -1623,7 +1727,11 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             crate::integers::closed_type(kernel, at)
         })?;
         let Some(integer) = integer else {
-            return Ok(None);
+            // Any other type is read by its layout (`lang.md` 5).
+            let Some(layout) = self.layout_of(at)? else {
+                return Ok(None);
+            };
+            return self.decode((at, &layout), items, 0, 0);
         };
         let Some(number) = self.kernel.signature.builtins().global(Known::BytesNumber) else {
             return Ok(None);
@@ -1681,6 +1789,11 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Ok(None);
         };
         let function = apart(self.kernel, |kernel| eval::eval(kernel, &Env::new(), body))?;
+        // `to_bytes` reads the value as an erased position does, an array
+        // as the contents of its cells (`lang.md` 2.10).
+        let Some(value) = self.erased_form(ty, value, 0)? else {
+            return Ok(None);
+        };
         let mut rest = apart(self.kernel, |kernel| {
             eval::apply(kernel, &function, few![ty.clone(), value.clone()], at)
         })?;
@@ -1800,5 +1913,719 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 matches!((left, right), (Some(a), Some(b)) if a == b)
             }
         })
+    }
+}
+
+/// The constructors of `Layout` of the prelude.
+const LAYOUTS: [Known; 12] = [
+    Known::PreludeLayoutScalar,
+    Known::PreludeLayoutArray,
+    Known::PreludeLayoutUnaligned,
+    Known::PreludeLayoutRecord,
+    Known::PreludeLayoutField,
+    Known::PreludeLayoutErased,
+    Known::PreludeLayoutEnd,
+    Known::PreludeLayoutTagged,
+    Known::PreludeLayoutUntagged,
+    Known::PreludeLayoutChoice,
+    Known::PreludeLayoutLast,
+    Known::PreludeLayoutNiche,
+];
+
+// ---- bytes read by a layout --------------------------------------------------
+
+/// How a record is built: its constructor, or none for a tuple, the
+/// parameters of its type, and the telescope of its fields.
+type RecordShape = (Option<CtorId>, Vec<Value>, Telescope);
+
+impl<S: Terms> Machine<'_, '_, '_, S> {
+    /// The bytes on the way to a place, before any view of it, that a write
+    /// changed and that are no byte array: a step into them reads them as a
+    /// value of their type first, the value they were made from or the one
+    /// their layout reads (`lang.md` 2.15). False where they read as none.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::open`, which reads such bytes back
+    /// before it steps into them.
+    fn settle_bytes(&mut self, cell: Lvl, path: &[Step]) -> Result<bool, Refusal> {
+        for place in 0..path.len() {
+            if matches!(path[place], Step::View(_)) {
+                return Ok(true);
+            }
+            let prefix = &path[..place];
+            let Ok(Content::Bytes(items, was, of)) = self.get_place(cell, prefix) else {
+                continue;
+            };
+            if self.byte_element(&of)?.is_some() {
+                continue;
+            }
+            let value = match was {
+                Some(value) => value,
+                None => {
+                    let Some(layout) = self.layout_of(&of)? else {
+                        return Ok(false);
+                    };
+                    match self.decode((&of, &layout), &items, 0, 0)? {
+                        Some(value) => value,
+                        None => return Ok(false),
+                    }
+                }
+            };
+            match self.put_place(cell, prefix, Content::Value(value)) {
+                Ok(old) => {
+                    let mut held = Vec::new();
+                    old.values_into(&mut held);
+                    discard(held);
+                }
+                Err(_) => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    /// `value: ty` as an erased position reads it: each array in it, at any
+    /// depth, the list of the contents of its cells. `None` where it is no
+    /// value of the type written out.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::erased_form`.
+    fn erased_form(
+        &mut self,
+        ty: &Value,
+        value: &Value,
+        rec: u32,
+    ) -> Result<Option<Value>, Refusal> {
+        if rec >= 256 {
+            return Ok(None);
+        }
+        let at = self.at;
+        let builtins = self.kernel.signature.builtins();
+        let (Some(content), Some(full)) = (
+            builtins.type_con(Known::PreludeContent),
+            builtins.ctor(Known::PreludeContentInitialized),
+        ) else {
+            return Ok(None);
+        };
+        let whole = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        match whole.kind() {
+            ValueKind::Array(elem, _) => {
+                let value = apart(self.kernel, |kernel| eval::whnf(kernel, value))?;
+                let Some(items) = list_items(self.kernel, &value) else {
+                    return Ok(None);
+                };
+                let mut cells = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(item) = self.erased_form(elem, &item, rec + 1)? else {
+                        return Ok(None);
+                    };
+                    cells.push(Value::new(ValueKind::ctor(full, few![elem.clone(), item])));
+                }
+                let cell = Value::new(ValueKind::type_con(content, few![elem.clone()]));
+                self.list(&cell, cells, at).map(Some)
+            }
+            ValueKind::TypeCon(..) | ValueKind::TupleTy(..) => {
+                let value = apart(self.kernel, |kernel| eval::whnf(kernel, value))?;
+                let (made, params, telescope, items) = match value.kind() {
+                    ValueKind::Ctor(ctor, args, ..) => {
+                        let Some((params, fields)) = eval::ctor_shape(self.kernel, *ctor) else {
+                            return Ok(None);
+                        };
+                        if args.len() != params + fields {
+                            return Ok(None);
+                        }
+                        let (head, rest) = args.split_at(params);
+                        let Some((_, _, telescope)) = self.constructor_shape(*ctor, head)? else {
+                            return Ok(None);
+                        };
+                        (Some(*ctor), head.to_vec(), telescope, rest.to_vec())
+                    }
+                    ValueKind::Tuple(fields) => {
+                        let ValueKind::TupleTy(telescope, _) = whole.kind() else {
+                            return Ok(None);
+                        };
+                        (None, Vec::new(), telescope.clone(), fields.to_vec())
+                    }
+                    _ => return Ok(Some(value)),
+                };
+                let list = eval::binders(self.kernel, &telescope, at)?;
+                let mut before: Vec<Value> = Vec::with_capacity(items.len());
+                let mut out = Vec::with_capacity(items.len());
+                for (binder, item) in list.iter().zip(&items) {
+                    let field_ty = apart(self.kernel, |kernel| {
+                        eval::binder_type(kernel, &telescope, binder, &before)
+                    })?;
+                    before.push(item.clone());
+                    let Some(item) = self.erased_form(&field_ty, item, rec + 1)? else {
+                        return Ok(None);
+                    };
+                    out.push(item);
+                }
+                Ok(Some(match made {
+                    Some(ctor) => {
+                        let mut all = params;
+                        all.extend(out);
+                        Value::new(ValueKind::ctor(ctor, all.into()))
+                    }
+                    None => Value::new(ValueKind::Tuple(out.into())),
+                }))
+            }
+            _ => Ok(Some(value.clone())),
+        }
+    }
+
+    /// The layout of a closed type, the value of `Layout` that `layout(T)`
+    /// computes to (`lang.md` 2.10, 5). `None` where it does not compute.
+    fn layout_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
+        let Some(layout) = self
+            .kernel
+            .signature
+            .builtins()
+            .global(Known::PreludeLayoutOf)
+        else {
+            return Ok(None);
+        };
+        let call = Value::new(ValueKind::Global(
+            layout,
+            few![Elim::App(few![ty.clone()])],
+            None,
+        ));
+        let found = apart(self.kernel, |kernel| eval::whnf(kernel, &call))?;
+        Ok(matches!(found.kind(), ValueKind::Ctor(..)).then_some(found))
+    }
+
+    /// Which constructor of `Layout` a layout is, and its arguments.
+    fn layout_parts(&mut self, layout: &Value) -> Result<Option<(Known, Vec<Value>)>, Refusal> {
+        let layout = apart(self.kernel, |kernel| eval::whnf(kernel, layout))?;
+        let ValueKind::Ctor(id, args, ..) = layout.kind() else {
+            return Ok(None);
+        };
+        let builtins = self.kernel.signature.builtins();
+        let known = LAYOUTS
+            .into_iter()
+            .find(|known| builtins.ctor(*known) == Some(*id));
+        Ok(known.map(|known| (known, args.to_vec())))
+    }
+
+    /// A closed number of a layout, as a count of bytes.
+    fn layout_number(&mut self, value: &Value) -> Result<Option<usize>, Refusal> {
+        let number = apart(self.kernel, |kernel| eval::closed_number(kernel, value))?;
+        Ok(number.and_then(|number| usize::try_from(number).ok()))
+    }
+
+    /// The size of a layout, `size_of` of the prelude.
+    fn layout_size(&mut self, layout: &Value, rec: u32) -> Result<Option<usize>, Refusal> {
+        if rec >= 256 {
+            return Ok(None);
+        }
+        let Some((known, args)) = self.layout_parts(layout)? else {
+            return Ok(None);
+        };
+        Ok(match (known, args.as_slice()) {
+            (Known::PreludeLayoutScalar | Known::PreludeLayoutRecord, [_, size, _])
+            | (Known::PreludeLayoutUntagged, [_, size, _]) => self.layout_number(size)?,
+            (Known::PreludeLayoutArray, [element, count]) => {
+                match (
+                    self.layout_size(element, rec + 1)?,
+                    self.layout_number(count)?,
+                ) {
+                    (Some(size), Some(count)) => Some(size.saturating_mul(count)),
+                    _ => None,
+                }
+            }
+            (Known::PreludeLayoutUnaligned, [inner]) => self.layout_size(inner, rec + 1)?,
+            (Known::PreludeLayoutTagged, [_, _, _, size, _]) => self.layout_number(size)?,
+            (Known::PreludeLayoutNiche, [_, _, _, _, _, size, _]) => self.layout_number(size)?,
+            _ => Some(0),
+        })
+    }
+
+    /// The link of a chain, of fields or of constructors, at `place`.
+    fn chain_at(&mut self, chain: &Value, place: usize) -> Result<Option<Value>, Refusal> {
+        let mut link = chain.clone();
+        for _ in 0..place {
+            let Some((known, args)) = self.layout_parts(&link)? else {
+                return Ok(None);
+            };
+            link = match (known, args.as_slice()) {
+                (Known::PreludeLayoutField, [_, _, rest])
+                | (Known::PreludeLayoutChoice, [_, rest])
+                | (Known::PreludeLayoutErased, [rest]) => rest.clone(),
+                _ => return Ok(None),
+            };
+        }
+        Ok(Some(link))
+    }
+
+    /// The constructor or the tuple a record type is built with, the
+    /// parameters of its type, and the telescope of its fields: a type of
+    /// one constructor, or a tuple type.
+    fn record_shape(&mut self, ty: &Value) -> Result<Option<RecordShape>, Refusal> {
+        let ty = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        Ok(match ty.kind() {
+            ValueKind::TupleTy(telescope, _) => Some((None, Vec::new(), telescope.clone())),
+            ValueKind::TypeCon(id, args, ..) => {
+                let Some(decl) = self.kernel.signature.type_con(*id) else {
+                    return Ok(None);
+                };
+                let count = self.kernel.store.telescope_len(decl.own_params) as usize;
+                let (&[only], Some(params)) = (decl.ctors.as_slice(), args.get(..count)) else {
+                    return Ok(None);
+                };
+                self.constructor_shape(only, params)?
+            }
+            _ => None,
+        })
+    }
+
+    /// The telescope of the fields of `ctor` at the parameters `params`.
+    fn constructor_shape(
+        &mut self,
+        ctor: CtorId,
+        params: &[Value],
+    ) -> Result<Option<RecordShape>, Refusal> {
+        let Some(fields) = self.kernel.signature.ctor(ctor).map(|data| data.own_fields) else {
+            return Ok(None);
+        };
+        let telescope = Telescope::of_term(Env::new().extend(params), fields);
+        Ok(Some((Some(ctor), params.to_vec(), telescope)))
+    }
+
+    /// The type a place inside a view of the type `view` is of, and its
+    /// offset in the bytes: a field of a record, an element or a range of
+    /// an array, each where the layout puts it (`lang.md` 2.15). `None` for
+    /// a field of a type of several constructors, and one with no bytes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::inside_view`.
+    fn inside_view(
+        &mut self,
+        view: &Value,
+        steps: &[Step],
+        at: Origin,
+    ) -> Result<Option<(Value, usize)>, Refusal> {
+        let mut ty = view.clone();
+        let mut offset = 0usize;
+        for step in steps {
+            match *step {
+                Step::View(number) => {
+                    let Some((_, other)) = self.views.get(number as usize).cloned() else {
+                        return Err(self.malformed(at));
+                    };
+                    if !self.same_type(&ty, &other, 0)? {
+                        ty = other;
+                    }
+                }
+                Step::Field(field) => {
+                    let Some(layout) = self.layout_of(&ty)? else {
+                        return Ok(None);
+                    };
+                    let Some((Known::PreludeLayoutRecord, args)) = self.layout_parts(&layout)?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(fields) = args.first().cloned() else {
+                        return Ok(None);
+                    };
+                    let Some(link) = self.chain_at(&fields, field)? else {
+                        return Ok(None);
+                    };
+                    let Some((Known::PreludeLayoutField, link_args)) = self.layout_parts(&link)?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(Some(place)) = link_args
+                        .first()
+                        .map(|place| self.layout_number(place))
+                        .transpose()?
+                    else {
+                        return Ok(None);
+                    };
+                    offset = offset.saturating_add(place);
+                    let Some((_, _, telescope)) = self.record_shape(&ty)? else {
+                        return Ok(None);
+                    };
+                    let list = eval::binders(self.kernel, &telescope, at)?;
+                    let Some(binder) = list.get(field) else {
+                        return Ok(None);
+                    };
+                    let mut before = Vec::with_capacity(field);
+                    for _ in 0..field {
+                        before.push(self.token(at)?);
+                    }
+                    ty = apart(self.kernel, |kernel| {
+                        eval::binder_type(kernel, &telescope, binder, &before)
+                    })?;
+                }
+                Step::Index { index, .. } | Step::Range { from: index, .. } => {
+                    let Some(elem) = self.element(&ty)? else {
+                        return Ok(None);
+                    };
+                    let Some(layout) = self.layout_of(&elem)? else {
+                        return Ok(None);
+                    };
+                    let Some(size) = self.layout_size(&layout, 0)? else {
+                        return Ok(None);
+                    };
+                    let index =
+                        usize::try_from(index).map_err(|_| self.kernel.refuse(at, Why::Limit))?;
+                    offset = offset.saturating_add(index.saturating_mul(size));
+                    ty = match *step {
+                        Step::Range { count, .. } => {
+                            let count = Value::new(ValueKind::Nat(BigUint::from(count)));
+                            Value::new(ValueKind::Array(elem, count))
+                        }
+                        _ => elem,
+                    };
+                }
+            }
+        }
+        Ok(Some((ty, offset)))
+    }
+
+    /// The number the `count` bytes of `items` from `from` are, the lowest
+    /// first, where each is a `number`. `None` where one holds nothing or
+    /// is a piece of an address.
+    fn number_at(
+        &mut self,
+        items: &[Content],
+        (from, count): (usize, usize),
+    ) -> Result<Option<BigUint>, Refusal> {
+        let Some(number) = self.kernel.signature.builtins().global(Known::BytesNumber) else {
+            return Ok(None);
+        };
+        let mut total = BigUint::from(0u32);
+        for place in (0..count).rev() {
+            let Some(Content::Value(byte)) = items.get(from.saturating_add(place)) else {
+                return Ok(None);
+            };
+            let byte = apart(self.kernel, |kernel| eval::whnf(kernel, byte))?;
+            let digit = match byte.kind() {
+                ValueKind::Global(head, spine, ..) if *head == number => match spine.as_slice() {
+                    [Elim::App(found)] if found.len() == 1 => {
+                        let digit = apart(self.kernel, |kernel| eval::whnf(kernel, &found[0]))?;
+                        match digit.kind() {
+                            ValueKind::Integer(_, digit) => *digit & 0xff,
+                            _ => return Ok(None),
+                        }
+                    }
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            };
+            total = (total << 8u32) + BigUint::from(digit);
+        }
+        Ok(Some(total))
+    }
+
+    /// Whether the first byte at `from` is a piece of an address.
+    fn piece_at(&mut self, items: &[Content], from: usize) -> Result<bool, Refusal> {
+        let Some(piece) = self.kernel.signature.builtins().global(Known::BytesPiece) else {
+            return Ok(false);
+        };
+        let Some(Content::Value(byte)) = items.get(from) else {
+            return Ok(false);
+        };
+        let byte = apart(self.kernel, |kernel| eval::whnf(kernel, byte))?;
+        Ok(matches!(byte.kind(), ValueKind::Global(head, ..) if *head == piece))
+    }
+
+    /// The address the eight bytes of `items` from `from` are the pieces
+    /// of, in order. `None` where they are not.
+    fn address_at(&mut self, items: &[Content], from: usize) -> Result<Option<Value>, Refusal> {
+        let Some(piece) = self.kernel.signature.builtins().global(Known::BytesPiece) else {
+            return Ok(None);
+        };
+        let mut found: Option<Value> = None;
+        for place in 0..8usize {
+            let Some(Content::Value(byte)) = items.get(from.saturating_add(place)) else {
+                return Ok(None);
+            };
+            let byte = apart(self.kernel, |kernel| eval::whnf(kernel, byte))?;
+            let ValueKind::Global(head, spine, ..) = byte.kind() else {
+                return Ok(None);
+            };
+            let [Elim::App(args)] = spine.as_slice() else {
+                return Ok(None);
+            };
+            let [_, of, k] = args.as_slice() else {
+                return Ok(None);
+            };
+            if *head != piece {
+                return Ok(None);
+            }
+            let k = apart(self.kernel, |kernel| eval::closed_number(kernel, k))?;
+            if k != Some(BigUint::from(place)) {
+                return Ok(None);
+            }
+            match &found {
+                None => found = Some(of.clone()),
+                Some(first) => {
+                    let same = match (super::address(first), super::address(of)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => self.same_type(first, of, 0)?,
+                    };
+                    if !same {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The value of the type `ty`, of the layout `layout`, that the bytes of
+    /// `items` from `base` are (`lang.md` 3.5, 5). `None` where the run is
+    /// stuck.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::decode`.
+    fn decode(
+        &mut self,
+        (ty, layout): (&Value, &Value),
+        items: &[Content],
+        base: usize,
+        rec: u32,
+    ) -> Result<Option<Value>, Refusal> {
+        if rec >= 256 {
+            return Ok(None);
+        }
+        let at = self.at;
+        let builtins = self.kernel.signature.builtins();
+        let Some((known, args)) = self.layout_parts(layout)? else {
+            return Ok(None);
+        };
+        match (known, args.as_slice()) {
+            (Known::PreludeLayoutScalar, [kind, size, _]) => {
+                let Some(size) = self.layout_number(size)? else {
+                    return Ok(None);
+                };
+                let kind = apart(self.kernel, |kernel| eval::whnf(kernel, kind))?;
+                let ValueKind::Ctor(kind, ..) = kind.kind() else {
+                    return Ok(None);
+                };
+                if Some(*kind) == builtins.ctor(Known::PreludeScalarByte) {
+                    return Ok(match items.get(base) {
+                        Some(Content::Value(byte)) => Some(byte.clone()),
+                        _ => None,
+                    });
+                }
+                if Some(*kind) == builtins.ctor(Known::PreludeScalarAddress) {
+                    return self.address_at(items, base);
+                }
+                if Some(*kind) != builtins.ctor(Known::PreludeScalarNumber) {
+                    return Ok(None);
+                }
+                let integer = apart(self.kernel, |kernel| {
+                    crate::integers::closed_type(kernel, ty)
+                })?;
+                let Some(integer) = integer else {
+                    return Ok(None);
+                };
+                let Some(bits) = self.number_at(items, (base, size))? else {
+                    return Ok(None);
+                };
+                let bits = bits.iter_u64_digits().next().unwrap_or(0);
+                Ok(Some(crate::integers::literal_value(integer, bits)))
+            }
+            (Known::PreludeLayoutArray, [element, _]) => {
+                let Some(elem) = self.element(ty)? else {
+                    return Ok(None);
+                };
+                let whole = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+                let ValueKind::Array(_, len) = whole.kind() else {
+                    return Ok(None);
+                };
+                let (Some(length), Some(stride)) =
+                    (self.layout_number(len)?, self.layout_size(element, 0)?)
+                else {
+                    return Ok(None);
+                };
+                let mut values = Vec::with_capacity(length);
+                for place in 0..length {
+                    let from = base.saturating_add(place.saturating_mul(stride));
+                    match self.decode((&elem, element), items, from, rec + 1)? {
+                        Some(value) => values.push(value),
+                        None => return Ok(None),
+                    }
+                }
+                self.list(&elem, values, at).map(Some)
+            }
+            (Known::PreludeLayoutRecord, [fields, _, _]) => {
+                let Some(shape) = self.record_shape(ty)? else {
+                    return Ok(None);
+                };
+                self.decode_record(shape, fields, items, (base, rec + 1))
+            }
+            (Known::PreludeLayoutTagged, [constructors, tag, start, _, _]) => {
+                let (Some(tag), Some(start)) =
+                    (self.layout_number(tag)?, self.layout_number(start)?)
+                else {
+                    return Ok(None);
+                };
+                let Some(place) = self.number_at(items, (base, tag))? else {
+                    return Ok(None);
+                };
+                let Ok(place) = usize::try_from(place) else {
+                    return Ok(None);
+                };
+                self.decode_constructor(
+                    ty,
+                    (constructors, place),
+                    items,
+                    (base.saturating_add(start), rec + 1),
+                )
+            }
+            (Known::PreludeLayoutUntagged, [constructors, _, _]) => {
+                let Some((Known::PreludeLayoutLast, _)) = self.layout_parts(constructors)? else {
+                    return Ok(None);
+                };
+                self.decode_constructor(ty, (constructors, 0), items, (base, rec + 1))
+            }
+            (Known::PreludeLayoutNiche, [constructors, held, niche, width, low, _, _]) => {
+                let (Some(held), Some(niche), Some(width)) = (
+                    self.layout_number(held)?,
+                    self.layout_number(niche)?,
+                    self.layout_number(width)?,
+                ) else {
+                    return Ok(None);
+                };
+                let Some(low) = apart(self.kernel, |kernel| eval::closed_number(kernel, low))?
+                else {
+                    return Ok(None);
+                };
+                let from = base.saturating_add(niche);
+                let place = match self.number_at(items, (from, width))? {
+                    Some(number) => {
+                        let all = BigUint::from(1u32) << (8 * width);
+                        let j = ((number + &all) - (&low % &all)) % &all;
+                        let whole = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+                        let ValueKind::TypeCon(former, ..) = whole.kind() else {
+                            return Ok(None);
+                        };
+                        let count = self
+                            .kernel
+                            .signature
+                            .type_con(*former)
+                            .map_or(0, |decl| decl.ctors.len());
+                        let others = BigUint::from(count.saturating_sub(1));
+                        if j < others {
+                            let Ok(j) = usize::try_from(j) else {
+                                return Ok(None);
+                            };
+                            if j < held { j } else { j.saturating_add(1) }
+                        } else {
+                            held
+                        }
+                    }
+                    // The pieces of an address: the address is no niche number.
+                    None if self.piece_at(items, from)? => held,
+                    None => return Ok(None),
+                };
+                self.decode_constructor(ty, (constructors, place), items, (base, rec + 1))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The value of the constructor at `place` of the type `ty`, whose
+    /// record is the link at `place` of the chain `constructors`.
+    fn decode_constructor(
+        &mut self,
+        ty: &Value,
+        (constructors, place): (&Value, usize),
+        items: &[Content],
+        (base, rec): (usize, u32),
+    ) -> Result<Option<Value>, Refusal> {
+        let whole = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        let ValueKind::TypeCon(former, args, ..) = whole.kind() else {
+            return Ok(None);
+        };
+        let Some(decl) = self.kernel.signature.type_con(*former) else {
+            return Ok(None);
+        };
+        let count = self.kernel.store.telescope_len(decl.own_params) as usize;
+        let (Some(&ctor), Some(params)) = (decl.ctors.get(place), args.get(..count)) else {
+            return Ok(None);
+        };
+        let params = params.to_vec();
+        let Some(link) = self.chain_at(constructors, place)? else {
+            return Ok(None);
+        };
+        let record = match self.layout_parts(&link)? {
+            Some((Known::PreludeLayoutChoice, args)) if args.len() == 2 => args[0].clone(),
+            Some((Known::PreludeLayoutLast, args)) if args.len() == 1 => args[0].clone(),
+            _ => return Ok(None),
+        };
+        let Some((Known::PreludeLayoutRecord, record_args)) = self.layout_parts(&record)? else {
+            return Ok(None);
+        };
+        let Some(fields) = record_args.first().cloned() else {
+            return Ok(None);
+        };
+        let Some(shape) = self.constructor_shape(ctor, &params)? else {
+            return Ok(None);
+        };
+        self.decode_record(shape, &fields, items, (base, rec))
+    }
+
+    /// The record of the shape `shape` whose fields are the chain `fields`,
+    /// read from the bytes from `base`: a field with no bytes is a token.
+    fn decode_record(
+        &mut self,
+        (made, params, telescope): RecordShape,
+        fields: &Value,
+        items: &[Content],
+        (base, rec): (usize, u32),
+    ) -> Result<Option<Value>, Refusal> {
+        let at = self.at;
+        let list = eval::binders(self.kernel, &telescope, at)?;
+        let mut values: Vec<Value> = Vec::with_capacity(list.len());
+        let mut link = fields.clone();
+        loop {
+            let Some((known, args)) = self.layout_parts(&link)? else {
+                return Ok(None);
+            };
+            link = match (known, args.as_slice()) {
+                (Known::PreludeLayoutField, [place, layout, rest]) => {
+                    let Some(place) = self.layout_number(place)? else {
+                        return Ok(None);
+                    };
+                    let Some(binder) = list.get(values.len()) else {
+                        return Ok(None);
+                    };
+                    let field_ty = apart(self.kernel, |kernel| {
+                        eval::binder_type(kernel, &telescope, binder, &values)
+                    })?;
+                    match self.decode(
+                        (&field_ty, layout),
+                        items,
+                        base.saturating_add(place),
+                        rec,
+                    )? {
+                        Some(value) => values.push(value),
+                        None => return Ok(None),
+                    }
+                    rest.clone()
+                }
+                (Known::PreludeLayoutErased, [rest]) => {
+                    values.push(self.token(at)?);
+                    rest.clone()
+                }
+                (Known::PreludeLayoutEnd, []) => break,
+                _ => return Ok(None),
+            };
+        }
+        Ok(Some(match made {
+            Some(ctor) => {
+                let mut all = params;
+                all.extend(values);
+                Value::new(ValueKind::ctor(ctor, all.into()))
+            }
+            None => Value::new(ValueKind::Tuple(values.into())),
+        }))
     }
 }
