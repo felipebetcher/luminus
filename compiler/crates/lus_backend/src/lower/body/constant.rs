@@ -74,6 +74,7 @@ impl<'r> Lowering<'_, 'r> {
             ));
         };
         self.current = global;
+        super::super::judge::reading(self.cx, global);
         self.current_args = Vec::new();
         self.constant_job(leaves, value, &ty, 0)
     }

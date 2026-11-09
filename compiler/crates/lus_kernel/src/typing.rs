@@ -1047,6 +1047,45 @@ pub fn checked_type<S: Terms>(
             let scrutinee = eval(kernel, &env, data.scrutinee)?;
             eval(kernel, &env.push(scrutinee), data.motive)
         }
+        // A field of a record or a tuple typed already: the type of the
+        // base, read the same way, gives the field's.
+        Term::Proj(base, field, _) => {
+            let base_ty = checked_type(kernel, cx, base)?;
+            let base_ty = whnf(kernel, &base_ty)?;
+            let base_ty = crate::equality::opened(kernel, cx, &base_ty)?;
+            proj_field_type(kernel, cx, base, &base_ty, field, at)
+        }
+        // A tuple writes its type.
+        Term::Tuple(ty, _) => eval(kernel, &env, ty),
+        // A function typed already: its binders as written, and the type of
+        // its body under them, read the same way.
+        Term::Lam(telescope, body) => {
+            let telescope = Telescope::of_term(env.clone(), telescope);
+            let list = binders(kernel, &telescope, at)?;
+            let first = cx.depth();
+            let mut inner = cx.clone();
+            let mut vars = Vec::with_capacity(list.len());
+            for binder in &list {
+                let ty = binder_type(kernel, &telescope, binder, &vars)?;
+                vars.push(Value::var(inner.depth()));
+                inner = inner.push(Local {
+                    ty,
+                    definition: None,
+                });
+            }
+            let result = checked_type(kernel, &inner, body)?;
+            let count = u32::try_from(list.len()).map_err(|_| kernel.refuse(at, Why::Limit))?;
+            let body = Closure::Value {
+                first,
+                count,
+                value: result,
+            };
+            Ok(Value::new(ValueKind::Pi(
+                telescope,
+                body,
+                PiClass::Computed,
+            )))
+        }
         _ => type_of(kernel, cx, term),
     }
 }

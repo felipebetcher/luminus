@@ -115,7 +115,7 @@ use lus_term::term::{FixKind, InPlace, PiClass, Range, Term, Written};
 use super::elide::{Role, Roles};
 use super::erase::{
     Callee, Held, MatchKind, Presence, Scope, call_presences, core_error, definition_runs,
-    erased_scrutinee, held, let_presence, mark_of, match_kind, opened_fields, presence,
+    erased_scrutinee, held, let_presence, match_kind, opened_fields, presence,
     runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs};
@@ -1405,6 +1405,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
     ) -> Result<(), LowerError> {
         let declared = self.declare(leaves, number, instance)?;
         self.current = instance.global;
+        // The kernel reads the body of the instance's global: what a
+        // constructor of its module shows, among the rest.
+        super::judge::reading(self.cx, instance.global);
         self.current_args = instance.args.clone();
         let origin = self.origin_of_global(instance.global);
         let decl = *self
@@ -1768,7 +1771,11 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // binders of its signature, not those of the caller being walked.
         let (names, _, _) = self.signature_places(instance.global);
         let outer = std::mem::replace(&mut self.binder_names, names);
+        // Its types are read as the instance's global reads them.
+        let reader = self.cx.global;
+        super::judge::reading(self.cx, instance.global);
         let made = self.declare_new(leaves, instance);
+        super::judge::reading(self.cx, reader);
         self.binder_names = outer;
         let made = made.inspect_err(|error| {
             self.refused.insert(number, error.clone());
@@ -4627,9 +4634,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return self.lower(w, data.value, tail, rec);
         }
         let env = self.scope.env().clone();
-        let new = lus_kernel::action::bound_new_value(self.cx, &env, data.value, origin)
-            .at(origin)?
-            .is_some();
+        let new =
+            lus_kernel::action::bound_new_value(self.cx, &env, data.value, origin).at(origin)?;
         // `[e; n]` bound to a name is kept as its element, so that a write
         // of the name into a cell is a loop of stores; its leaves stand too
         // where a value holds them.
@@ -4653,11 +4659,15 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return Ok(Vec::new());
         }
         let len = self.scope.len();
-        let level = if new {
+        let level = if let Some(new) = new {
             // What such a call gives is a new value that only its type
-            // speaks of: the name has no definition, so nothing unfolds it
-            // into a second call.
-            self.scope.bind(ty, mark_of(class), presence)
+            // speaks of, as the kernel's typing defines the name: nothing
+            // unfolds it into a second call.
+            let level = self.scope.define(ty, new, presence);
+            if class == Class::Tracked {
+                self.scope.track(level);
+            }
+            level
         } else {
             let value = self.value_here(data.value, origin)?;
             let level = self.scope.define(ty, value, presence);
