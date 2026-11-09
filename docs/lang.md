@@ -8287,9 +8287,10 @@ same** when `Equal(p, q)` is decided here. Inside an array it is decided with 3.
 `at_cell(at, i)` and `at_cell(at, j)` are the same when 3.1 decides `Equal(i, j)`,
 and so for the `from` of an `at_offset`. Its count stands in the type of the
 address, `Pointer(Array(T, count))`, so two ranges are compared at one count.
-Where two ranges start at one place of one array, as their written addresses
-say, their counts are the same when 3.1 decides `Equal` of the two, as the
-lengths of two array types are (section 3.4). A range held at one count is then
+Where two ranges start at one place of one array, which 3.1 decides of
+their starts as it decides the `from` of an `at_offset`, their counts are the
+same when 3.1 decides `Equal` of the two, as the lengths of two array types
+are (section 3.4). A range held at one count is then
 the range at the other: the token is cast along the tuple of the count and of
 the proof that the list of its content has that length, so the list stays as
 it is. The two addresses are compared at one of the two counts, with the range

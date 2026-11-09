@@ -3986,17 +3986,55 @@ fn sum<'r>(ctx: &mut Ctx<'_, 'r>, one: &Value<'r>, other: &Value<'r>) -> Elab<'r
     applied(ctx, add, vec![*one, *other])
 }
 
-/// Whether two addresses start at one place of one array by conversion,
-/// whatever their counts: one root, and one start. The search reads two
-/// counts by 3.1 only there, since a question of 3.1 reads the whole scope.
+/// Whether two addresses start at one place of one array, whatever their
+/// counts: one root by conversion, and one start by conversion or by 3.1.
+/// The search reads two counts by 3.1 only there (`lang.md` 3.2, "The same
+/// address").
+///
+/// # Cost
+///
+/// Two [`inside`] walks and two conversions. Where the roots convert and
+/// the starts do not, one question of 3.1 ([`Ctx::ask_quietly`]), which
+/// reads the whole scope.
+///
+/// # Called by
+///
+/// `crate::tokens::recount`, [`recounted`].
 pub(crate) fn starts_alike<'r>(
     ctx: &mut Ctx<'_, 'r>,
     one: &Value<'r>,
     other: &Value<'r>,
+    origin: Origin,
 ) -> Elab<'r, bool> {
     let (one, other) = (inside(ctx, one)?, inside(ctx, other)?);
     Ok(crate::call::converts_as_is(ctx, &one.root, &other.root)?
-        && crate::call::converts_as_is(ctx, &one.start, &other.start)?)
+        && same_start(ctx, &one.start, &other.start, origin)?)
+}
+
+/// Whether two starts in one array are one: by conversion, or where 3.1
+/// proves them equal.
+fn same_start<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, bool> {
+    if crate::call::converts_as_is(ctx, one, other)? {
+        return Ok(true);
+    }
+    let eq = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let nat = nat_type(ctx)?;
+    let goal = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![nat, *one, *other]),
+    );
+    proved(ctx, &goal, origin)
 }
 
 /// Where an address is inside the array it is in.
@@ -4073,13 +4111,8 @@ pub(crate) fn other_count<'r>(
     {
         return Ok(None);
     }
-    if !crate::call::converts_as_is(ctx, &one.start, &other.start)? {
-        for (low, high) in [(&one.start, &other.start), (&other.start, &one.start)] {
-            let goal = order(ctx, false, low, high)?;
-            if !proved(ctx, &goal, origin)? {
-                return Ok(None);
-            }
-        }
+    if !same_start(ctx, &one.start, &other.start, origin)? {
+        return Ok(None);
     }
     Ok(Some((*wanted, *found)))
 }
@@ -5758,7 +5791,7 @@ fn recounted<'r>(
     };
     // A whole array is not read at another count: its count is the one of
     // its type.
-    if offset_of(ctx, asked_at)?.is_none() || !starts_alike(ctx, asked_at, address)? {
+    if offset_of(ctx, asked_at)?.is_none() || !starts_alike(ctx, asked_at, address, origin)? {
         return Ok(None);
     }
     let nat = nat_type(ctx)?;
