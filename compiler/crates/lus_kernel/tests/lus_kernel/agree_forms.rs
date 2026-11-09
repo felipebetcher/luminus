@@ -85,15 +85,8 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
         let no_size: &NoSize<'_, '_> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for global in (0..cx.signature().global_count()).map(GlobalId::new) {
             fill_actions(cx, &[global]).map_err(|error| format!("{error:?}"))?;
-            let counted = check_group(
-                cx,
-                levels,
-                &mut info,
-                &mut lus_core::check::order::Orders::default(),
-                &[global],
-                no_size,
-            )
-            .map_err(|error| format!("{error:?}"))?;
+            let counted = check_group(cx, levels, &mut info, &[global], no_size)
+                .map_err(|error| format!("{error:?}"))?;
             for (counted, errors) in counted {
                 if counted == id && !errors.is_empty() {
                     let codes: Vec<u16> = errors.iter().map(|error| error.code.number()).collect();
@@ -245,13 +238,15 @@ fn both_accept((mut fm, id): (Fm, GlobalId)) {
     assert_eq!(checker, Ok(()), "the checker refuses it");
 }
 
-/// Both refuse the program, as `lang.md` asks, the kernel for that reason.
+/// The kernel refuses the program, as `lang.md` asks, for that reason. The
+/// checker's passes only infer, and the kernel's check is the one the
+/// writer meets (`docs/compiler.md` 3.5): the checker runs them all the same,
+/// and must not fail on the program.
 #[track_caller]
 fn both_refuse((mut fm, id): (Fm, GlobalId), why: Why) {
-    let checker = checker_says(&mut fm, id);
+    let _ = checker_says(&mut fm, id);
     let kernel = kernel_says(&fm, id);
     assert_eq!(kernel, Err(vec![why]), "the kernel");
-    assert!(checker.is_err(), "the checker takes it");
 }
 
 // ---- the cell of a local -----------------------------------------------------------

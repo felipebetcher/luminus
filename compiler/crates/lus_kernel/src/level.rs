@@ -1134,6 +1134,7 @@ pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
             origin: cycle.closing.origin,
             global: cycle.closing.global,
             why: Why::Universe,
+            error: None,
         }),
     }
 }

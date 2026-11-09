@@ -38,7 +38,7 @@
 //! constructor fits is on a value in the program: rule 5 of 1.3 gives a
 //! value that is erased or held `tracked` at most one.
 
-use lus_term::check::Kind;
+use lus_term::check::{CheckCode, CheckError, Datum, Kind};
 use lus_term::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
 use lus_term::library::Known;
 use lus_term::store::Terms;
@@ -99,6 +99,55 @@ pub fn check_atomic<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
     checked
 }
 
+/// What LUS4024 says of a second instruction.
+const SECOND_INSTRUCTION: &str = "a second atomic instruction";
+
+/// What LUS4029 says of an instruction that takes an order, or of a fence.
+const NOT_SEQUENTIAL: &str = "an instruction that is not over a sequential cell";
+
+/// What LUS4029 says of an instruction over a sequential cell that the kind
+/// of the invariant does not list.
+const NOT_LISTED: &str =
+    "an instruction over a sequential cell that is not one of the cells of the invariant";
+
+/// The rule of a `.Sequential(cells)` invariant, as every LUS4029 notes it
+/// (`lang.md` 4.8).
+const SEQUENTIAL_RULE: &str = "while the `Opened` of a `.Sequential(cells)` invariant is held, the \
+     one instruction is `sequential_load`, `sequential_store`, `sequential_compare_exchange` or \
+     `sequential_read_modify_write` at an address that `cells` lists";
+
+/// What LUS4024 says of a call that is no instruction of `lang.md` 4.10.
+const CALL_THAT_RUNS: &str = "a call that runs";
+
+/// What LUS4024 says of a call that runs and takes or gives an `Opened`.
+const CALL_THAT_PASSES: &str = "a call that runs and takes or gives the `Opened`";
+
+/// What LUS4024 says of a function that runs with an `Opened` among its
+/// binders or in its result.
+const FUNCTION_THAT_PASSES: &str = "a function that runs and takes or gives the `Opened`";
+
+/// What LUS4024 says of a `match` that branches.
+const MATCH_IN_PROGRAM: &str = "a `match` on a value in the program";
+
+/// What LUS4024 says of a loop.
+const LOOP: &str = "a loop";
+
+/// What LUS4024 says of the frame of a local cell, where it starts and where
+/// it ends.
+const FRAME: &str = "the frame of a local cell";
+
+/// The rule, as every LUS4024 notes it (`lang.md` 4.8).
+const RULE: &str = "while the `Opened` of an `.Atomic` or a `.Sequential` invariant is held, the \
+     code admits calls of tracked and erased functions, constructors, `prophecy.resolve`, \
+     statements on erased or tracked values, a binding with a pattern that one constructor fits, \
+     and at most one atomic instruction; only a tracked function takes or gives such an `Opened`";
+
+/// What LUS4024 calls the call that gave the `Opened`.
+const OPENED_HERE: &str = "the invariant that is still open is opened here";
+
+/// What LUS4024 calls the binder that brought the `Opened` into a function.
+const TAKEN_HERE: &str = "the invariant that is still open comes in here";
+
 /// Where the walk stands on one path of the program.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct State {
@@ -112,6 +161,10 @@ struct State {
     /// True after a `match` that no constructor fits: the path never gets
     /// here (`lang.md` 2.6), so nothing on it runs.
     dead: bool,
+    /// Where the `Opened` still held was given, and whether that is a binder
+    /// of the function, for what a refusal names; the checker's place when
+    /// none is known.
+    opened_at: (Origin, bool),
 }
 
 impl State {
@@ -122,6 +175,7 @@ impl State {
             ran: 0,
             cells: 0,
             dead: false,
+            opened_at: (Origin::CHECKER, true),
         }
     }
 
@@ -133,11 +187,15 @@ impl State {
             ran: 0,
             cells: 0,
             dead: true,
+            opened_at: (Origin::CHECKER, true),
         };
         for path in paths.iter().filter(|path| !path.dead) {
             joined.held = joined.held.max(path.held);
             joined.ran = joined.ran.max(path.ran);
             joined.dead = false;
+            if joined.opened_at.0.is_checker() {
+                joined.opened_at = path.opened_at;
+            }
         }
         joined
     }
@@ -147,6 +205,11 @@ impl State {
         self.held > 0 && !self.dead
     }
 }
+
+/// What the binders of a telescope open: the context under them, how many
+/// `Opened`s that follow the rule they hold with the place of the first,
+/// and the `cells` of the sequential ones.
+type Opened = (Context, (u32, Origin), Vec<Value>);
 
 /// The class a value built at the scale `scale` is held at (`lang.md` 2.4).
 fn built_at(scale: Class) -> Class {
@@ -183,12 +246,32 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         self.kernel.refuse(at, why)
     }
 
-    /// Refuses what runs at `at` when an invariant is open there.
-    fn runs(&self, state: State, at: Origin) -> Result<(), Refusal> {
+    /// Refuses what runs at `at` when an invariant is open there: the
+    /// `statement`, as LUS4024 names it.
+    fn runs(&self, state: State, at: Origin, statement: &'static str) -> Result<(), Refusal> {
         if state.open() {
-            return Err(self.refuse(at, Why::Atomic));
+            return Err(self.broken(state, at, Why::Atomic, statement));
         }
         Ok(())
+    }
+
+    /// LUS4024 or LUS4029 at `at`: what ran, where the `Opened` still held
+    /// was given, and the rule (`lang.md` 4.8, section 8).
+    fn broken(&self, state: State, at: Origin, why: Why, statement: &'static str) -> Refusal {
+        let (code, rule) = match why {
+            Why::Sequential => (CheckCode::NotOfSequentialInvariant, SEQUENTIAL_RULE),
+            _ => (CheckCode::MoreThanOneInstruction, RULE),
+        };
+        let mut error = CheckError::new(at, code).with("statement", Datum::Text(statement));
+        let (opened, binder) = state.opened_at;
+        if !opened.is_checker() {
+            let what = match binder {
+                true => TAKEN_HERE,
+                false => OPENED_HERE,
+            };
+            error = error.at(opened, what);
+        }
+        self.kernel.refuse_with(at, why, error.note(rule))
     }
 
     // ---- a global ---------------------------------------------------------
@@ -217,7 +300,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // follows the rule: only a tracked function passes one on. Its
         // declaration says so, with a body or none (`lang.md` 4.8).
         if self.passes_opened(&ty, self.kernel.store.origin(decl.ty))? {
-            return Err(self.kernel.refuse_at(decl.ty, Why::Atomic));
+            let at = self.kernel.store.origin(decl.ty).unwrap_or(Origin::CHECKER);
+            let error = CheckError::new(at, CheckCode::MoreThanOneInstruction)
+                .with("statement", Datum::Text(FUNCTION_THAT_PASSES))
+                .note(RULE);
+            return Err(self.kernel.refuse_with(at, Why::Atomic, error));
         }
         let Some(body) = decl.body() else {
             return Ok(());
@@ -465,7 +552,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // The cell of a local is made in the frame and ended there
                 // (`lang.md` 2.10).
                 if matches!(form, Form::Cell(_) | Form::End(..)) {
-                    self.runs(*state, at)?;
+                    self.runs(*state, at, FRAME)?;
                 }
                 Ok(())
             }
@@ -598,7 +685,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 definition: None,
             });
         }
-        let mut state = State::holding(held);
+        let mut state = State::holding(held.0);
+        state.opened_at = (held.1, true);
         self.keep(&mut state, cells);
         self.walk(&inner, body, Class::One, &mut state)
     }
@@ -610,17 +698,21 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         cx: &Context,
         telescope: TelescopeId,
         at: Origin,
-    ) -> Result<(Context, u32, Vec<Value>), Refusal> {
+    ) -> Result<Opened, Refusal> {
         let Some(list) = self.kernel.store.telescope(telescope) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         let mut inner = cx.clone();
         let mut held: u32 = 0;
+        let mut first = Origin::CHECKER;
         let mut cells = Vec::new();
         for binder in list {
             let ty = eval(self.kernel, inner.env(), binder.ty)?;
             let class = class::counting(self.kernel, &inner, binder.written, &ty)?;
             if class != Class::Zero && self.follows(&ty)? {
+                if held == 0 {
+                    first = self.origin(binder.ty);
+                }
                 held = held.saturating_add(1);
                 cells.extend(self.cells_of(&ty)?);
             }
@@ -629,7 +721,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 definition: None,
             });
         }
-        Ok((inner, held, cells))
+        Ok((inner, (held, first), cells))
     }
 
     /// A loop, run where it is written (`lang.md` 2.14). Its first values
@@ -660,18 +752,22 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             self.walk(cx, first, times(scale, class), state)?;
             values.push(eval(self.kernel, cx.env(), first)?);
         }
-        self.runs(*state, at)?;
+        self.runs(*state, at, LOOP)?;
         let result = eval(self.kernel, &cx.env().extend(&values), data.result)?;
         let given = self.gives(cx, &result, at)?;
+        if state.held == 0 && given > 0 {
+            state.opened_at = (at, false);
+        }
         state.held = state.held.saturating_add(given);
-        self.runs(*state, at)?;
+        self.runs(*state, at, LOOP)?;
         let (mut inner, held, cells) = self.open_state(cx, data.telescope, at)?;
         let ty = typing::self_type(self.kernel, cx, id, at)?;
         inner = inner.push(Local {
             ty,
             definition: None,
         });
-        let mut body = State::holding(held);
+        let mut body = State::holding(held.0);
+        body.opened_at = (held.1, true);
         self.keep(&mut body, cells);
         self.walk(&inner, data.body, Class::One, &mut body)
     }
@@ -763,6 +859,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // The call stands under an invariant that is open before it, and
         // under one it leaves open.
         let before = *state;
+        if state.held.saturating_sub(taken) == 0 && given > 0 {
+            state.opened_at = (at, false);
+        }
         state.held = state.held.saturating_sub(taken).saturating_add(given);
         self.keep(state, after);
         if kind == Kind::Runs && (before.open() || state.open()) {
@@ -781,7 +880,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             if instruction {
                 state.ran = state.ran.saturating_add(1);
                 if state.ran > 1 {
-                    return Err(self.refuse(at, Why::Atomic));
+                    let open = if before.open() { before } else { *state };
+                    return Err(self.broken(open, at, Why::Atomic, SECOND_INSTRUCTION));
                 }
                 // Each sequential invariant open around the instruction
                 // lists the address of its cell, its first argument.
@@ -791,11 +891,21 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                         None => false,
                     };
                     if !listed {
-                        return Err(self.refuse(at, Why::Sequential));
+                        let open = if before.open() { before } else { *state };
+                        let statement = match sequential {
+                            true => NOT_LISTED,
+                            false => NOT_SEQUENTIAL,
+                        };
+                        return Err(self.broken(open, at, Why::Sequential, statement));
                     }
                 }
             } else if !resolve {
-                return Err(self.refuse(at, Why::Atomic));
+                let open = if before.open() { before } else { *state };
+                let statement = match taken > 0 || given > 0 {
+                    true => CALL_THAT_PASSES,
+                    false => CALL_THAT_RUNS,
+                };
+                return Err(self.broken(open, at, Why::Atomic, statement));
             }
         }
         if state.held == 0 {
@@ -940,7 +1050,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             _ => return Err(self.refuse(at, Why::Malformed)),
         }
         if fitting > 1 {
-            self.runs(*state, at)?;
+            self.runs(*state, at, MATCH_IN_PROGRAM)?;
         }
 
         let mut paths = Vec::with_capacity(branches.len() + 1);
@@ -1012,6 +1122,7 @@ mod tests {
         ran: 1,
         cells: 0,
         dead: false,
+        opened_at: (Origin::CHECKER, true),
     };
 
     #[test]

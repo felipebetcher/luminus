@@ -1269,6 +1269,35 @@ impl Signature {
         Ok(())
     }
 
+    /// Takes a definition by its declared type alone: it loses its body and
+    /// becomes a declaration. The kernel is given a signature changed so on
+    /// a run with errors, for every definition that failed, so that what
+    /// mentions one reads its type and never the body it was left with
+    /// (`docs/compiler.md` 3.5). Such a run compiles nothing.
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`]: linear in the
+    /// number of globals and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::kernel::check_with_errors`.
+    pub fn declare_only(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
+        decl.body = None;
+        decl.kind = GlobalKind::Extern;
+        self.forget_class_formulas();
+        Ok(())
+    }
+
     /// Replaces the type of a global. The elaborator does this once, at the
     /// end of a definition, with the type it declared and every metavariable
     /// that the body solved written out: a stored type never holds a solved

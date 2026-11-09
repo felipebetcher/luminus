@@ -10,10 +10,8 @@
 //! is `ghost`, a `u64` declared `free Type` is `free`, a `Heap` declared `linear Type` is
 //! `linear`, and a variable of bare `Type` is not known and counts as `linear`.
 
-use lus_core::check::CheckCode;
 use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
 use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
-use lus_core::check::usage::check_body;
 use lus_core::eval::{Cx, eval};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
@@ -22,7 +20,6 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::testing::{Arm, Memory, Prelude};
 use lus_core::value::Value;
-use lus_term::check::CheckInfo;
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_term::integer::IntegerType;
@@ -2266,62 +2263,6 @@ fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
     let n = ok(eval(&cx, &lus_core::value::Env::empty(), three));
     let taken = eval(&cx, &lus_core::value::Env::empty().push(&region, n), term);
     assert_eq!(taken.err(), Some(CoreError::Malformed));
-}
-
-/// `function (w: Word, 0 n: Natural) -> Word { match n { successor(m) with (h:
-/// Eq(Natural, n, succ(m))) => body } }`, counted by the usage pass. The one
-/// branch takes the erased `n` apart where one constructor is written, which
-/// reads nothing (`lang.md` 1.3, rule 5).
-fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
-    let region = Region::new();
-    let mut w = with_eq();
-    let word_ty = w.p.b.type_con(w.word);
-    let nat_ty = w.p.nat_ty;
-    let body = make_body(&mut w);
-    let h_ty = w.n_is_succ_m(0);
-    let h = w.p.b.erased("h", h_ty);
-    let word_again = w.p.b.type_con(w.word);
-    let term = w.on_n(word_again, None, body, &[h]);
-    let w_binder = w.p.b.binder(Mark::Many, "w", word_ty);
-    let n_binder = w.p.b.erased("n", nat_ty);
-    let lam = w.p.b.lam(&[w_binder, n_binder], term);
-    let mut run = Run::of(w.p, &region);
-    let mut info = CheckInfo::default();
-    let errors = ok(check_body(&mut run.cx, &mut run.levels, &mut info, lam));
-    errors.iter().map(|error| error.error.code).collect()
-}
-
-#[test]
-fn a_body_that_ignores_its_hypothesis_owes_nothing_for_it() {
-    // Under [w, n, m, h] the body is `w`.
-    let codes = usage_of(|w| w.p.b.var(3));
-    assert!(codes.is_empty(), "{codes:?}");
-}
-
-#[test]
-fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
-    // `pick(h, w)` with `pick: function (ghost e: Equal(Natural, zero, zero), w: Word)
-    // -> Word`: the hypothesis stands where the parameter is erased.
-    let codes = usage_of(|w| {
-        let nat_ty = w.p.nat_ty;
-        let zero = w.p.b.nat_lit(0);
-        let zero_again = w.p.b.nat_lit(0);
-        let e_ty = w.eq_of(nat_ty, zero, zero_again);
-        let e = w.p.b.erased("e", e_ty);
-        let word_ty = w.p.b.type_con(w.word);
-        let x = w.p.b.binder(Mark::Many, "x", word_ty);
-        let result = w.p.b.type_con(w.word);
-        let pick_ty = w.p.b.pi(&[e, x], result);
-        let pick = w.p.b.declare("pick", pick_ty);
-        let h = w.p.b.var(0);
-        let word = w.p.b.var(3);
-        w.p.call(pick, &[h, word])
-    });
-    assert!(codes.is_empty(), "{codes:?}");
-    // The hypothesis itself where the program runs is a use of what is
-    // erased.
-    let codes = usage_of(|w| w.p.b.var(0));
-    assert_eq!(codes, vec![CheckCode::Usage]);
 }
 
 // ---- the classes the other passes read ---------------------------------------

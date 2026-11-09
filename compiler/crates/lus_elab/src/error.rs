@@ -6,7 +6,7 @@
 
 use lus_core::conv::Step;
 use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::print::{Hooks, InferredMarks, PrintOptions, WrittenAs, print_open_pair};
+use lus_core::print::{Hooks, PrintOptions, WrittenAs, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
 use lus_core::quote::{QuoteMode, printed_calls, quote};
 use lus_core::value::Value;
@@ -535,25 +535,21 @@ impl<'r> Ctx<'_, 'r> {
         let hooks = Hooks {
             modules: &modules,
             written_as: &calls,
-            ..Hooks::none()
         };
         self.print_hooked(term, names, PrintOptions::default(), hooks)
     }
 
-    /// The same, showing what the passes over the core inferred on the binders
-    /// the term carries no mark on, and writing each term `written_as` names
-    /// in the place of another. Only a dump asks for that, and a dump writes
-    /// every name bare: it is read one module at a time.
-    pub fn print_with_marks(
+    /// The same, writing each term `written_as` names in the place of
+    /// another. Only a dump asks for that, and a dump writes every name bare:
+    /// it is read one module at a time.
+    pub fn print_written_as(
         &self,
         term: TermId,
         names: &[Name],
         options: PrintOptions,
-        marks: &dyn InferredMarks,
         written_as: &dyn WrittenAs,
     ) -> String {
         let hooks = Hooks {
-            marks,
             written_as,
             ..Hooks::none()
         };

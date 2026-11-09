@@ -80,8 +80,9 @@ fn sized_type<S: Terms>(
     proof: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    // The checker writes the form in an erased position only.
     if cx.position() != Position::Erased {
-        return Err(kernel.refuse(at, Why::ErasedUse));
+        return Err(kernel.refuse(at, Why::Malformed));
     }
     let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(list_id), Some(content), Some(eq)) = (
@@ -1562,14 +1563,22 @@ fn cell_content<S: Terms>(
     let malformed = kernel.refuse(at, Why::Malformed);
     let field = instance
         .slot(&cut.record, Slot::Field(number))
-        .ok_or(malformed)?;
-    let mentioned = cut.record.mentions.get(number).ok_or(malformed)?;
+        .ok_or_else(|| malformed.clone())?;
+    let mentioned = cut
+        .record
+        .mentions
+        .get(number)
+        .ok_or_else(|| malformed.clone())?;
     if mentioned.is_empty() || at_stated(kernel, cut, number)?.is_some() {
         return init(kernel, cell_ty, field, at);
     }
     let mut parts = Vec::with_capacity(mentioned.len() + 1);
     for slot in mentioned {
-        parts.push(instance.slot(&cut.record, *slot).ok_or(malformed)?);
+        parts.push(
+            instance
+                .slot(&cut.record, *slot)
+                .ok_or_else(|| malformed.clone())?,
+        );
     }
     parts.push(field);
     init(
@@ -1586,7 +1595,8 @@ fn cell_content<S: Terms>(
 /// `lang.md` 1.3): never in an erased position.
 fn in_code<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() == Position::Erased {
-        return Err(kernel.refuse(at, Why::Action));
+        let note = crate::typing::CODE_ONLY;
+        return Err(crate::typing::action_refused(kernel, at, Vec::new(), note));
     }
     Ok(())
 }
@@ -1596,7 +1606,8 @@ fn in_code<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result
 /// 2.10).
 fn in_frame<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() != Position::Runtime || cx.in_tracked_function() {
-        return Err(kernel.refuse(at, Why::Action));
+        let note = crate::typing::NO_CODE_HERE;
+        return Err(crate::typing::action_refused(kernel, at, Vec::new(), note));
     }
     Ok(())
 }
@@ -1671,10 +1682,11 @@ pub(crate) fn type_of_form<S: Terms>(
         Form::Empty(access, parts) => empty_type(kernel, cx, access, parts, at),
         Form::Sized(list, proof) => sized_type(kernel, cx, list, proof, at),
         // The literal is its bytes in an erased position only: in code it
-        // is the address of them (`lang.md` 2.11).
+        // is the address of them (`lang.md` 2.11), which the checker writes
+        // as another term.
         Form::Bytes(_) => {
             if cx.position() != Position::Erased {
-                return Err(kernel.refuse(at, Why::ErasedUse));
+                return Err(kernel.refuse(at, Why::Malformed));
             }
             let text = named(kernel, builtins.global(Known::EffectsText), at)?;
             Ok(Value::new(ValueKind::Global(text, Few::new(), None)))
@@ -2838,7 +2850,9 @@ fn tokens_held<S: Terms>(
         let value = crate::action::value_of(kernel, cx, given)?;
         let field = Slot::Field(number);
         let malformed = kernel.refuse_at(given, Why::Malformed);
-        let says = content.slot(&cut.record, field).ok_or(malformed)?;
+        let says = content
+            .slot(&cut.record, field)
+            .ok_or_else(|| malformed.clone())?;
         let is_named = match &name {
             Some(name) => conv(kernel, depth, &value, name)?,
             None => fixed,

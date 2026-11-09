@@ -19,6 +19,7 @@ lus_image = { workspace = true }
 lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_diag = { workspace = true }
+lus_kernel = { workspace = true }
 lus_syntax = { workspace = true }
 lus_term = { workspace = true }
 lus_testkit = { workspace = true, optional = true }
@@ -30,5 +31,4 @@ blake3 = { workspace = true }
 # The tests name the machine of `std.target` as the command does.
 lus_backend = { workspace = true }
 lus_core = { workspace = true, features = ["testing"] }
-lus_kernel = { workspace = true }
 lus_testkit = { workspace = true }

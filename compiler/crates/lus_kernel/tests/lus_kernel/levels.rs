@@ -50,10 +50,13 @@ fn a_strict_step_and_its_way_back_are_a_cycle() {
         Some(vec![a, b])
     );
     let refused = Program::new().check(graph).err();
-    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Universe));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.why),
+        Some(Why::Universe)
+    );
     // The refusal stands where the step that closes the cycle was asked for.
-    assert_eq!(refused.map(|refusal| refusal.global), Some(other));
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(back));
+    assert_eq!(refused.as_ref().map(|refusal| refusal.global), Some(other));
+    assert_eq!(refused.as_ref().map(|refusal| refusal.origin), Some(back));
 }
 
 #[test]
@@ -75,7 +78,10 @@ fn type_in_type_is_a_cycle() {
     let (global, origin) = at(1, 3);
     graph.less(level, level, global, origin);
     let refused = Program::new().check(graph).err();
-    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Universe));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.why),
+        Some(Why::Universe)
+    );
 }
 
 #[test]
@@ -123,10 +129,13 @@ fn the_refusal_names_the_step_that_closes_the_cycle() {
     graph.less(k, m, GlobalId::new(3), Origin(4));
     let refused = Program::new().check(graph.clone()).err();
     assert_eq!(
-        refused.map(|refusal| refusal.global),
+        refused.as_ref().map(|refusal| refusal.global),
         Some(GlobalId::new(2))
     );
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(3)));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.origin),
+        Some(Origin(3))
+    );
     let cycle = graph.cycle();
     assert_eq!(
         cycle.map(|cycle| (cycle.strict.origin, cycle.nodes)),

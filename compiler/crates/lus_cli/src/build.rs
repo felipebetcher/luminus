@@ -203,13 +203,15 @@ fn lowered(
     // A program built is checked whole, with nothing taken from a cache.
     let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, None);
     clock.lap("types and holes");
-    let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    let findings = lus_elab::passes::finish(&mut run, passed);
+    let layouts = declared_layouts(&session, &run);
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.
-    let refused = kernel(&session, &mut run, &passes, pipeline);
-    passes.extend(refused);
+    let refused = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let global_name = qualified_names(&session, &run);
+    let mut passes = lus_elab::passes::report(&mut run, findings, refused, &global_name);
+    passes.extend(layouts);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
     let skipped = not_checked(&session, &run);

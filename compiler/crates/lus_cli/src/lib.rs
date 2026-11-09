@@ -33,7 +33,6 @@ use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
-use lus_term::ids::GlobalId;
 
 use crate::args::{Check, Command, Dump, Fixing, Format, Root};
 use crate::output::NotChecked;
@@ -649,11 +648,13 @@ fn check_run(
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
-    let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    let findings = lus_elab::passes::finish(&mut run, passed);
+    let layouts = declared_layouts(&session, &run);
     clock.lap("passes over the core");
-    let refused = kernel(&session, &mut run, &passes, pipeline);
-    passes.extend(refused);
+    let refused = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let global_name = build::qualified_names(&session, &run);
+    let mut passes = lus_elab::passes::report(&mut run, findings, refused, &global_name);
+    passes.extend(layouts);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
     output::write_diagnostics(&mut out, &diags, &session.sources, check.format);
@@ -838,39 +839,31 @@ impl Clock {
     }
 }
 
-/// The kernel's answer on every global of the run, from the thread that
+/// The kernel's refusals on every global of the run, from the thread that
 /// checked each module as it was left, or from a run of the kernel here when
-/// the thread's answer does not count. It gives one LUS7001 for each
-/// refusal, or LUS9002 for a limit it reached. `passes` are the errors of
-/// the passes.
+/// the thread's answer does not count. `findings` are what the passes
+/// refused, and `others` says whether another phase found an error.
 ///
-/// The kernel runs only on a run with no other error (`lang.md` section 8):
-/// it checks the program that would be compiled, and a run with an error
-/// compiles nothing. A definition that mentions a declaration that failed is
-/// still checked against the type that declaration claims, so that the run
-/// reports more errors, and that reads a refused declaration as if it held.
-/// The kernel has no notion of a failed declaration, since reading it as
-/// declared is exactly what it would refuse.
+/// The kernel checks every definition that elaborated, also on a run with
+/// errors (`lang.md` section 8). There a definition with an error is taken
+/// by its declared type alone, the thread's answer is dropped, and only the
+/// refusals of rules are kept (`lus_elab::kernel::check_with_errors`).
 fn kernel(
     session: &Session,
     run: &mut Elaboration,
-    passes: &[Diagnostic],
+    findings: &lus_elab::passes::Findings,
+    others: bool,
     pipeline: Pipeline,
-) -> Vec<Diagnostic> {
-    let clean =
-        session.diagnostics().is_empty() && run.diagnostics().is_empty() && passes.is_empty();
+) -> Vec<lus_kernel::Refusal> {
+    let clean = session.diagnostics().is_empty()
+        && run.diagnostics().is_empty()
+        && findings.is_empty()
+        && !others;
     if !clean {
-        return Vec::new();
+        return lus_elab::kernel::check_with_errors(run, &findings.items());
     }
-    let globals = kernel_globals(run);
-    // Each definition named `main` is the `main` of its program
-    // (`lang.md` 4.2).
-    let mains: Vec<GlobalId> = run
-        .definitions()
-        .iter()
-        .filter(|defined| run.ctx().text_of(defined.name) == "main")
-        .map(|defined| defined.global)
-        .collect();
+    let globals = lus_elab::kernel::globals(run);
+    let mains = lus_elab::kernel::mains(run);
     let answer = match pipeline.end(run, &globals, &mains) {
         Some(answer) => answer,
         None if !lus_elab::verdicts::kept(run) => {
@@ -911,16 +904,7 @@ fn kernel(
             answer
         }
     };
-    match answer {
-        Ok(()) => Vec::new(),
-        Err(refusals) => {
-            let global_name = build::qualified_names(session, run);
-            refusals
-                .iter()
-                .map(|refusal| lowering::kernel_refusal(session, run, &global_name, refusal))
-                .collect()
-        }
-    }
+    answer.err().unwrap_or_default()
 }
 
 /// Elaborates the session, taking from `cache` when there is one, runs the
@@ -950,15 +934,6 @@ fn elaborate_beside_kernel(
 /// what `build` would.
 fn declared_layouts(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
     lowering::declared_types_with_no_layout(session, run)
-}
-
-/// Every global the run declared, in the order the elaborator checked them,
-/// which is the order the kernel checks them in.
-fn kernel_globals(run: &Elaboration) -> Vec<GlobalId> {
-    run.declared()
-        .iter()
-        .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
-        .collect()
 }
 
 /// The errors of every phase in the one order a run reports them: the modules
@@ -1064,7 +1039,7 @@ fn dump_one(
     // written (`lang.md` 1.2). What they refuse is not printed here: a dump is
     // a picture of what one module became, and `lus check` is what reports.
     if matches!(what, OneModule::Core) {
-        let _ = lus_elab::passes::run(&mut run);
+        let _ = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
     }
     if let Some(module) = session
         .modules()

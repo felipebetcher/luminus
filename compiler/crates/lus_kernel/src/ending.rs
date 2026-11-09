@@ -865,6 +865,7 @@ fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Ref
             origin,
             global: id,
             why: Why::Ending(id),
+            error: None,
         });
     }
     Ok(())
@@ -999,10 +1000,11 @@ impl Cycles {
                 origin: Origin::CHECKER,
                 global: *id,
                 why: Why::Malformed,
+                error: None,
             };
-            let decl = signature.global(*id).ok_or(malformed)?;
+            let decl = signature.global(*id).ok_or_else(|| malformed.clone())?;
             let facts = match decl.body() {
-                Some(body) => facts_of(store, signature, body).ok_or(malformed)?,
+                Some(body) => facts_of(store, signature, body).ok_or_else(|| malformed.clone())?,
                 None => Facts::default(),
             };
             cycles.position.insert(*id, cycles.order.len());
@@ -1137,6 +1139,7 @@ pub fn check_ending<S: Terms>(
         origin,
         global: id,
         why,
+        error: None,
     };
     let facts = cycles
         .facts(id)
@@ -1512,6 +1515,7 @@ fn check_entry<S: Terms>(
         origin,
         global: id,
         why: Why::Ending(id),
+        error: None,
     };
     let info = kernel.info;
     let given = entry(&info.may_not_end, id);
@@ -1738,6 +1742,7 @@ impl<S: Terms> Rules<'_, S> {
             origin: self.store.origin(term).unwrap_or(Origin::CHECKER),
             global: self.global,
             why,
+            error: None,
         }
     }
 
@@ -1817,7 +1822,10 @@ impl<S: Terms> Rules<'_, S> {
         body: TermId,
     ) -> Result<(), Refusal> {
         let malformed = self.refuse(body, Why::Malformed);
-        let binders = self.store.telescope(telescope).ok_or(malformed)?;
+        let binders = self
+            .store
+            .telescope(telescope)
+            .ok_or_else(|| malformed.clone())?;
         let base = self.scope.len();
         for binder in binders {
             self.walk(binder.ty, None)?;
@@ -1859,9 +1867,9 @@ impl<S: Terms> Rules<'_, S> {
 
     fn walk_term(&mut self, term: TermId, tail: Option<usize>) -> Result<(), Refusal> {
         let malformed = self.refuse(term, Why::Malformed);
-        let node = self.store.term(term).ok_or(malformed)?;
+        let node = self.store.term(term).ok_or_else(|| malformed.clone())?;
         match node {
-            Term::Var(ix) => match self.bound(ix).ok_or(malformed)? {
+            Term::Var(ix) => match self.bound(ix).ok_or_else(|| malformed.clone())? {
                 Bound::Fix(fix) => self.call(fix, 0, term, tail),
                 Bound::Plain => Ok(()),
             },
@@ -1873,9 +1881,9 @@ impl<S: Terms> Rules<'_, S> {
             Term::App(head, args) => {
                 let args = self.store.terms(args);
                 let count = args.len() as u32;
-                match self.store.term(head).ok_or(malformed)? {
+                match self.store.term(head).ok_or_else(|| malformed.clone())? {
                     Term::Var(ix) => {
-                        if let Bound::Fix(fix) = self.bound(ix).ok_or(malformed)? {
+                        if let Bound::Fix(fix) = self.bound(ix).ok_or_else(|| malformed.clone())? {
                             self.call(fix, count, term, tail)?;
                         }
                     }
@@ -1908,8 +1916,8 @@ impl<S: Terms> Rules<'_, S> {
             // recursion (2.8).
             Term::Decided(_) => Ok(()),
             _ => {
-                let parts =
-                    parts_and_defaults(self.store, self.signature, node).ok_or(malformed)?;
+                let parts = parts_and_defaults(self.store, self.signature, node)
+                    .ok_or_else(|| malformed.clone())?;
                 self.walk_parts(&parts, tail)
             }
         }
@@ -1955,8 +1963,11 @@ impl<S: Terms> Rules<'_, S> {
         args: u32,
     ) -> Result<(), Refusal> {
         let malformed = self.refuse(term, Why::Malformed);
-        let data = self.store.fix_data(id).ok_or(malformed)?;
-        let binders = self.store.telescope(data.telescope).ok_or(malformed)?;
+        let data = self.store.fix_data(id).ok_or_else(|| malformed.clone())?;
+        let binders = self
+            .store
+            .telescope(data.telescope)
+            .ok_or_else(|| malformed.clone())?;
         let base = self.scope.len();
         for binder in binders {
             self.walk(binder.ty, None)?;
@@ -2111,6 +2122,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
             origin: self.store.origin(term).unwrap_or(Origin::CHECKER),
             global: self.global,
             why,
+            error: None,
         }
     }
 
@@ -2243,7 +2255,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
 
     fn walk_term(&mut self, term: TermId) -> Result<(), Refusal> {
         let malformed = self.refuse(term, Why::Malformed);
-        let node = self.store.term(term).ok_or(malformed)?;
+        let node = self.store.term(term).ok_or_else(|| malformed.clone())?;
         match node {
             Term::Var(_) | Term::Global(..) => {
                 if let Some(callee) = self.callee(node) {
@@ -2256,7 +2268,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
                 Ok(())
             }
             Term::App(head, args) => {
-                let head_node = self.store.term(head).ok_or(malformed)?;
+                let head_node = self.store.term(head).ok_or_else(|| malformed.clone())?;
                 let args = self.store.terms(args);
                 match self.callee(head_node) {
                     Some(callee) => {
@@ -2277,7 +2289,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
                 Ok(())
             }
             Term::Let(id) => {
-                let data = self.store.let_data(id).ok_or(malformed)?;
+                let data = self.store.let_data(id).ok_or_else(|| malformed.clone())?;
                 self.walk(data.ty)?;
                 self.walk(data.value)?;
                 let kind = if self.path_kind(data.value) == Some(Kind::Same) {
@@ -2293,7 +2305,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
                 walked
             }
             Term::Match(id) => {
-                let data = self.store.match_data(id).ok_or(malformed)?;
+                let data = self.store.match_data(id).ok_or_else(|| malformed.clone())?;
                 self.walk(data.scrutinee)?;
                 // A `match` on an address takes apart the value in the cell
                 // as any `match` takes apart its scrutinee, and names the
@@ -2312,9 +2324,12 @@ impl<'w, S: Terms> Pieces<'w, S> {
                 self.kinds.pop();
                 walked?;
                 for branch in self.store.branches(data.branches) {
-                    let count =
-                        branch_fields(self.store, self.signature, branch).ok_or(malformed)?;
-                    let hypotheses = self.store.telescope(branch.hypotheses).ok_or(malformed)?;
+                    let count = branch_fields(self.store, self.signature, branch)
+                        .ok_or_else(|| malformed.clone())?;
+                    let hypotheses = self
+                        .store
+                        .telescope(branch.hypotheses)
+                        .ok_or_else(|| malformed.clone())?;
                     let base = self.kinds.len();
                     self.kinds.extend((0..count).map(|_| field));
                     self.refine(branch.body, base);
@@ -2338,8 +2353,8 @@ impl<'w, S: Terms> Pieces<'w, S> {
             // `Rules` reads it.
             Term::Decided(_) => Ok(()),
             _ => {
-                let parts =
-                    parts_and_defaults(self.store, self.signature, node).ok_or(malformed)?;
+                let parts = parts_and_defaults(self.store, self.signature, node)
+                    .ok_or_else(|| malformed.clone())?;
                 let base = self.kinds.len();
                 let mut saved = None;
                 for part in &parts {
@@ -2414,11 +2429,13 @@ fn structural_cycle<S: Terms>(
             origin: origin_of(search.failed.or_else(|| first_site(&sites))),
             global: id,
             why: Why::Recursion,
+            error: None,
         }),
         None => Err(Refusal {
             origin: origin_of(first_site(&sites)),
             global: id,
             why: Why::Limit,
+            error: None,
         }),
     }
 }

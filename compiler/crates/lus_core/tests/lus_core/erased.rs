@@ -20,7 +20,6 @@
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{SizeReason, covers};
-use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, callee_binders_at};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::eval::{Cx, eval_at};
@@ -415,7 +414,6 @@ impl<'r> Run<'r> {
             &mut self.cx,
             &mut self.levels,
             &mut self.info,
-            &mut Orders::default(),
             group,
             &no_size,
         )
@@ -712,9 +710,6 @@ fn a_definition_of_type_type_is_erased_with_no_count() {
     let answer = run.check(&[wrapper]);
     assert!(run.erased(wrapper));
     assert!(errors_of(&answer, wrapper).is_empty());
-    // Rule 3 of `lang.md` 1.3 decides it from the type alone, so no use in
-    // the body was counted and the binding got no mark.
-    assert!(run.info.let_marks.is_empty());
 }
 
 #[test]
@@ -754,7 +749,6 @@ fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
     let answer = run.check(&[fact, proof]);
     assert!(run.erased(proof));
     assert!(errors_of(&answer, proof).is_empty());
-    assert!(run.info.let_marks.is_empty());
 }
 
 #[test]
@@ -1107,9 +1101,6 @@ fn a_mention_of_a_definition_of_a_type_counts_nothing_in_it() {
         only(&answer, runner).related,
         vec![(Origin(90), "a definition of a type")]
     );
-    // Rule 3 of `lang.md` 1.3 counts no use in a definition that gives a
-    // type, so the binding inside `Holder` never got a mark.
-    assert!(run.info.let_marks.is_empty());
 }
 
 // ---- what may not end --------------------------------------------------------
@@ -1621,7 +1612,6 @@ fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         group,
         &no_size,
     ));
@@ -1721,7 +1711,6 @@ fn a_definition_is_erased_tracked_or_runs_by_its_type() {
             &mut cx,
             &mut levels,
             &mut info,
-            &mut Orders::default(),
             &[*id],
             &no_size,
         ));
@@ -1961,7 +1950,6 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         &[mint],
         &no_size,
     ));
@@ -1971,7 +1959,6 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         &[both],
         &no_size,
     ));

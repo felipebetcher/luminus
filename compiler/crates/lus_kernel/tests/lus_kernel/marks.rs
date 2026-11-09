@@ -316,7 +316,12 @@ impl Fx {
         if let Err(refusal) = check_global(&mut kernel, id) {
             panic!("the test program is not well typed: {refusal:?}");
         }
-        check_marks(&mut kernel, id)
+        // The error the writer is shown is what the refusal says; these
+        // tests read where and why the kernel stopped.
+        check_marks(&mut kernel, id).map_err(|refusal| Refusal {
+            error: None,
+            ..refusal
+        })
     }
 }
 
@@ -330,6 +335,7 @@ fn refused(global: GlobalId, why: Why) -> Result<(), Refusal> {
         origin: HERE,
         global,
         why,
+        error: None,
     })
 }
 
@@ -867,16 +873,6 @@ fn a_loop_that_uses_an_owned_value_from_outside_is_refused() {
 fn a_loop_that_uses_a_copyable_value_from_outside_passes() {
     let (fx, f) = loop_from_outside(false);
     assert_eq!(fx.check(f), Ok(()));
-}
-
-#[test]
-fn the_tables_of_bindings_and_loops_are_not_read() {
-    let (fx, g) = state_passed_twice(Written::None);
-    let mut info = fx.info();
-    info.let_marks.clear();
-    info.loop_marks.clear();
-    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    assert_eq!(check_marks(&mut kernel, g), Ok(()));
 }
 
 // ---- records by path (`lang.md` 2.10) ---------------------------------------------

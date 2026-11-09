@@ -5,12 +5,10 @@
 //! infers nothing.
 //!
 //! It is trusted after the checker, and it shares no code with the checker's
-//! evaluation, conversion or passes: it reads the core as data only. Where
-//! a rule gives a goal to the arithmetic of 3.1 and no hole stands for it,
-//! the decision procedure proposes a certificate and the kernel's own
-//! checker of certificates runs it. A
-//! definition the checker accepted and the kernel refuses is a bug in the
-//! compiler, never an error of the program.
+//! evaluation, conversion or passes: it reads the core as data only, and
+//! searches nothing. A refusal of what the checker wrote is a bug in the
+//! compiler, never an error of the program; a refusal of a rule that the
+//! kernel alone checks is the writer's error ([`Why::blame`]).
 
 #![forbid(unsafe_code)]
 
@@ -60,7 +58,7 @@ use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use lus_term::check::CheckInfo;
+use lus_term::check::{CheckCode, CheckError, CheckInfo};
 use lus_term::ids::{
     CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
 };
@@ -69,8 +67,10 @@ use lus_term::store::TermStore;
 use lus_term::term::SortClass;
 
 /// Why the kernel refused a definition: the term it stopped at, the global
-/// that term belongs to, and the reason.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// that term belongs to, and the reason. A refusal of a rule of the program
+/// (`Kind::Rule`) may carry the error the writer is shown, with the data of
+/// its row of `lang.md` section 8; the kernel decides nothing by it.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Refusal {
     /// The term the kernel stopped at, as the elaborator numbered its place.
     pub origin: Origin,
@@ -78,6 +78,9 @@ pub struct Refusal {
     pub global: GlobalId,
     /// Why it stopped.
     pub why: Why,
+    /// What the writer is shown of a refusal of a rule, when the check that
+    /// refused says more than its place.
+    pub error: Option<Box<CheckError>>,
 }
 
 /// The reason of a refusal. There is one case for each rule the kernel checks,
@@ -275,6 +278,82 @@ pub enum Why {
     /// not fixed by the indices of the constructor's result, and is not of
     /// an objective type (rule 4 of `lang.md` 1.3, LUS2047).
     ClaimField,
+}
+
+/// Whom a refusal blames, which decides what the writer is shown
+/// (`docs/compiler.md` 3.5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blame {
+    /// The program breaks a rule that the kernel alone checks: the error is
+    /// the writer's, under the code of that rule's row of `lang.md` section 8.
+    Rule(CheckCode),
+    /// What the checker wrote is wrong: a term, a table, a certificate, a
+    /// level, a kind. The program is not wrong, the compiler is (LUS7001).
+    Checker,
+    /// A limit of the kernel was reached (LUS9002).
+    Limit,
+}
+
+impl Why {
+    /// Whom a refusal for this reason blames. A rule that the checker
+    /// enforces too is the checker's fault when the kernel finds it broken:
+    /// the checker reported it first, or let it through.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match`.
+    pub fn blame(self) -> Blame {
+        match self {
+            Why::Limit => Blame::Limit,
+            Why::Chosen => Blame::Rule(CheckCode::ChosenOnNoDefinition),
+            Why::Marks => Blame::Rule(CheckCode::Usage),
+            Why::ErasedUse => Blame::Rule(CheckCode::ErasedDefinitionAtRuntime),
+            Why::ErasedMatch => Blame::Rule(CheckCode::RuntimeMatchOnErased),
+            Why::Capture => Blame::Rule(CheckCode::CapturesARuntimeVariable),
+            Why::Dies => Blame::Rule(CheckCode::CellCannotDie),
+            Why::Action => Blame::Rule(CheckCode::ActionNotInCode),
+            Why::Atomic => Blame::Rule(CheckCode::MoreThanOneInstruction),
+            Why::Order => Blame::Rule(CheckCode::OrderNotAdmitted),
+            Why::Subjective => Blame::Rule(CheckCode::CapturesAFact),
+            Why::Sequential => Blame::Rule(CheckCode::NotOfSequentialInvariant),
+            Why::Malformed
+            | Why::Meta
+            | Why::NoBody
+            | Why::Arity
+            | Why::Mismatch
+            | Why::NoBranch
+            | Why::Coverage(_)
+            | Why::Unproved
+            | Why::Evidence
+            | Why::Reading(_)
+            | Why::Universe
+            | Why::Instance
+            | Why::Positivity { .. }
+            | Why::Recursion
+            | Why::Ending(_)
+            | Why::Actions(_)
+            | Why::Erased
+            | Why::Class
+            | Why::Key
+            | Why::Const
+            | Why::Cell
+            | Why::FrameMark
+            | Why::Whole
+            | Why::Cut
+            | Why::Mend
+            | Why::NoPart
+            | Why::Root
+            | Why::Blocking
+            | Why::Static
+            | Why::Device
+            | Why::Table
+            | Why::Stored
+            | Why::Hidden
+            | Why::Tagged
+            | Why::Claim
+            | Why::ClaimField => Blame::Checker,
+        }
+    }
 }
 
 impl fmt::Display for Why {
@@ -808,10 +887,35 @@ impl<'a, S: Terms> Kernel<'a, S> {
     ///
     /// Constant time.
     pub fn refuse(&self, origin: Origin, why: Why) -> Refusal {
+        // A rule broken at a term the checker made stands at the innermost
+        // term the source wrote around it, where the writer can read it.
+        let origin = match origin.is_checker() && matches!(why.blame(), Blame::Rule(_)) {
+            true => self.cache.near,
+            false => origin,
+        };
         Refusal {
             origin,
             global: self.global,
             why,
+            error: None,
+        }
+    }
+
+    /// A refusal of a rule of the program, at `origin`, with the error the
+    /// writer is shown (`Blame::Rule`).
+    ///
+    /// # Cost
+    ///
+    /// Constant time, and one allocation for the error.
+    pub fn refuse_with(&self, origin: Origin, why: Why, error: CheckError) -> Refusal {
+        let refusal = self.refuse(origin, why);
+        let error = CheckError {
+            origin: refusal.origin,
+            ..error
+        };
+        Refusal {
+            error: Some(Box::new(error)),
+            ..refusal
         }
     }
 

@@ -12,82 +12,9 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
 use lus_elab::items::ItemRef;
 use lus_elab::{Elaboration, Session};
-use lus_kernel::{Refusal, Why};
 use lus_term::ids::{GlobalId, Origin, TermId};
 use lus_term::signature::GlobalKind;
 use lus_term::term::{SortClass, Term};
-
-/// What a refusal of the kernel tells the reader to do: the program is not
-/// wrong, the compiler is (`lang.md` section 8, LUS7001).
-pub(crate) const KERNEL_NOTE: &str =
-    "this is a bug in the compiler: the file that shows it is worth reporting";
-
-/// What LUS9002 says of a definition the kernel could not finish.
-pub(crate) const KERNEL_LIMIT: &str =
-    "this definition is deeper than the kernel goes, or takes more steps than it counts";
-
-/// LUS7001 for one refusal of the kernel: at the term the kernel stopped at,
-/// with the definition, the reason in one sentence, and the note that asks
-/// for the file. A refusal that names no place stands at the definition. A
-/// limit the kernel reached is LUS9002 at the definition, with no note.
-pub(crate) fn kernel_refusal(
-    session: &Session,
-    run: &Elaboration,
-    global_name: &dyn Fn(GlobalId) -> String,
-    refusal: &Refusal,
-) -> Diagnostic {
-    let definition = definition_loc(session, run, refusal.global);
-    let at = if refusal.origin.is_checker() {
-        definition
-    } else {
-        run.ctx().loc(refusal.origin)
-    };
-    // A limit of the kernel is a limit of the compiler, as the checker's
-    // are: no rule was broken (`lang.md` section 8, LUS9002).
-    if refusal.why == Why::Limit {
-        return Diagnostic::new(codes::TERM_TOO_DEEP, definition, KERNEL_LIMIT)
-            .with_data("definition", Data::str(global_name(refusal.global)));
-    }
-    let made = Diagnostic::new(
-        codes::KERNEL_REFUSES_A_DEFINITION,
-        at,
-        refusal.why.to_string(),
-    )
-    .with_data("definition", Data::str(global_name(refusal.global)));
-    let made = match refusal.why {
-        Why::Coverage(ctor) => made.with_data("constructor", Data::str(ctor_name(run, ctor))),
-        Why::Positivity { ctor, field } => made
-            .with_data("constructor", Data::str(ctor_name(run, ctor)))
-            .with_data("field", Data::str(field.to_string())),
-        Why::Ending(entry) => made.with_data("entry", Data::str(global_name(entry))),
-        Why::Reading(differs) => made.with_data("first difference", Data::str(differs.to_string())),
-        _ => made,
-    };
-    made.with_note(definition, KERNEL_NOTE)
-}
-
-/// Where the definition a global belongs to writes its name. A global with no
-/// item of its own, such as a `type` declared inside a definition, belongs
-/// to the definition its type was written in.
-fn definition_loc(session: &Session, run: &Elaboration, global: GlobalId) -> Loc {
-    item_of(run, global)
-        .and_then(|item| item_name_loc(session, item))
-        .unwrap_or_else(|| run.ctx().definition_loc())
-}
-
-/// The item a global belongs to: its own, or the one of the definition its
-/// type was written in.
-pub(crate) fn item_of(run: &Elaboration, global: GlobalId) -> Option<ItemRef> {
-    if let Some(item) = run.ctx().item_of_global(global) {
-        return Some(item);
-    }
-    let cx = run.ctx().cx();
-    let ty = cx.signature().global(global)?.ty;
-    let origin = cx.store().origin(ty)?;
-    run.ctx()
-        .definition_of_origin(origin)
-        .map(|definition| definition.item)
-}
 
 /// Where an item writes its name.
 fn item_name_loc(session: &Session, item: ItemRef) -> Option<Loc> {
@@ -166,15 +93,6 @@ fn declared_class(run: &Elaboration, ty: TermId) -> Option<&'static str> {
         }
     }
     None
-}
-
-/// The name of a constructor, as the source wrote it.
-fn ctor_name(run: &Elaboration, ctor: lus_term::ids::CtorId) -> String {
-    run.ctx()
-        .cx()
-        .signature()
-        .ctor(ctor)
-        .map_or_else(|| "_".to_string(), |decl| run.ctx().text_of(decl.name))
 }
 
 /// LUS6005 for a file that defines no `main`: it points at the start of the
@@ -544,6 +462,7 @@ fn c_type(ctype: CType) -> String {
 mod tests {
     use super::*;
     use lus_backend::rir::{LayoutId, VariantId};
+    use lus_kernel::{Refusal, Why};
     use lus_term::ids::CtorId;
 
     /// A type and a function over it, with the two modules every module
@@ -601,10 +520,9 @@ public flip = function (b: Bit) -> Bit {
     }
 
     #[test]
-    fn the_kernel_runs_only_on_a_run_with_no_error_and_then_on_every_global() {
+    fn the_kernel_checks_what_elaborated_on_a_run_with_errors_and_every_global_on_a_clean_run() {
         // `wrong` fails in phase 2 and `unused` is refused by the count of the
-        // uses, so the run compiles nothing and the kernel says nothing
-        // (`lang.md` section 8), whatever `flip` is.
+        // uses, so the run compiles nothing (`lang.md` section 8).
         let text = format!(
             "{BIT}public wrong = function (b: Bit) -> Bit {{ flip }};\n\
              public unused = function (b: linear Bit) -> Bit {{ .off }};\n"
@@ -621,8 +539,12 @@ public flip = function (b: Bit) -> Bit {
             .map(|diag| diag.code)
             .collect();
         assert_eq!(found, [codes::TYPE_MISMATCH, codes::USAGE_DOES_NOT_MATCH]);
+        // The kernel checks what elaborated, `flip`, and takes `wrong` and
+        // `unused` by their declared types: it refuses nothing more.
+        let mut run = lus_elab::elaborate(&session);
+        let findings = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
         let pipeline = crate::pipeline::Pipeline::stopped();
-        assert!(crate::kernel(&session, &mut run, &passes, pipeline).is_empty());
+        assert!(crate::kernel(&session, &mut run, &findings, false, pipeline).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
 
         // With no error, every global of the run goes to the kernel, which
@@ -640,12 +562,13 @@ public flip = function (b: Bit) -> Bit {
         );
         assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
         assert!(passes.is_empty(), "{passes:?}");
-        let globals = crate::kernel_globals(&run);
+        let globals = lus_elab::kernel::globals(&run);
         for name in ["flip", "twice"] {
             assert!(globals.contains(&global_named(&run, name)), "{name}");
         }
+        let findings = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
         let pipeline = crate::pipeline::Pipeline::stopped();
-        assert!(crate::kernel(&session, &mut run, &passes, pipeline).is_empty());
+        assert!(crate::kernel(&session, &mut run, &findings, false, pipeline).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -662,8 +585,9 @@ public flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             global: flip,
             why: Why::Marks,
+            error: None,
         };
-        let made = kernel_refusal(&session, &run, &names, &refusal);
+        let made = lus_elab::kernel::fault(&run, &names, &refusal);
         assert_eq!(made.code, codes::KERNEL_REFUSES_A_DEFINITION);
         assert_eq!(made.message, Why::Marks.to_string());
         assert_eq!(made.data, vec![("definition", Data::str(names(flip)))]);
@@ -673,7 +597,7 @@ public flip = function (b: Bit) -> Bit {
         assert_eq!(text.get(made.loc.span.range()), Some("flip"));
         assert_eq!(made.notes.len(), 1);
         assert_eq!(made.notes[0].loc, made.loc);
-        assert_eq!(made.notes[0].message, KERNEL_NOTE);
+        assert_eq!(made.notes[0].message, lus_elab::kernel::KERNEL_NOTE);
 
         let signature = run.ctx().cx().signature();
         let Some(off) = (0..signature.ctor_count()).map(CtorId::new).find(|id| {
@@ -687,7 +611,7 @@ public flip = function (b: Bit) -> Bit {
             why: Why::Coverage(off),
             ..refusal
         };
-        let made = kernel_refusal(&session, &run, &names, &refusal);
+        let made = lus_elab::kernel::fault(&run, &names, &refusal);
         assert_eq!(made.data.get(1), Some(&("constructor", Data::str("off"))));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -707,10 +631,11 @@ public flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             global: flip,
             why: Why::Limit,
+            error: None,
         };
-        let made = kernel_refusal(&session, &run, &names, &refusal);
+        let made = lus_elab::kernel::fault(&run, &names, &refusal);
         assert_eq!(made.code, codes::TERM_TOO_DEEP);
-        assert_eq!(made.message, KERNEL_LIMIT);
+        assert_eq!(made.message, lus_elab::kernel::KERNEL_LIMIT);
         assert_eq!(made.data, vec![("definition", Data::str(names(flip)))]);
         let text = session.sources.text(made.loc.file);
         assert_eq!(text.get(made.loc.span.range()), Some("flip"));

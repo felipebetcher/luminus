@@ -10,11 +10,10 @@
 
 use std::fmt::Write as _;
 
-use lus_core::print::{InferredMarks, PrintOptions};
+use lus_core::print::PrintOptions;
 use lus_core::quote::printed_calls;
 use lus_core::zonk::zonk;
-use lus_term::check::CheckInfo;
-use lus_term::ids::{FixId, GlobalId, LetId, Lvl, Mark, TermId};
+use lus_term::ids::{GlobalId, Lvl, TermId};
 use lus_term::signature::GlobalKind;
 
 use lus_diag::source::SourceMap;
@@ -93,29 +92,6 @@ fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
     out
 }
 
-/// The marks of a run as the printer asks for them. A binding and the state
-/// of a loop carry no mark in the source, so a dump shows the one that was
-/// inferred (`lang.md` 1.2).
-struct Marks<'a> {
-    info: &'a CheckInfo,
-}
-
-impl InferredMarks for Marks<'_> {
-    fn let_mark(&self, id: LetId) -> Option<Mark> {
-        self.info.let_marks.get(id.index() as usize).copied()
-    }
-
-    fn loop_marks(&self, id: FixId) -> Option<&[Mark]> {
-        // The pass leaves the row of a local function empty, and a loop
-        // always has state, so an empty row is nothing inferred.
-        let found = self.info.loop_marks.get(id.index() as usize)?;
-        if found.is_empty() {
-            return None;
-        }
-        Some(found)
-    }
-}
-
 /// Every hole of one file, in the order they were found, each as four kinds
 /// of line:
 ///
@@ -166,9 +142,6 @@ fn written<'r>(run: &mut Elaboration<'_, 'r>, term: TermId) -> String {
         let term = zonk(cx, Lvl(0), term).unwrap_or(term);
         (term, printed_calls(cx, Lvl(0), term).unwrap_or_default())
     });
-    let marks = Marks {
-        info: run.check_info(),
-    };
     run.ctx()
-        .print_with_marks(term, &[], PrintOptions::verbose(), &marks, &calls)
+        .print_written_as(term, &[], PrintOptions::verbose(), &calls)
 }

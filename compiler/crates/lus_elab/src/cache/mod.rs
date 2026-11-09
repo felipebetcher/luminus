@@ -260,8 +260,6 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                         && one.may_not_end == other.may_not_end
                         && one.holds_endless == other.holds_endless
                         && one.action == other.action
-                        && one.lets == other.lets
-                        && one.loops == other.loops
                 }
                 (one, other) => one.is_none() && other.is_none(),
             },
@@ -2041,8 +2039,7 @@ lus_image::image_struct!(CtorOut {
 });
 
 /// What the passes found of a body: the kind of its global, whether it may
-/// not end, whether it is an action, and the marks of its bindings and
-/// loops, by the place of their ops in the piece.
+/// not end, and whether it is an action.
 #[derive(Clone, Debug)]
 pub(crate) struct Passes {
     /// Whether the passes ran over each part as the elaborator left it, or
@@ -2056,8 +2053,6 @@ pub(crate) struct Passes {
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
-    lets: Vec<(u32, lus_term::ids::Mark)>,
-    loops: Vec<(u32, Vec<lus_term::ids::Mark>)>,
 }
 
 lus_image::image_struct!(Passes {
@@ -2066,9 +2061,7 @@ lus_image::image_struct!(Passes {
     erased,
     may_not_end,
     holds_endless,
-    action,
-    lets,
-    loops
+    action
 });
 
 /// What the passes found of a body taken from an entry, by the ids it has in
@@ -2084,8 +2077,6 @@ pub(crate) struct Taken {
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
-    lets: Vec<(lus_term::ids::LetId, lus_term::ids::Mark)>,
-    loops: Vec<(lus_term::ids::FixId, Vec<lus_term::ids::Mark>)>,
 }
 
 // ---- what the run knows of its statements ----------------------------------
@@ -3496,7 +3487,6 @@ fn apply_whole(
     }
     let mut passes_made = None;
     if let (Some(passes), Some((global, _))) = (entry.passes.take(), item_global) {
-        let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: Some(sum),
             per_part: passes.per_part,
@@ -3505,18 +3495,6 @@ fn apply_whole(
             may_not_end: passes.may_not_end,
             holds_endless: passes.holds_endless,
             action: passes.action,
-            lets: passes
-                .lets
-                .iter()
-                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
-                .collect(),
-            loops: passes
-                .loops
-                .iter()
-                .filter_map(|(op, marks)| {
-                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
-                })
-                .collect(),
         };
         passes_made = Some((global, taken));
     }
@@ -4176,7 +4154,6 @@ fn load(
     };
     let mut taken_passes = None;
     if let Some(passes) = entry.passes.take() {
-        let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: None,
             per_part: passes.per_part,
@@ -4185,18 +4162,6 @@ fn load(
             may_not_end: passes.may_not_end,
             holds_endless: passes.holds_endless,
             action: passes.action,
-            lets: passes
-                .lets
-                .iter()
-                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
-                .collect(),
-            loops: passes
-                .loops
-                .iter()
-                .filter_map(|(op, marks)| {
-                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
-                })
-                .collect(),
         };
         taken_passes = Some(taken);
     }
@@ -5132,24 +5097,6 @@ fn entry_of(
             .copied()
             .unwrap_or(0),
         action: ctx.cx().signature().is_action(global),
-        lets: export
-            .let_places()
-            .into_iter()
-            .filter_map(|(id, op)| {
-                info.let_marks
-                    .get(id.index() as usize)
-                    .map(|mark| (op, *mark))
-            })
-            .collect(),
-        loops: export
-            .fix_places()
-            .into_iter()
-            .filter_map(|(id, op)| {
-                info.loop_marks
-                    .get(id.index() as usize)
-                    .map(|marks| (op, marks.clone()))
-            })
-            .collect(),
     });
     let piece = export.finish();
     let starts = pending.starts;
@@ -5772,17 +5719,6 @@ pub(crate) fn apply_passes(
         taken.holds_endless,
         0,
     );
-    for (id, mark) in &taken.lets {
-        put(
-            &mut info.let_marks,
-            id.index(),
-            *mark,
-            lus_term::ids::Mark::Erased,
-        );
-    }
-    for (id, marks) in &taken.loops {
-        put(&mut info.loop_marks, id.index(), marks.clone(), Vec::new());
-    }
     true
 }
 

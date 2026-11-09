@@ -72,8 +72,8 @@ pub fn check_positivity<S: Terms>(
 ) -> Result<(), Refusal> {
     let (store, signature) = (kernel.store, kernel.signature);
     let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
-    let decl = signature.type_con(id).ok_or(malformed)?;
-    let selves = cycle_of(store, signature, id).ok_or(malformed)?;
+    let decl = signature.type_con(id).ok_or_else(|| malformed.clone())?;
+    let selves = cycle_of(store, signature, id).ok_or_else(|| malformed.clone())?;
     let params = store.telescope_len(decl.own_params);
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
@@ -84,8 +84,11 @@ pub fn check_positivity<S: Terms>(
     let mut reach = BTreeMap::new();
     let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
-        let fields = signature.ctor(*ctor).ok_or(malformed)?.own_fields;
-        let binders = store.telescope(fields).ok_or(malformed)?;
+        let fields = signature
+            .ctor(*ctor)
+            .ok_or_else(|| malformed.clone())?
+            .own_fields;
+        let binders = store.telescope(fields).ok_or_else(|| malformed.clone())?;
         for (field, binder) in binders.iter().enumerate() {
             let field = u32::try_from(field).unwrap_or(u32::MAX);
             let refused = kernel.refuse_at(binder.ty, Why::Positivity { ctor: *ctor, field });
@@ -96,7 +99,9 @@ pub fn check_positivity<S: Terms>(
             targets.extend(marked.iter().map(|param| Target::Param(Lvl(*param))));
             // The type of each variable in scope: the parameters, then the
             // fields before this one, each under the variables before it.
-            let param_binders = store.telescope(decl.own_params).ok_or(malformed)?;
+            let param_binders = store
+                .telescope(decl.own_params)
+                .ok_or_else(|| malformed.clone())?;
             let before = param_binders
                 .iter()
                 .chain(binders.iter().take(field as usize));
@@ -581,9 +586,11 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Fix(id, env, spine) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                let data = store.fix_data(*id).ok_or(malformed)?;
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
                 let count = store.telescope_len(data.telescope);
-                let binders = store.telescope(data.telescope).ok_or(malformed)?;
+                let binders = store
+                    .telescope(data.telescope)
+                    .ok_or_else(|| malformed.clone())?;
                 Ok(self.occurs_telescope(env, binders)?
                     || self.occurs_term(env, count, data.result)?
                     || self.occurs_term(env, count.saturating_add(1), data.body)?
@@ -591,7 +598,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Decided(id, spine) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                let goal = store.decided(*id).ok_or(malformed)?.goal;
+                let goal = store.decided(*id).ok_or_else(|| malformed.clone())?.goal;
                 Ok(self.occurs_term(&Env::new(), 0, goal)? || self.occurs_spine(spine)?)
             }
             ValueKind::Array(..)
@@ -639,11 +646,11 @@ impl<S: Terms> Walker<'_, '_, S> {
                 Elim::Proj(_) => false,
                 Elim::Match(id, env) => {
                     let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                    let data = store.match_data(*id).ok_or(malformed)?;
+                    let data = store.match_data(*id).ok_or_else(|| malformed.clone())?;
                     let mut found = false;
                     for branch in store.branches(data.branches) {
-                        let count =
-                            branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+                        let count = branch_fields(store, self.kernel.signature, branch)
+                            .ok_or_else(|| malformed.clone())?;
                         let count = count.saturating_add(store.telescope_len(branch.hypotheses));
                         if self.occurs_term(env, count, branch.body)? {
                             found = true;
@@ -704,8 +711,12 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(true);
             }
             let mut out = Vec::new();
-            if let Some(body) = signature.global(at).ok_or(malformed)?.body() {
-                mentions(store, signature, body, &mut out).ok_or(malformed)?;
+            if let Some(body) = signature
+                .global(at)
+                .ok_or_else(|| malformed.clone())?
+                .body()
+            {
+                mentions(store, signature, body, &mut out).ok_or_else(|| malformed.clone())?;
             }
             for node in out {
                 match node {
@@ -745,11 +756,11 @@ impl<S: Terms> Walker<'_, '_, S> {
                 found = true;
                 break;
             }
-            let decl = signature.global(at).ok_or(malformed)?;
+            let decl = signature.global(at).ok_or_else(|| malformed.clone())?;
             let mut out = Vec::new();
-            mentions(store, signature, decl.ty, &mut out).ok_or(malformed)?;
+            mentions(store, signature, decl.ty, &mut out).ok_or_else(|| malformed.clone())?;
             if let Some(body) = decl.body() {
-                mentions(store, signature, body, &mut out).ok_or(malformed)?;
+                mentions(store, signature, body, &mut out).ok_or_else(|| malformed.clone())?;
             }
             for node in out {
                 match node {
@@ -959,8 +970,13 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn arity_of(&self, id: GlobalId) -> Result<Option<usize>, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        Ok(match store.term(ty).ok_or(malformed)? {
+        let ty = self
+            .kernel
+            .signature
+            .global(id)
+            .ok_or_else(|| malformed.clone())?
+            .ty;
+        Ok(match store.term(ty).ok_or_else(|| malformed.clone())? {
             Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
             _ => None,
         })
@@ -1037,9 +1053,14 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn probe(&mut self, id: GlobalId, target: Target<'_>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        let binders = match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
+        let ty = self
+            .kernel
+            .signature
+            .global(id)
+            .ok_or_else(|| malformed.clone())?
+            .ty;
+        let binders = match store.term(ty).ok_or_else(|| malformed.clone())? {
+            Term::Pi(binders, _, _) => store.telescope(binders).ok_or_else(|| malformed.clone())?,
             _ => return Ok(false),
         };
         let mut scope = BTreeMap::new();
@@ -1120,7 +1141,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn stuck_match(&mut self, scrutinee: Value, id: MatchId, env: &Env) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let data = store.match_data(id).ok_or(malformed)?;
+        let data = store.match_data(id).ok_or_else(|| malformed.clone())?;
         // A `match` on an address reads its tag from the cell, not from a
         // value of a type.
         if data.place.is_some() || data.type_con.is_some_and(|former| self.is_self(former)) {
@@ -1152,12 +1173,15 @@ impl<S: Terms> Walker<'_, '_, S> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
         for branch in store.branches(data.branches) {
-            let fields = branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+            let fields = branch_fields(store, self.kernel.signature, branch)
+                .ok_or_else(|| malformed.clone())?;
             let mut inner = env.clone();
             for _ in 0..fields {
                 inner = inner.push(self.fresh_clean());
             }
-            let hypotheses = store.telescope(branch.hypotheses).ok_or(malformed)?;
+            let hypotheses = store
+                .telescope(branch.hypotheses)
+                .ok_or_else(|| malformed.clone())?;
             for hypothesis in hypotheses {
                 let held = self.strictly(tainted.clone(), |walker| {
                     walker.occurs_term(&inner, 0, hypothesis.ty)
@@ -1250,7 +1274,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             self.kernel
                 .signature
                 .type_con(id)
-                .ok_or(malformed)?
+                .ok_or_else(|| malformed.clone())?
                 .own_params,
         );
         for (at, arg) in args.into_iter().enumerate() {
@@ -1275,9 +1299,14 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn declared(&mut self, id: GlobalId, args: Vec<Item>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        let binders = match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
+        let ty = self
+            .kernel
+            .signature
+            .global(id)
+            .ok_or_else(|| malformed.clone())?
+            .ty;
+        let binders = match store.term(ty).ok_or_else(|| malformed.clone())? {
+            Term::Pi(binders, _, _) => store.telescope(binders).ok_or_else(|| malformed.clone())?,
             _ => &[],
         };
         // The `Give` of a `Trade` and the type a judgment speaks of are read as

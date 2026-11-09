@@ -22,6 +22,7 @@
 use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
+use lus_term::check::{CheckCode, CheckError, Datum};
 use lus_term::ids::{CtorId, GlobalId, Lvl, Origin};
 use lus_term::library::Known;
 
@@ -71,6 +72,19 @@ enum Order {
     Sequential,
 }
 
+impl Order {
+    /// The order as the source writes it.
+    fn written(self) -> &'static str {
+        match self {
+            Order::Relaxed => ".Relaxed",
+            Order::Acquire => ".Acquire",
+            Order::Release => ".Release",
+            Order::AcquireRelease => ".AcquireRelease",
+            Order::Sequential => ".Sequential",
+        }
+    }
+}
+
 /// Checks the orders the calls of the global `id` give, and those of every
 /// instance its calls reach with their keys closed (`Why::MemoryOrder`).
 ///
@@ -116,11 +130,70 @@ fn check_calls<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(),
         if rests {
             continue;
         }
-        if !walk.admits(kernel, call.callee, &call.keys)? {
-            return Err(kernel.refuse(call.at, Why::Order));
+        if let Some(bad) = walk.admits(kernel, call.callee, &call.keys, call.at)? {
+            return Err(refused(kernel, call.at, bad));
         }
     }
     Ok(())
+}
+
+/// An order an instruction does not admit: the instruction, the place of
+/// its key among its binders, the order given, what it admits, and the call
+/// of the instruction.
+#[derive(Clone, Copy, Debug)]
+struct Bad {
+    instruction: GlobalId,
+    key: usize,
+    order: Order,
+    admitted: &'static [Order],
+    at: Origin,
+}
+
+/// LUS4026 at `at`, the call the walk started from (`lang.md` section 8).
+fn refused<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin, bad: Bad) -> Refusal {
+    let key = declared_type(kernel, bad.instruction, Origin::CHECKER)
+        .and_then(|ty| whnf(kernel, &ty))
+        .ok()
+        .and_then(|ty| match ty.kind() {
+            ValueKind::Pi(telescope, ..) => {
+                let keys: Vec<_> = crate::eval::binders(kernel, telescope, Origin::CHECKER)
+                    .ok()?
+                    .into_iter()
+                    .filter(|binder| binder.key)
+                    .collect();
+                keys.get(bad.key).map(|binder| binder.name)
+            }
+            _ => None,
+        });
+    let mut error = CheckError::new(at, CheckCode::OrderNotAdmitted)
+        .with("instruction", Datum::Global(bad.instruction));
+    if let Some(key) = key {
+        error = error.with("key", Datum::Name(key));
+    }
+    error = error
+        .with("order", Datum::Text(bad.order.written()))
+        .with("admitted", Datum::Text(listed(bad.admitted)));
+    if bad.at != at && !bad.at.is_checker() {
+        error = error.at(bad.at, "the call that takes the order");
+    }
+    kernel.refuse_with(at, Why::Order, error)
+}
+
+/// The orders an instruction admits, as LUS4026 lists them.
+fn listed(orders: &[Order]) -> &'static str {
+    match orders {
+        [Order::Relaxed, Order::Acquire, Order::Sequential] => {
+            "`.Relaxed`, `.Acquire`, `.Sequential`"
+        }
+        [Order::Relaxed, Order::Release, Order::Sequential] => {
+            "`.Relaxed`, `.Release`, `.Sequential`"
+        }
+        [Order::Acquire, Order::Release, Order::Sequential] => {
+            "`.Acquire`, `.Release`, `.Sequential`"
+        }
+        [Order::Release, Order::Sequential] => "`.Release`, `.Sequential`",
+        _ => "",
+    }
 }
 
 /// The levels of the keys of the global `id` in its body: its binders are
@@ -145,21 +218,35 @@ fn key_levels<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<Vec<
 /// as admitted: what it reaches is read where it was first met.
 #[derive(Default)]
 struct Instances {
-    read: BTreeMap<GlobalId, Vec<(Vec<Value>, bool)>>,
+    read: BTreeMap<GlobalId, Vec<Instance>>,
     count: usize,
 }
 
+/// One instance read: its keys, and the first order it reaches that is not
+/// admitted.
+type Instance = (Vec<Value>, Option<Bad>);
+
 impl Instances {
-    /// True when the call of `callee` with the closed `keys` gives orders
-    /// its instructions admit, in it and in every instance it reaches.
+    /// The first order the call of `callee` with the closed `keys`, at
+    /// `at`, gives that its instruction does not admit, in it or in an
+    /// instance it reaches; `None` when every one is admitted.
     fn admits<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
-    ) -> Result<bool, Refusal> {
+        at: Origin,
+    ) -> Result<Option<Bad>, Refusal> {
         if let Some(admitted) = instruction(kernel, callee) {
-            return orders_admitted(kernel, admitted, keys);
+            return Ok(
+                orders_admitted(kernel, admitted, keys)?.map(|(key, order, admitted)| Bad {
+                    instruction: callee,
+                    key,
+                    order,
+                    admitted,
+                    at,
+                }),
+            );
         }
         if let Some(known) = self.find(kernel, callee, keys)? {
             return Ok(known);
@@ -171,7 +258,7 @@ impl Instances {
         self.read
             .entry(callee)
             .or_default()
-            .push((keys.to_vec(), true));
+            .push((keys.to_vec(), None));
         let levels = key_levels(kernel, callee)?;
         let map: BTreeMap<Lvl, Value> = levels.into_iter().zip(keys.iter().cloned()).collect();
         let calls = calls_of(kernel, callee)?;
@@ -180,12 +267,12 @@ impl Instances {
             for key in &call.keys {
                 given.push(substitute(kernel, key, &map)?);
             }
-            if !self.admits(kernel, call.callee, &given)? {
-                self.set(kernel, callee, keys, false)?;
-                return Ok(false);
+            if let Some(bad) = self.admits(kernel, call.callee, &given, call.at)? {
+                self.set(kernel, callee, keys, Some(bad))?;
+                return Ok(Some(bad));
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
     /// What the walk found of the instance of `callee` at `keys`, when it
@@ -195,10 +282,10 @@ impl Instances {
         kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
-    ) -> Result<Option<bool>, Refusal> {
-        for (read, admitted) in self.read.get(&callee).into_iter().flatten() {
+    ) -> Result<Option<Option<Bad>>, Refusal> {
+        for (read, bad) in self.read.get(&callee).into_iter().flatten() {
             if same_keys(kernel, read, keys)? {
-                return Ok(Some(*admitted));
+                return Ok(Some(*bad));
             }
         }
         Ok(None)
@@ -209,7 +296,7 @@ impl Instances {
         kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
-        admitted: bool,
+        admitted: Option<Bad>,
     ) -> Result<(), Refusal> {
         let Some(list) = self.read.get_mut(&callee) else {
             return Ok(());
@@ -262,16 +349,17 @@ fn same_keys<S: Terms>(
     Ok(true)
 }
 
+const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
+const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
+const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
+const RISE: &[Order] = &[Order::Release, Order::Sequential];
+
 /// For an instruction of `lang.md` 4.10, the orders each of its keys
 /// admits, in the order of its keys: `None` for a key that admits any.
 fn instruction<S: Terms>(
     kernel: &Kernel<'_, S>,
     callee: GlobalId,
 ) -> Option<&'static [Option<&'static [Order]>]> {
-    const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
-    const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
-    const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
-    const RISE: &[Order] = &[Order::Release, Order::Sequential];
     let at = kernel
         .signature
         .builtins()
@@ -297,10 +385,10 @@ fn instruction<S: Terms>(
 /// that rests on a key is read at each instance.
 fn orders_admitted<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    admitted: &[Option<&[Order]>],
+    admitted: &[Option<&'static [Order]>],
     keys: &[Value],
-) -> Result<bool, Refusal> {
-    for (allowed, key) in admitted.iter().zip(keys) {
+) -> Result<Option<NotAdmitted>, Refusal> {
+    for (number, (allowed, key)) in admitted.iter().zip(keys).enumerate() {
         let Some(allowed) = allowed else {
             continue;
         };
@@ -312,11 +400,15 @@ fn orders_admitted<S: Terms>(
             continue;
         };
         if !allowed.contains(&order) {
-            return Ok(false);
+            return Ok(Some((number, order, allowed)));
         }
     }
-    Ok(true)
+    Ok(None)
 }
+
+/// A key an instruction is given an order it does not admit: its place
+/// among the instruction's keys, the order, and what the key admits.
+type NotAdmitted = (usize, Order, &'static [Order]);
 
 /// The order the constructor `ctor` of `MemoryOrder` is.
 fn order_of<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Order> {

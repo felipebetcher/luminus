@@ -958,8 +958,16 @@ fn a_key_given_a_ghost_or_a_closed_computation_is_refused() {
             scan(fx, x, n)
         });
         let refusal = typed(&mut fx, term).err();
-        assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "ghost: {ghost}");
-        assert_eq!(refusal.map(|r| r.origin), Some(HERE), "ghost: {ghost}");
+        assert_eq!(
+            refusal.as_ref().map(|r| r.why),
+            Some(Why::Const),
+            "ghost: {ghost}"
+        );
+        assert_eq!(
+            refusal.as_ref().map(|r| r.origin),
+            Some(HERE),
+            "ghost: {ghost}"
+        );
     }
 }
 
@@ -973,8 +981,8 @@ fn a_key_given_a_runtime_variable_is_refused() {
         scan(fx, x, n)
     });
     let refusal = typed(&mut fx, term).err();
-    assert_eq!(refusal.map(|r| r.why), Some(Why::Key));
-    assert_eq!(refusal.map(|r| r.origin), Some(HERE));
+    assert_eq!(refusal.as_ref().map(|r| r.why), Some(Why::Key));
+    assert_eq!(refusal.as_ref().map(|r| r.origin), Some(HERE));
 }
 
 #[test]
@@ -1692,8 +1700,8 @@ fn a_const_whose_value_form_is_wrong_is_refused() {
     let constant = const_ten(&mut fx, 9);
     let constant = here(&mut fx, constant);
     let refusal = typed(&mut fx, constant).err();
-    assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
-    assert_eq!(refusal.map(|r| r.origin), Some(HERE));
+    assert_eq!(refusal.as_ref().map(|r| r.why), Some(Why::Const));
+    assert_eq!(refusal.as_ref().map(|r| r.origin), Some(HERE));
 }
 
 #[test]
@@ -1723,8 +1731,16 @@ fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
             here(fx, constant)
         });
         let refusal = typed(&mut fx, term).err();
-        assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "case {case}");
-        assert_eq!(refusal.map(|r| r.origin), Some(HERE), "case {case}");
+        assert_eq!(
+            refusal.as_ref().map(|r| r.why),
+            Some(Why::Const),
+            "case {case}"
+        );
+        assert_eq!(
+            refusal.as_ref().map(|r| r.origin),
+            Some(HERE),
+            "case {case}"
+        );
     }
 }
 
@@ -1737,8 +1753,8 @@ fn a_const_that_carries_no_value_form_is_refused() {
     let constant = fx.b.const_of(written, written);
     let constant = here(&mut fx, constant);
     let refusal = typed(&mut fx, constant).err();
-    assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
-    assert_eq!(refusal.map(|r| r.origin), Some(HERE));
+    assert_eq!(refusal.as_ref().map(|r| r.why), Some(Why::Const));
+    assert_eq!(refusal.as_ref().map(|r| r.origin), Some(HERE));
 }
 
 #[test]

@@ -81,6 +81,7 @@ pub mod hypotheses;
 pub mod indices;
 pub mod inductive;
 pub mod items;
+pub mod kernel;
 pub mod lambda;
 mod literal;
 pub mod lookup;

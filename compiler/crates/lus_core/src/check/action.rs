@@ -47,7 +47,6 @@ use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
 use crate::class::{self, Class4, class_of};
-use crate::eval::may_be_given_code;
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
 use crate::region::Region;
@@ -953,35 +952,6 @@ pub(crate) fn call_in_erased_past<'r>(
         quiet,
     };
     scan.term(term, rec)
-}
-
-/// Whether [`call_in_erased`] may find a call that is no term at this node: a
-/// call of an action, or of a global that may be given code, or a call
-/// through a path; a form of memory that acts; a `Fix`. A term none of whose
-/// nodes is one, reached through its children, holds no such call, whatever
-/// binders it stands under and whatever they hold.
-///
-/// # Cost
-///
-/// It reads the node, and the head of a call or the form. A call of a global
-/// asks [`may_be_given_code`], which reads its declared type the first time
-/// the run asks of it.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::inside`.
-pub(crate) fn may_be_no_term_at(cx: &Cx<'_>, node: Term, rec: u32) -> Result<bool, CoreError> {
-    let store = cx.store();
-    Ok(match node {
-        Term::App(fun, _) => match store.term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id, ..) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
-            Term::Var(_) | Term::Proj(..) => true,
-            _ => false,
-        },
-        Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
-        Term::Fix(_) => true,
-        _ => false,
-    })
 }
 
 /// The walk of [`call_in_erased`].

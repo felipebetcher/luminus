@@ -324,6 +324,8 @@ impl Tk {
                 decl.is_some_and(|decl| self.t.b.text(decl.name) == "main")
             })
             .collect();
+        // The error the writer is shown is what the refusal says; these
+        // tests read where and why the kernel stopped.
         check_program(
             &self.t.b.store,
             &self.t.b.signature,
@@ -332,6 +334,15 @@ impl Tk {
             &some_value,
             &mains,
         )
+        .map_err(|refusals| {
+            refusals
+                .into_iter()
+                .map(|refusal| Refusal {
+                    error: None,
+                    ..refusal
+                })
+                .collect()
+        })
     }
 
     /// The kernel says yes.
@@ -346,6 +357,7 @@ impl Tk {
             origin: HERE,
             global,
             why,
+            error: None,
         };
         assert_eq!(self.run(), Err(vec![expected]));
     }

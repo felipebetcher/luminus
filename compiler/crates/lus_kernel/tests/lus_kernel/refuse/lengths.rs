@@ -596,11 +596,11 @@ fn the_proof_a_list_carries_is_any_term_of_its_length() {
 #[test]
 fn a_list_with_the_proof_of_its_length_is_no_value_in_hand() {
     // The proof is erased with the list: where the array runs, the pair is
-    // no term of it.
+    // no term of it, and the checker writes none there.
     let l = Lists::new();
     let binders = over_cells(&l, vec![]);
     l.runs(&binders, &v(N), &sized(&v(CELLS), v(2)))
-        .refused(Why::ErasedUse);
+        .refused(Why::Malformed);
 }
 
 #[test]

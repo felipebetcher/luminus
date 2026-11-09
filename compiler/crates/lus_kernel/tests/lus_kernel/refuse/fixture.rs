@@ -818,8 +818,20 @@ impl Case {
             origin: Origin(HERE),
             global: self.global,
             why,
+            error: None,
         };
-        match self.fx.run(&self.info) {
+        // The error the writer is shown is what the refusal says; these
+        // tests read where and why the kernel stopped.
+        let bare = |refusals: Vec<Refusal>| -> Vec<Refusal> {
+            refusals
+                .into_iter()
+                .map(|refusal| Refusal {
+                    error: None,
+                    ..refusal
+                })
+                .collect()
+        };
+        match self.fx.run(&self.info).map_err(bare) {
             Ok(()) => panic!("the kernel said yes, and should refuse with {expected:?}"),
             Err(refusals) => assert!(
                 refusals.contains(&expected),

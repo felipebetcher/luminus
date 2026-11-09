@@ -13,7 +13,6 @@
 use lus_core::check::action::{action_by_type, binds_a_new_value, call_in_erased, fill_actions};
 use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
-use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
@@ -198,7 +197,6 @@ impl World {
                 &mut cx,
                 &mut levels,
                 &mut info,
-                &mut Orders::default(),
                 group,
                 no_size,
             )));
@@ -1181,9 +1179,6 @@ fn a_binding_of_a_call_that_gives_a_fact_is_a_call_in_code() {
         w.t.b.let_in("pinned", fact, value, rest)
     });
     assert!(checked.errors_of(subject).is_empty());
-    // The binding is erased: only its result is held, at the class of its
-    // type.
-    assert_eq!(checked.info.let_marks.last(), Some(&Mark::Erased));
 }
 
 /// The call is counted: the token it takes is taken. Used again after it,

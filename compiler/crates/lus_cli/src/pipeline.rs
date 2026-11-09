@@ -500,9 +500,9 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use lus_diag::diagnostic::Diagnostic;
     use lus_elab::top::{Declared, Elaboration, elaborate_each};
     use lus_elab::{Session, passes};
+    use lus_kernel::Refusal;
     use lus_kernel::Why;
     use lus_term::ids::GlobalId;
 
@@ -603,7 +603,7 @@ later = function (b: Bit) -> Bit { b };
         pipeline: &mut Pipeline,
         of: &str,
         like: &str,
-    ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
+    ) -> (Elaboration<'s, 'static>, passes::Findings) {
         let mut passed = passes::Passed::default();
         let mut run = elaborate_each(session, None, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
@@ -625,7 +625,7 @@ later = function (b: Bit) -> Bit { b };
         name: &str,
         of: &str,
         like: &str,
-    ) -> (Option<Answer>, Answer, Vec<Diagnostic>, Vec<Diagnostic>) {
+    ) -> (Option<Answer>, Answer, Vec<Refusal>, Vec<Refusal>) {
         let (dir, session) = session_of_two(name);
         let mut pipeline = Pipeline::start_with(0);
         let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
@@ -636,7 +636,7 @@ later = function (b: Bit) -> Bit { b };
         );
         assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
         assert!(passes.is_empty(), "{passes:?}");
-        let globals = crate::kernel_globals(&run);
+        let globals = lus_elab::kernel::globals(&run);
         let whole = {
             let ctx = run.ctx();
             let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
@@ -659,7 +659,7 @@ later = function (b: Bit) -> Bit { b };
                 Pipeline::stopped()
             };
             let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
-            reported.push(crate::kernel(&session, &mut run, &passes, pipeline));
+            reported.push(crate::kernel(&session, &mut run, &passes, false, pipeline));
         }
         let _ = std::fs::remove_dir_all(&dir);
         let none = reported.pop().unwrap_or_default();
@@ -734,7 +734,7 @@ later = function (b: Bit) -> Bit { b };
         assert!(holds(piece, odd), "{pieces:?}");
         // The pieces before are cut at statements: more than one per module.
         assert!(pieces.len() > run.declared().len(), "{pieces:?}");
-        let globals = crate::kernel_globals(&run);
+        let globals = lus_elab::kernel::globals(&run);
         assert_eq!(pipeline.end(&mut run, &globals, &[]), Some(Ok(())));
         let _ = std::fs::remove_dir_all(&dir);
     }

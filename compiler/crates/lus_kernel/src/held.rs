@@ -436,6 +436,29 @@ pub fn dies_in_static<S: Terms>(
     Ok(class::class_of(kernel, cx, &cell_ty)? != Class4::Many)
 }
 
+/// The cell of static memory whose access `ty` is: the global its address
+/// names (`lang.md` 4.2), for what LUS4006 shows.
+///
+/// # Cost
+///
+/// One [`cell_token`] and one [`whnf`] of the address.
+pub(crate) fn static_cell<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<GlobalId>, Refusal> {
+    let Some((_, at, _)) = cell_token(kernel, ty)? else {
+        return Ok(None);
+    };
+    // The address names the cell before it unfolds to its value.
+    if let ValueKind::Global(id, ..) = at.kind() {
+        return Ok(Some(*id));
+    }
+    Ok(match whnf(kernel, &at)?.kind() {
+        ValueKind::Global(id, ..) => Some(*id),
+        _ => None,
+    })
+}
+
 /// The type, the address and the content of `ty` when it is an access,
 /// `Access(T, at, content, part)`, or a shell, `Shell(T, at, content, part,
 /// taken)` (`lang.md` 2.10): each states those three first.

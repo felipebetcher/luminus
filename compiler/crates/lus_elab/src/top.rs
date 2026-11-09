@@ -11,7 +11,6 @@ use std::rc::Rc;
 
 use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
-use lus_core::check::order::Orders;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::region::Region;
@@ -140,10 +139,6 @@ pub struct Elaboration<'s, 'r> {
     declared: Vec<Declared>,
     failed: BTreeSet<ItemRef>,
     check: CheckInfo,
-    /// What each function refuses of the orders it gives an atomic
-    /// instruction, at each value of its keys it was called with
-    /// (`lang.md` 4.10): the memo of the pass of the orders across groups.
-    orders: Orders,
     /// What never reduces, filled as `constant` and the rule of closed
     /// computations ask (`lang.md` 2.15).
     closed: Table,
@@ -172,7 +167,6 @@ impl<'s> Elaboration<'s, 'static> {
             declared: Vec::new(),
             failed: BTreeSet::new(),
             check: CheckInfo::default(),
-            orders: Orders::default(),
             closed: Table::new(),
             given: Fuels::default(),
             fuels: Fuels::default(),
@@ -199,7 +193,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             declared: self.declared,
             failed: self.failed,
             check: self.check,
-            orders: self.orders,
             closed: self.closed,
             given: self.given,
             fuels: self.fuels,
@@ -282,12 +275,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// the passes writes into while it reads the terms.
     pub fn checking(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo) {
         (&mut self.ctx, &mut self.check)
-    }
-
-    /// The context, the table of the passes and the memo of the pass of the
-    /// orders, which the driver of the passes writes into together.
-    pub(crate) fn ordering(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo, &mut Orders) {
-        (&mut self.ctx, &mut self.check, &mut self.orders)
     }
 
     /// The context with the table of what may not end and never reduces.
@@ -461,7 +448,6 @@ fn elaborate_once<'s>(
         declared: Vec::new(),
         failed: BTreeSet::new(),
         check: CheckInfo::default(),
-        orders: Orders::default(),
         closed: Table::new(),
         given,
         fuels: Fuels::default(),

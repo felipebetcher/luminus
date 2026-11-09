@@ -102,6 +102,7 @@ pub fn check_expansion<S: Terms>(
                 origin: Origin::CHECKER,
                 global: id,
                 why: Why::Limit,
+                error: None,
             },
         };
         walk.body(body)?;
@@ -123,6 +124,7 @@ pub fn check_expansion<S: Terms>(
             origin: kernel.store.origin(edge.arg).unwrap_or(Origin::CHECKER),
             global: id,
             why: Why::Recursion,
+            error: None,
         }),
         None => Ok(()),
     }
@@ -206,6 +208,7 @@ impl<S: Terms> Walk<'_, '_, '_, S> {
     fn malformed(&self) -> Refusal {
         Refusal {
             why: Why::Malformed,
+            error: None,
             ..self.refusal
         }
     }
@@ -268,7 +271,7 @@ impl<S: Terms> Walk<'_, '_, '_, S> {
 
     fn walk(&mut self, term: TermId, depth: u32) -> Result<(), Refusal> {
         if depth >= MAX_DEPTH {
-            return Err(self.refusal);
+            return Err(self.refusal.clone());
         }
         let store = self.kernel.store;
         let node = store.term(term).ok_or_else(|| self.malformed())?;
@@ -381,7 +384,7 @@ impl<S: Terms> Walk<'_, '_, '_, S> {
     /// slots.
     fn copy(&self, term: TermId, len: usize, depth: u32) -> Result<Option<u32>, Refusal> {
         if depth >= MAX_DEPTH {
-            return Err(self.refusal);
+            return Err(self.refusal.clone());
         }
         let Some(Term::Var(ix)) = self.kernel.store.term(term) else {
             return Ok(None);
@@ -406,7 +409,7 @@ impl<S: Terms> Walk<'_, '_, '_, S> {
         depth: u32,
     ) -> Result<(), Refusal> {
         if depth >= MAX_DEPTH {
-            return Err(self.refusal);
+            return Err(self.refusal.clone());
         }
         let store = self.kernel.store;
         let node = store.term(term).ok_or_else(|| self.malformed())?;
