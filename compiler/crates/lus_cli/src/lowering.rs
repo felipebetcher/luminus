@@ -506,13 +506,20 @@ public flip = function (b: Bit) -> Bit {
             .map(|diag| diag.code)
             .collect();
         assert_eq!(found, [codes::TYPE_MISMATCH, codes::USAGE_DOES_NOT_MATCH]);
-        // The kernel checks what elaborated, `flip`, and takes `wrong` and
-        // `unused` by their declared types: it refuses nothing more.
+        // The kernel checks what elaborated, `flip` and `unused`, and takes
+        // `wrong` by its declared type. The uses of `b` are its rule alone,
+        // so `unused` is its one refusal (`lang.md` section 8).
         let mut run = lus_elab::elaborate(&session);
         let findings = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
         let pipeline = crate::pipeline::Pipeline::stopped();
         let answer = crate::kernel(&session, &mut run, &findings, false, pipeline);
-        assert!(answer.err().unwrap_or_default().is_empty());
+        let refused: Vec<lus_kernel::Why> = answer
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|refusal| refusal.why)
+            .collect();
+        assert_eq!(refused, [lus_kernel::Why::Marks]);
         let _ = std::fs::remove_dir_all(&dir);
 
         // With no error, every global of the run goes to the kernel, which

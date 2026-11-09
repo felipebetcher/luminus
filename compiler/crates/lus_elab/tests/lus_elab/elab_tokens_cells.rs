@@ -309,7 +309,9 @@ fn a_double_free_is_refused() {
 }
 
 /// An `Allocation` is used once: a cell that nothing frees leaves it at the `}`,
-/// which the count refuses (LUS4001).
+/// which the count refuses (LUS4001). The access the write gave back is
+/// left there too, and its binding is the inner one, so it is the one met
+/// first and said (`lang.md` section 8).
 #[test]
 fn an_alloc_left_at_the_end_is_refused() {
     let out = refused(
@@ -317,7 +319,7 @@ fn an_alloc_left_at_the_end_is_refused() {
         "LUS4001",
         &lus_testkit::program!("an_alloc_left_at_the_end_is_refused"),
     );
-    assert!(out.text.contains("allocation` is a token"), "{}", out.text);
+    assert!(out.text.contains("is a token that has no name"), "{}", out.text);
 }
 
 /// `.pointer` of what is no place is LUS2038: a call has no address.

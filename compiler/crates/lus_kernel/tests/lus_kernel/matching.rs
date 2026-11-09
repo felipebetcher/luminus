@@ -618,6 +618,12 @@ fn a_second_match_on_a_variable_a_branch_defined_keeps_its_definition() {
 /// `function (free pair: tuple (free a: Natural, free b: Natural)) -> Natural { match pair { (a,
 /// b) => b } }`, with the names `names` gives the branch.
 fn second(names: &'static [&'static str]) -> (Fx, GlobalId) {
+    second_owing(names, true)
+}
+
+/// The same, where the branch holds the equation of the tuple it took apart
+/// when `owed` says so, and no hypothesis otherwise.
+fn second_owing(names: &'static [&'static str], owed: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     let a = fx.many("a", nat);
@@ -643,7 +649,10 @@ fn second(names: &'static [&'static str]) -> (Fx, GlobalId) {
         }],
         None,
     );
-    let matched = fx.with_eq(matched, pair_ty);
+    let matched = match owed {
+        true => fx.with_eq(matched, pair_ty),
+        false => matched,
+    };
     let matched = fx.here(matched);
     let value = fx.b.lam(&[pair], matched);
     let global = fx.define("second", ty, value, false);
@@ -656,6 +665,14 @@ fn a_tuple_match_binds_every_field() {
     accepted(&fx, global);
     let (fx, global) = second(&["a"]);
     refused(&fx, global, Why::Malformed);
+}
+
+/// A tuple branch owes the equation of the tuple it took apart, as a
+/// constructor's owes its own (`lang.md` 2.6): with none it is refused.
+#[test]
+fn a_tuple_branch_owes_the_equation_of_its_tuple() {
+    let (fx, global) = second_owing(&["a", "b"], false);
+    assert!(verdict(&fx, global).is_err());
 }
 
 // ---- a match on a literal ---------------------------------------------------------

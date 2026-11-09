@@ -8,4 +8,4 @@
 
 public Heap = linear type { Heap };
 
-public external fresh: ghost function (heap: Heap) -> u64;   //~ ERROR LUS6001
+public external fresh: ghost function (heap: ghost Heap) -> u64;   //~ ERROR LUS6001
