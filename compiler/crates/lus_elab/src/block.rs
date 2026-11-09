@@ -2665,7 +2665,9 @@ fn one_statement<'r>(
                 && exits.is_none()
                 && let Pat::Name(name) = ctx.pat(pat)
                 && let Some(function) = ctx.ast().and_then(|ast| {
-                    crate::function::local_lifted_function(ast, value, ctx.stands_erased())
+                    let erased =
+                        ctx.stands_erased() || !crate::function::names_only_erased(ctx, value);
+                    crate::function::local_lifted_function(ast, value, erased)
                 })
             {
                 crate::function::lift_local_function(ctx, (name, value, function))?;

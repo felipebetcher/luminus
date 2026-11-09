@@ -816,6 +816,38 @@ pub fn local_lifted_function(ast: &Ast, value: ExprId, erased: bool) -> Option<F
     (checker || chooses && !erased).then_some(id)
 }
 
+/// Whether every local of the scope a function's text names is erased there,
+/// a key or a type: what a function that runs may capture (`lang.md` 2.5),
+/// and so what a local function lifted to a definition takes as binders. A
+/// function that names a local of the program is not lifted: it stays a
+/// local function, whose choice and capture are refused where they stand.
+/// A name its own body binds again is read as the local, which only keeps
+/// such a function from being lifted.
+pub fn names_only_erased<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> bool {
+    let Some(ast) = ctx.ast() else {
+        return true;
+    };
+    let own: Vec<Symbol> = match *ast.expr(value) {
+        Expr::Function(id) => ast
+            .function(id)
+            .map(|data| {
+                ast.binders(data.params)
+                    .iter()
+                    .map(|binder| binder.name.sym)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    ast.bare_names(vec![NodeId::Expr(value)]).all(|found| {
+        own.contains(&found.sym)
+            || ctx
+                .lookup_local(found.sym)
+                .and_then(|at| ctx.local(at))
+                .is_none_or(|local| local.key || !(local.in_program || local.tracked))
+    })
+}
+
 /// Whether a binder's written type makes it chosen at compile time: `constant
 /// T`, a key; `Type`, under any mark; or a function type whose result is
 /// `Type`, a family of types (`lang.md` 2.15).
