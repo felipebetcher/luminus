@@ -6747,8 +6747,8 @@ fn read_of<'r>(scope: &Scope<'r>, held: &Facts<'r>) -> Facts<'r> {
 }
 
 /// Whether a problem read on from a kept reading is the one a reading of
-/// all the facts gives. The read is not counted as work, and the terms it
-/// writes are taken back.
+/// all the facts gives. The read is not counted as work, and the terms,
+/// levels and names it makes are taken back.
 fn same_translation<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -6759,9 +6759,16 @@ fn same_translation<'r>(
 ) -> bool {
     let left = cx.work_left();
     let mark = cx.store().mark();
+    let level_mark = levels.mark();
+    let named = cx.named_counts();
     let again = translate_goal(cx, levels, depth, goal, read, None);
     cx.set_work(left);
     cx.store_mut().rewind(mark);
+    // Whether the check ran depends on what was kept before, so it leaves
+    // no level and no name behind: the run goes on as one that did not
+    // check.
+    levels.rewind(level_mark);
+    cx.rewind_named(named);
     match (made, &again) {
         (Ok(Ok(one)), Ok(Ok(other))) => {
             one.problem == other.problem
