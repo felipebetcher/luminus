@@ -4633,9 +4633,12 @@ impl<'a, 'r> Lowering<'a, 'r> {
         {
             return self.lower(w, data.value, tail, rec);
         }
-        let env = self.scope.env().clone();
-        let new =
-            lus_kernel::action::bound_new_value(self.cx, &env, data.value, origin).at(origin)?;
+        // The name is defined to the value the kernel's typing gave it, so
+        // the types after it read the same: a call that is no term is a new
+        // value, and a literal of an array is the list of its contents.
+        let value_cx = self.scope.cx().under(class);
+        let value =
+            lus_kernel::typing::bound_value(self.cx, &value_cx, data.value, &ty).at(origin)?;
         // `[e; n]` bound to a name is kept as its element, so that a write
         // of the name into a cell is a loop of stores; its leaves stand too
         // where a value holds them.
@@ -4659,23 +4662,10 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return Ok(Vec::new());
         }
         let len = self.scope.len();
-        let level = if let Some(new) = new {
-            // What such a call gives is a new value that only its type
-            // speaks of, as the kernel's typing defines the name: nothing
-            // unfolds it into a second call.
-            let level = self.scope.define(ty, new, presence);
-            if class == Class::Tracked {
-                self.scope.track(level);
-            }
-            level
-        } else {
-            let value = self.value_here(data.value, origin)?;
-            let level = self.scope.define(ty, value, presence);
-            if class == Class::Tracked {
-                self.scope.track(level);
-            }
-            level
-        };
+        let level = self.scope.define(ty, value, presence);
+        if class == Class::Tracked {
+            self.scope.track(level);
+        }
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
         w.bind(level, leaves);
