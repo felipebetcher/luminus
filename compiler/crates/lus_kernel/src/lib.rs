@@ -1344,6 +1344,9 @@ impl Checking {
         let refusals = &mut self.refusals;
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
         kernel.levels.read_contexts(signature);
+        for take in &taking {
+            take.give_back(&mut kernel, signature);
+        }
         // Typing comes first for every global: the rules of recursion of a
         // cycle read what typing learned in the branches of every member of
         // it.
