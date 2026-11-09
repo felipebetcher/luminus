@@ -647,6 +647,26 @@ struct Conversion<'a, 'r> {
 /// Two glued calls by their identity, and the depth they stand at.
 type SameKey = (Identity, Identity, Lvl);
 
+/// How a level of the variance `variance` is compared where two mentions
+/// meet (`lang.md` 1.4): not at all where it is irrelevant, or a `Binder`
+/// level of two calls that give every argument; at most the other where it
+/// is covariant and the comparison is a fit; equal otherwise.
+fn by_variance(variance: Variance, full: bool, fit: bool) -> Option<Gathered> {
+    match variance {
+        Variance::Irrelevant => None,
+        Variance::Binder if full => None,
+        Variance::Covariant if fit => Some(Gathered::Below),
+        Variance::Binder | Variance::Covariant | Variance::Invariant => Some(Gathered::Equal),
+    }
+}
+
+/// Whether two spines are both calls that give every argument: each starts
+/// with the application of all of them, since a call carries every argument
+/// (`lang.md` 2.3).
+fn full_calls(left: &Spine<'_>, right: &Spine<'_>) -> bool {
+    matches!(left.first(), Some(Elim::App(_))) && matches!(right.first(), Some(Elim::App(_)))
+}
+
 /// What a pair of levels a comparison gathered asks of the level graph.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Gathered {
@@ -1895,15 +1915,18 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// Whether two mentions are of one global, with the levels at which
-    /// their instances stand apart gathered as equalities (`lang.md` 1.4):
-    /// two calls of one definition are compared by their arguments, and a
-    /// recursion at a variable is never unfolded to tell two instances
-    /// apart.
+    /// their instances stand apart gathered by their variance (`lang.md`
+    /// 1.4): two calls of one definition are compared by their arguments,
+    /// and a recursion at a variable is never unfolded to tell two instances
+    /// apart. `full` says both are calls that give every argument, where a
+    /// `Binder` level is read nowhere; `fit` says the left one is to fit the
+    /// right one, where a `Covariant` level is at most the other's.
     fn one_definition(
         &mut self,
         at: At,
         (left, left_levels): (GlobalId, &Levels<'r>),
         (right, right_levels): (GlobalId, &Levels<'r>),
+        (full, fit): (bool, bool),
     ) -> bool {
         if left != right {
             return false;
@@ -1914,11 +1937,11 @@ impl<'r> Conversion<'_, 'r> {
             right_levels.as_slice(),
         );
         let origin = at.origin;
-        self.pending.extend(
-            apart
-                .into_iter()
-                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
-        );
+        self.pending
+            .extend(apart.into_iter().filter_map(|(one, other, variance)| {
+                let gathered = by_variance(variance, full, fit)?;
+                Some((one, other, origin, gathered))
+            }));
         // The inner levels each reads are one where the two are one term.
         let scheme = self.cx.signature().level_context(left);
         if let Some(place) = scheme.and_then(|scheme| {
@@ -1935,9 +1958,10 @@ impl<'r> Conversion<'_, 'r> {
         true
     }
 
-    /// Two mentions of the former `id` are one type where the levels its
-    /// fields name are one (`lang.md` 1.4): those equalities are gathered as
-    /// those of two sorts are. A mention that writes no instance stands at
+    /// Two mentions of the former `id` are one type where its levels are
+    /// compared by their variance (`lang.md` 1.4): an invariant level is
+    /// equal, a covariant one at most the other's where the comparison is a
+    /// fit, as two sorts are. A mention that writes no instance stands at
     /// the own levels of the former there.
     fn kept_levels(
         &mut self,
@@ -1951,26 +1975,23 @@ impl<'r> Conversion<'_, 'r> {
         let Some(scheme) = self.cx.signature().former_context(id) else {
             return;
         };
-        let pairs: Vec<(LevelId, LevelId)> = scheme
+        let fit = self.cumulative;
+        let pairs: Vec<(LevelId, LevelId, Gathered)> = scheme
             .levels
             .iter()
             .enumerate()
-            .filter(|(_, own)| {
-                scheme
-                    .variance_of(**own)
-                    .is_some_and(|variance| variance != Variance::Irrelevant)
-            })
-            .map(|(place, &own)| {
+            .filter_map(|(place, &own)| {
+                let gathered = by_variance(scheme.variance_of(own)?, false, fit)?;
                 let side = |levels: Levels<'r>| *levels.as_slice().get(place).unwrap_or(&own);
-                (side(left), side(right))
+                Some((side(left), side(right), gathered))
             })
-            .filter(|(one, other)| one != other)
+            .filter(|(one, other, _)| one != other)
             .collect();
         let origin = at.origin;
         self.pending.extend(
             pairs
                 .into_iter()
-                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
+                .map(|(one, other, gathered)| (one, other, origin, gathered)),
         );
         // The inner levels each reads are one where the two are one type.
         if let Some(place) = scheme
@@ -2143,7 +2164,9 @@ impl<'r> Conversion<'_, 'r> {
         if let (UnfoldHead::Global(left_id, mine), UnfoldHead::Global(right_id, theirs)) =
             (left.0, right.0)
         {
-            self.one_definition(at, (*left_id, mine), (*right_id, theirs));
+            let full = full_calls(left.1, right.1);
+            let fit = self.cumulative;
+            self.one_definition(at, (*left_id, mine), (*right_id, theirs), (full, fit));
         }
         if let (UnfoldHead::Fix(left_id, left_env), UnfoldHead::Fix(right_id, right_env)) =
             (left.0, right.0)
@@ -2541,10 +2564,15 @@ impl<'r> Conversion<'_, 'r> {
                         (other.0, &other.1),
                     );
                 }
+                // A call of a definition is read at its head as the run
+                // stands here: a fit fits the two heads (`lang.md` 1.4).
+                let calls = (full_calls(left_spine, right_spine), self.cumulative);
                 let heads = if left_spine.is_empty() && right_spine.is_empty() {
-                    self.heads(at, left_head, right_head)?
+                    self.heads(at, left_head, right_head, calls)?
                 } else {
-                    self.step(Step::Scrutinee, |run| run.heads(at, left_head, right_head))?
+                    self.step(Step::Scrutinee, |run| {
+                        run.heads(at, left_head, right_head, calls)
+                    })?
                 };
                 let mut places = Places::default();
                 if let Some(settled) = places.add(heads) {
@@ -2717,13 +2745,19 @@ impl<'r> Conversion<'_, 'r> {
 
     /// What two stuck values are stuck on. A local function is the one head
     /// that carries values, so its environment is compared.
-    fn heads(&mut self, at: At, left: &Head<'r>, right: &Head<'r>) -> Result<Conv<'r>, CoreError> {
+    fn heads(
+        &mut self,
+        at: At,
+        left: &Head<'r>,
+        right: &Head<'r>,
+        calls: (bool, bool),
+    ) -> Result<Conv<'r>, CoreError> {
         match (left, right) {
             (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
                 Ok(Conv::Equal)
             }
             (Head::Global(left_id, mine), Head::Global(right_id, theirs))
-                if self.one_definition(at, (*left_id, mine), (*right_id, theirs)) =>
+                if self.one_definition(at, (*left_id, mine), (*right_id, theirs), calls) =>
             {
                 Ok(Conv::Equal)
             }

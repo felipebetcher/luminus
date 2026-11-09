@@ -706,7 +706,11 @@ Then the universe levels, once, on a graph the kernel builds itself
 (`level`, 1.4). It reads which levels an instance writes off the checker's
 scheme, as it reads the places of an instance, and every constraint off its
 own check. A type former that no definition is bound to is checked with
-the first definition that mentions it.
+the first definition that mentions it. With each global it checks the
+variance the context of its block declares (`variance`, 1.4): one walk of
+its body and of the constructors of the formers of its statement, the walk
+the checker infers the variance with, finds where each level stands, and a
+declared variance that does not admit it is refused.
 
 Typing runs over every definition before the rest, and records what the
 later checks read: what each branch of a `match` learned, which the rules of

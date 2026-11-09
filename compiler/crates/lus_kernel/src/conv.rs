@@ -21,6 +21,7 @@
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
+use lus_term::level::Variance;
 use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -270,6 +271,29 @@ fn fitting<S: Terms>(
                 }
                 below.push((*lower, *upper));
             }
+            Ok(true)
+        }
+        // Two mentions of one former at one set of arguments: a covariant
+        // level is at most the other's, as a sort is, and every other is
+        // compared as conversion compares it (`lang.md` 1.4).
+        (ValueKind::TypeCon(one, a, mine), ValueKind::TypeCon(other, b, theirs))
+            if one == other =>
+        {
+            let declared = former_telescope(kernel, *one);
+            let args = values_declared(kernel, depth, a, b, Mode::Unfold, &mut |_| {
+                Ok(declared.clone())
+            })?;
+            if args != Answer::Equal {
+                return same(kernel, depth, &found, &expected);
+            }
+            let mut lower = Vec::new();
+            if !same_kept(kernel, *one, (mine, theirs), Some(&mut lower)) {
+                return Ok(false);
+            }
+            if !lower.is_empty() && kernel.cache.levels_fixed > 0 {
+                return Ok(false);
+            }
+            below.extend(lower);
             Ok(true)
         }
         (ValueKind::Pi(one, c, one_class), ValueKind::Pi(other, d, other_class))
@@ -1008,7 +1032,7 @@ fn call_args<S: Terms>(
 ) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
         (ValueKind::Global(id, s, mine), ValueKind::Global(other, t, theirs)) => {
-            if !one_definition(kernel, (*id, mine), (*other, theirs)) {
+            if !one_definition(kernel, (*id, mine), (*other, theirs), full_calls(s, t)) {
                 return Ok(Answer::Different);
             }
             let head = Value::new(ValueKind::Global(*id, Few::new(), mine.clone()));
@@ -1035,6 +1059,7 @@ fn one_definition<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     (one, mine): (GlobalId, &Instance),
     (other, theirs): (GlobalId, &Instance),
+    full: bool,
 ) -> bool {
     if one != other {
         return false;
@@ -1047,11 +1072,17 @@ fn one_definition<S: Terms>(
     };
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
     // Only the levels its body names tell two mentions of a definition
-    // apart: elsewhere the two bodies are one (`lang.md` 1.4).
-    let told: Option<BTreeSet<lus_term::ids::LevelId>> = kernel
-        .signature
-        .level_context(one)
-        .map(|scheme| scheme.relevant().collect());
+    // apart: elsewhere the two bodies are one. A `Binder` level is named only
+    // in the types of the binders two full calls both give (`lang.md` 1.4).
+    let context = kernel.signature.level_context(one);
+    let told = |level: &lus_term::ids::LevelId| match context {
+        None => true,
+        Some(context) => match context.variance_of(*level) {
+            None | Some(Variance::Covariant | Variance::Invariant) => true,
+            Some(Variance::Binder) => !full,
+            Some(Variance::Irrelevant) => false,
+        },
+    };
     let places = eval::places(kernel, one).unwrap_or_default();
     // The two marks then mark one term, and their inner levels are one; the
     // marks themselves tell no two mentions apart (`lang.md` 1.4).
@@ -1064,9 +1095,7 @@ fn one_definition<S: Terms>(
             let level = places.get(place);
             let gathered = match level {
                 Some(level) if Some(*level) == mark => eval::Gathered::Marks,
-                Some(level) if told.as_ref().is_some_and(|told| !told.contains(level)) => {
-                    return None;
-                }
+                Some(level) if !told(level) => return None,
                 _ => eval::Gathered::Equal,
             };
             Some((mine, theirs, gathered))
@@ -1074,6 +1103,12 @@ fn one_definition<S: Terms>(
         .filter(|(mine, theirs, _)| mine != theirs)
         .collect();
     gather(kernel, levels)
+}
+
+/// Whether two spines are both calls that give every argument: a call
+/// carries every argument in its one application (`lang.md` 2.3).
+fn full_calls(left: &Few<Elim>, right: &Few<Elim>) -> bool {
+    matches!(left.first(), Some(Elim::App(_))) && matches!(right.first(), Some(Elim::App(_)))
 }
 
 /// Gathers `pairs` for the conversion running: false where the levels are
@@ -1102,6 +1137,7 @@ fn same_kept<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     (mine, theirs): (&Instance, &Instance),
+    mut below: Option<&mut Vec<(Level, Level)>>,
 ) -> bool {
     if mine.is_none() && theirs.is_none() {
         return true;
@@ -1113,11 +1149,13 @@ fn same_kept<S: Terms>(
     let Some(places) = eval::former_places(kernel, id) else {
         return true;
     };
-    let kept: BTreeSet<lus_term::ids::LevelId> = kernel
-        .signature
-        .former_context(id)
-        .map(|scheme| scheme.relevant().collect())
-        .unwrap_or_default();
+    let variance = |level: lus_term::ids::LevelId| {
+        kernel
+            .signature
+            .former_context(id)
+            .and_then(|scheme| scheme.variance_of(level))
+            .unwrap_or_default()
+    };
     // The mark is one where the two are one type: their inner levels are
     // then one (`lang.md` 1.4).
     let mark = kernel
@@ -1126,11 +1164,13 @@ fn same_kept<S: Terms>(
         .and_then(|global| eval::within_of(kernel, global))
         .and_then(|within| within.mark);
     let mut pairs = Vec::new();
+    let mut lower = Vec::new();
     for (place, &level) in places.iter().enumerate() {
+        let at_most = below.is_some() && variance(level) == Variance::Covariant;
         let gathered = match Some(level) == mark {
             true => eval::Gathered::Marks,
-            false if kept.contains(&level) => eval::Gathered::Equal,
-            false => continue,
+            false if variance(level) == Variance::Irrelevant => continue,
+            false => eval::Gathered::Equal,
         };
         let mut node = |instance: &Instance| match instance {
             Some(nodes) => nodes.get(place).copied(),
@@ -1140,8 +1180,14 @@ fn same_kept<S: Terms>(
             return false;
         };
         if one != other {
-            pairs.push((one, other, gathered));
+            match at_most && gathered == eval::Gathered::Equal {
+                true => lower.push((one, other)),
+                false => pairs.push((one, other, gathered)),
+            }
         }
+    }
+    if let Some(below) = below.as_deref_mut() {
+        below.extend(lower);
     }
     gather(kernel, pairs)
 }
@@ -1323,7 +1369,10 @@ fn shapes<S: Terms>(
                 if kernel.cache.levels_fixed > 0 {
                     return Ok(Answer::Different);
                 }
-                kernel.cache.levels.push((*one, *other, eval::Gathered::Equal));
+                kernel
+                    .cache
+                    .levels
+                    .push((*one, *other, eval::Gathered::Equal));
             }
             Ok(Answer::Equal)
         }
@@ -1333,7 +1382,7 @@ fn shapes<S: Terms>(
         (V::TypeCon(one, a, mine), V::TypeCon(other, b, theirs)) if one == other => {
             // Two mentions of one former are one type where the levels its
             // fields name are one (`lang.md` 1.4).
-            if !same_kept(kernel, *one, (mine, theirs)) {
+            if !same_kept(kernel, *one, (mine, theirs), None) {
                 return Ok(Answer::Different);
             }
             let declared = former_telescope(kernel, *one);
@@ -1396,7 +1445,7 @@ fn shapes<S: Terms>(
             spines(kernel, depth, Some(&Value::var(*one)), s, t, mode)
         }
         (V::Global(one, s, mine), V::Global(other, t, theirs)) => {
-            if !one_definition(kernel, (*one, mine), (*other, theirs)) {
+            if !one_definition(kernel, (*one, mine), (*other, theirs), full_calls(s, t)) {
                 return Ok(Answer::Different);
             }
             let head = Value::new(ValueKind::Global(*one, Few::new(), mine.clone()));

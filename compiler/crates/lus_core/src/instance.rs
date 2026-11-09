@@ -145,11 +145,20 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
     let (mut named, mut held) = (BTreeSet::new(), BTreeSet::new());
     let mut seen = Seen::take();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
+    // The heads of calls, which give every argument: a `Binder` level of
+    // their instance is read nowhere (`lang.md` 1.4).
+    let mut called: BTreeSet<TermId> = BTreeSet::new();
     while let Some((id, in_hole)) = todo.pop() {
         if !seen.insert((id, in_hole)) {
             continue;
         }
         let node = store.term(id).ok_or(CoreError::BadId)?;
+        if let Term::App(head, _) = node
+            && matches!(store.term(head), Some(Term::Global(..)))
+        {
+            called.insert(head);
+        }
+        let full = called.contains(&id);
         let scheme = match node {
             Term::TypeCon(former, _) => Some(signature.former_context(former)),
             Term::Ctor(ctor, _) => {
@@ -169,7 +178,11 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
                         scheme.levels.get(place).is_none_or(|own| {
                             scheme
                                 .variance_of(*own)
-                                .is_some_and(|variance| variance != Variance::Irrelevant)
+                                .is_some_and(|variance| match variance {
+                                    Variance::Irrelevant => false,
+                                    Variance::Binder => !full,
+                                    Variance::Covariant | Variance::Invariant => true,
+                                })
                         })
                     });
                     if relevant {
@@ -560,18 +573,20 @@ fn rename_decided<'r>(
 }
 
 /// The pairs of levels at which two mentions of the global of scheme
-/// `scheme` stand apart: for each kept level, the level each mention gives
-/// it, where the two differ. An empty instance is the global at its own
-/// levels. Equal there, the two mentions are one term (`lang.md` 1.4).
+/// `scheme` stand apart, each with the variance of its level: for each level
+/// that is not irrelevant, the level each mention gives it, where the two
+/// differ. An empty instance is the global at its own levels. How each pair
+/// is compared is the caller's: equal, at most, or not at all for a
+/// `Binder` level in a full call (`lang.md` 1.4).
 ///
 /// # Cost
 ///
-/// One pass over the own levels, with a search of the kept levels at each.
+/// One pass over the own levels, with a search of the context at each.
 pub fn apart(
     scheme: Option<&LevelContext>,
     left: &[LevelId],
     right: &[LevelId],
-) -> Vec<(LevelId, LevelId)> {
+) -> Vec<(LevelId, LevelId, Variance)> {
     let Some(scheme) = scheme else {
         return Vec::new();
     };
@@ -583,13 +598,12 @@ pub fn apart(
         .levels
         .iter()
         .enumerate()
-        .filter(|(_, own)| {
-            scheme
-                .variance_of(**own)
-                .is_some_and(|variance| variance != Variance::Irrelevant)
+        .filter_map(|(place, &own)| {
+            let variance = scheme.variance_of(own)?;
+            (variance != Variance::Irrelevant)
+                .then(|| (at(left, place, own), at(right, place, own), variance))
         })
-        .map(|(place, &own)| (at(left, place, own), at(right, place, own)))
-        .filter(|(mine, theirs)| mine != theirs)
+        .filter(|(mine, theirs, _)| mine != theirs)
         .collect()
 }
 

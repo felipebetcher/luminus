@@ -712,7 +712,7 @@ named at the least it can be:
   them, and the lowest level where nothing does. A bound from below is
   read through the levels no term names. A level that the type of a
   binder of its type names stays a level of its own;
-- a level the terms name only where it tells no two mentions apart
+- a level the terms name only at an irrelevant level of a mention
   (below), or only in a proof, is the least it can be even where a level
   bounds it from above: each level it can be gives terms that are one;
 - a mark, and a level the check gave an inner level of a mention the
@@ -750,18 +750,39 @@ erased with the types, so every instance runs as the one definition. So
 `Z = X; W: Z = Z;` passes: the two mentions of `Z` stand at levels of
 their own.
 
-An own level of a definition **tells two mentions apart** where its body
-names it outside a proof, and not only in the instance of a mention at a
-level that tells no two mentions of that global apart; each own level of a
-lemma or of a name of the library the checker knows but its mark does. Conversion reads two mentions of one definition
-as one head at two instances. Two calls of it are one where their
-arguments are one and each own level that tells mentions apart stands at
-equal levels in the two instances, and those equalities join the graph
-when the comparison holds: elsewhere the two bodies differ in no place a
-rule reads. The two marks then mark one term, and each inner level read at
-one is the one read at the other. Only where that fails do the two calls
-unfold, so a recursion at a variable is never unfolded to tell two
-instances apart.
+Each own level of a definition, a `type` or an `external` has a
+**variance**, read off where its block's terms name it, a mention of the
+block itself counting for nothing:
+- *irrelevant* where they name it only in a proof, in the sort, the
+  parameters or the indices of a `type`, or at an irrelevant level of
+  another mention. The levels of an `external` are irrelevant: it is one
+  value at every level its mentions stand at. The mark is compared as a
+  mark (below);
+- *binder* where a definition names it only in the types of the leading
+  binders of the function its body is: irrelevant in a call that gives
+  every argument, invariant elsewhere. The global of a `type` statement is
+  its former applied to its parameters, and those binders are read nowhere;
+- *covariant* where they name it only as a sort at a covariant place: the
+  body of a definition, the type of a field of a constructor, the result of
+  a function type at such a place, or a covariant level of another mention
+  there;
+- *invariant* anywhere else: a binder type, an argument, the result
+  indices of a constructor, an invariant level of another mention. Each own
+  level of a lemma, or of a name of the library the checker knows, but its
+  mark is invariant.
+
+Conversion reads two mentions of one definition as one head at two
+instances. Two calls of it are one where their arguments are one and each
+own level that is not irrelevant stands at equal levels in the two
+instances, a binder level not counting where both are calls; those
+equalities join the graph when the comparison holds. The two marks then
+mark one term, and each inner level read at one is the one read at the
+other. Only where that fails do the two calls unfold, so a recursion at a
+variable is never unfolded to tell two instances apart. Two mentions of a
+`type`, of its former or of one of its constructors are one where their
+arguments are one and their invariant and covariant levels are one. One
+fits another where its covariant levels are at most the other's and the
+rest are as for conversion.
 
 A top-level `type`, its constructors and an `external` are polymorphic in
 their levels too, and a mention of them writes an instance, as a mention
@@ -769,16 +790,11 @@ of a definition does. The marks of the mentions their statement wrote, and
 the levels its check gave the inner levels of those, are inner levels of
 them, read at a mark of their own, as those of a definition are. The own
 levels of an `external` are the other levels made in its statement that
-its type names, and each but its mark tells two mentions apart. Those of a
-`type` are the other levels made in its statement that its parameters, its
-indices and its sort name, and those that the fields and the results of
-its constructors name, with its mark. A level that a field or a result
-names outside a proof, and not only at a level that tells no two mentions
-apart, is **kept**: two mentions of a `type`, of its former or of one of
-its constructors are one where their kept levels are one, since the values
-of the type are read at them, and its other own levels tell no two
-mentions apart; their marks then mark one type. A proof is a decided hole, an `ap`, or the proof a `cast`
-is along: no rule reads one (section 1.5). A value of a type keeps the
+its type names. Those of a `type` are the other levels made in its
+statement that its parameters, its indices and its sort name, and those
+that the fields and the results of its constructors name, with its mark.
+A proof is a decided hole, an `ap`, or the proof a `cast` is along: no
+rule reads one (section 1.5). A value of a type keeps the
 instance it was formed at, and its parameters, its indices and its fields
 are read there. A mention inside the statement stands at its own levels: `Self`, and a
 `type` in a block, as a local. So two mentions of `List` at the same

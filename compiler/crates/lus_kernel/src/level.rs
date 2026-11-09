@@ -906,6 +906,62 @@ fn read_through(
     Ok(needed)
 }
 
+/// Checks the variance the context `id` declares of each of its levels
+/// against the terms of `global`, a global of its block (`lang.md` 1.4): its
+/// body, and the constructors of each former it is the statement of, read
+/// by the walk the checker inferred the variance with. A level they name
+/// at a variance the context does not admit is refused. A global with no
+/// body, an `external` or an `axiom`, has no term to read.
+///
+/// # Cost
+///
+/// One walk of the body and of the constructors of its formers, with a
+/// lookup of the context of each mention.
+fn check_variance<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: ContextId,
+    global: GlobalId,
+) -> Result<(), Refusal> {
+    let refuse = |why: Why| Refusal {
+        origin: Origin::CHECKER,
+        global,
+        why,
+    };
+    let signature = kernel.signature;
+    let Some(context) = signature.context(id) else {
+        return Err(refuse(Why::Malformed));
+    };
+    let member = |member: crate::variance::Member| match member {
+        crate::variance::Member::Global(other) => signature
+            .context_id(other)
+            .is_some_and(|other| signature.same_block(other, id)),
+        crate::variance::Member::Former(former) => signature
+            .former_context_id(former)
+            .is_some_and(|other| signature.same_block(other, id)),
+    };
+    let malformed = |_| refuse(Why::Malformed);
+    let mut parts = Vec::new();
+    let of_former = signature.formers_of(global).next().is_some();
+    if let Some(found) =
+        crate::variance::of_global(kernel.store, signature, global, of_former, &member)
+            .map_err(malformed)?
+    {
+        parts.push(found);
+    }
+    for former in signature.formers_of(global) {
+        parts.push(
+            crate::variance::of_former(kernel.store, signature, former, &member)
+                .map_err(malformed)?,
+        );
+    }
+    for part in &parts {
+        if crate::variance::first_below(context, Some(part)).is_some() {
+            return Err(refuse(Why::Variance));
+        }
+    }
+    Ok(())
+}
+
 /// Checks that the context `id` is consistent and closed (`docs/compiler.md`
 /// 3.5): its levels are sorted, each has a variance, its mark is one of
 /// them and its inner levels are none of them; each constraint names only
@@ -944,8 +1000,16 @@ fn check_context<S: Terms>(
             context.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
             context.mark.map(|l| l.index()),
             context.variance,
-            context.edges.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
-            context.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+            context
+                .edges
+                .iter()
+                .map(|(a, b, k)| (a.index(), b.index(), *k))
+                .collect::<Vec<_>>(),
+            context
+                .within
+                .iter()
+                .map(|(a, b, k)| (a.index(), b.index(), *k))
+                .collect::<Vec<_>>(),
         );
     }
     let sorted = |levels: &[LevelId]| levels.windows(2).all(|pair| pair[0] < pair[1]);
@@ -1087,6 +1151,9 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         }
         kernel.levels.checked.insert(context);
         eprintln!("LUSCTX {} {:?}", id.index(), refusal.why);
+    }
+    if let Some(context) = context {
+        check_variance(kernel, context, id)?;
     }
     let mine: Vec<Constraint> = kernel
         .levels
