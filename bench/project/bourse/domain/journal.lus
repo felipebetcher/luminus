@@ -1,0 +1,254 @@
+// bourse/domain/journal.lus
+// The journal: every accepted order, fill, cancel and reject, in sequence,
+// so that the day can be replayed after a crash. An entry is a sequence
+// number, a kind, the codec's packet of the event and the CRC-32C of both;
+// on disk it is seven words. A run of entries read back is audited for gaps
+// in the sequence and for entries whose checksum no longer holds.
+
+(Pointer, Access) = std.memory;
+vec = std.array_list;
+(ArrayList) = std.array_list;
+(Order, Fill, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+codec = bourse.util.codec;
+(Packet, Reject) = bourse.util.codec;
+digest = bourse.util.digest;
+(narrow_u32) = tessera.num.bounds;
+
+// Sequence numbers stay below 2^62, so the number and the kind share the
+// first word of an entry.
+public seq_limit: u64 = 4611686018427387904;
+
+public EntryKind = free type { public Accepted, public Filled, public Cancelled, public Rejected };
+
+public Entry = type {
+    public Entry(seq: u64, kind: EntryKind, payload: Packet, crc: u32, seq_ok: natural(seq) < 4611686018427387904 = _),
+};
+
+public entry_words: u64 = 7;
+
+kind_code = function (kind: EntryKind) -> (code: u64, below: natural(code) < 4) {
+    match kind {
+        .Accepted { (code = 0) }
+        .Filled { (code = 1) }
+        .Cancelled { (code = 2) }
+        .Rejected { (code = 3) }
+    }
+};
+
+kind_of = function (code: u64) -> EntryKind {
+    .No = code == 0 else { .Yes { .Accepted } };
+    .No = code == 1 else { .Yes { .Filled } };
+    .No = code == 2 else { .Yes { .Cancelled } };
+    .Rejected
+};
+
+// The first word of an entry: the sequence number above the kind.
+head_word = function (seq: u64, seq_ok: natural(seq) < 4611686018427387904 = _, kind: EntryKind) -> u64 {
+    (code) = kind_code(kind);
+    seq * 4 + code
+};
+
+// The checksum covers the first word too, so an entry moved to another
+// sequence number, or given another kind, fails.
+checksum_of = function (seq: u64, seq_ok: natural(seq) < 4611686018427387904 = _, kind: EntryKind, payload: Packet) -> u32 {
+    digest.of_packet(seed = head_word(seq, kind), packet = payload)
+};
+
+public seal = function (seq: u64, seq_ok: natural(seq) < 4611686018427387904 = _, kind: EntryKind, payload: Packet) -> Entry {
+    .Entry(seq, kind, payload, crc = checksum_of(seq, kind, payload))
+};
+
+public intact = function (entry: Entry) -> Flag {
+    .Entry(seq, kind, payload, crc) = entry;
+    match checksum_of(seq, kind, payload) == crc {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// ---- Writing entries -------------------------------------------------------
+
+// Hands out sequence numbers, one per entry, from 1.
+public Writer = type {
+    public Writer(next: u64, next_ok: natural(next) < 4611686018427387904 = _),
+};
+
+public open_writer: Writer = .Writer(next = 1);
+
+// The entry of an event and the writer after it, or nothing where the
+// sequence ran out: the journal is full for the day.
+public append = function (writer: Writer, kind: EntryKind, payload: Packet) -> Option((entry: Entry, rest: Writer)) {
+    .Writer(next) = writer;
+    following = next + 1;
+    .Yes = following < seq_limit else { .No { .None } };
+    .Some(value = (entry = seal(seq = next, kind, payload), rest = .Writer(next = following)))
+};
+
+public accepted = function (writer: Writer, order: Order) -> Option((entry: Entry, rest: Writer)) {
+    append(writer, kind = .Accepted, payload = codec.order_packet(order))
+};
+
+public filled = function (writer: Writer, fill: Fill) -> Option((entry: Entry, rest: Writer)) {
+    append(writer, kind = .Filled, payload = codec.fill_packet(fill))
+};
+
+// A cancel keeps the order as it stood when it left the book, filled part
+// included, so a replay knows how much of it traded.
+public cancelled = function (writer: Writer, order: Order) -> Option((entry: Entry, rest: Writer)) {
+    append(writer, kind = .Cancelled, payload = codec.order_packet(order))
+};
+
+public rejected = function (writer: Writer, reject: Reject) -> Option((entry: Entry, rest: Writer)) {
+    append(writer, kind = .Rejected, payload = codec.reject_packet(reject))
+};
+
+// ---- Reading entries back --------------------------------------------------
+
+// The order of an accepted or cancelled entry.
+public order_of = function (entry: Entry) -> Result(Order, Fault) {
+    .On = intact(entry) else { .Off { .Error(reason = .Checksum) } };
+    match entry.kind {
+        .Accepted { codec.order_of_packet(packet = entry.payload) }
+        .Cancelled { codec.order_of_packet(packet = entry.payload) }
+        _ { .Error(reason = .Malformed) }
+    }
+};
+
+public fill_of = function (entry: Entry) -> Result(Fill, Fault) {
+    .On = intact(entry) else { .Off { .Error(reason = .Checksum) } };
+    .Filled = entry.kind else { _ { .Error(reason = .Malformed) } };
+    codec.fill_of_packet(packet = entry.payload)
+};
+
+// ---- On disk ---------------------------------------------------------------
+
+// The seven words of an entry at `pos` of an array of words.
+public store = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    access: Access(buf, items) = _,
+    len: u64,
+    len_ok: natural(len) == n,
+    pos: u64,
+    room: natural(pos) + 7 <= n,
+    entry: Entry,
+) -> (after: ghost Array(u64, n) = _, full: Filled(after) = _, access: Access(buf, after) = _) {
+    .Entry(seq, kind, payload, crc) = entry;
+    .Packet(head, a, b, c, d) = payload;
+    (to = sum) = convert(x = crc, sign = .Unsigned, width = .Bits64);
+    mutable buf[pos] = head_word(seq, kind);
+    mutable buf[pos + 1] = head;
+    mutable buf[pos + 2] = a;
+    mutable buf[pos + 3] = b;
+    mutable buf[pos + 4] = c;
+    mutable buf[pos + 5] = d;
+    mutable buf[pos + 6] = sum;
+};
+
+// The entry whose seven words are at `pos`, with its checksum verified.
+public load = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    len: u64,
+    len_ok: natural(len) == n = _,
+    pos: u64,
+    room: natural(pos) + 7 <= n = _,
+) -> (loaded: Result(Entry, Fault), read) {
+    first = buf[pos];
+    seq = first / 4;
+    kind = kind_of(code = first % 4);
+    payload: Packet = .Packet(head = buf[pos + 1], a = buf[pos + 2], b = buf[pos + 3], c = buf[pos + 4], d = buf[pos + 5]);
+    .Some(value = sum) = narrow_u32(x = buf[pos + 6]) else { .None { (loaded = .Error(reason = .Malformed)) } };
+    entry: Entry = .Entry(seq, kind, payload, crc = sum.value);
+    match intact(entry) {
+        .On { (loaded = .Ok(value = entry)) }
+        .Off { (loaded = .Error(reason = .Checksum)) }
+    }
+};
+
+// ---- Audit -----------------------------------------------------------------
+
+// What an audit of a run of entries found. `last` is the sequence number of
+// the last entry, `gaps` the entries whose number is not one past the one
+// before, `corrupt` those whose checksum fails.
+public Audit = type {
+    public Audit(entries: u64, gaps: u64, corrupt: u64, first_gap: Option(u64), last: Option(u64)),
+};
+
+public clean = function (audit: Audit) -> Flag {
+    .Yes = audit.gaps == 0 else { .No { .Off } };
+    match audit.corrupt == 0 {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// One entry more into an audit. A corrupt entry's number is not trusted, so
+// it neither opens nor closes a gap.
+step = function (audit: Audit, entry: Entry) -> Audit {
+    .Audit(entries, gaps, corrupt, first_gap, last) = audit;
+    counted = wrapping_sum(a = entries, b = 1).sum;
+    .On = intact(entry) else {
+        .Off { .Audit(entries = counted, gaps, corrupt = wrapping_sum(a = corrupt, b = 1).sum, first_gap, last) }
+    };
+    seq = entry.seq;
+    .Some(value = before) = last else { .None { .Audit(entries = counted, gaps, corrupt, first_gap, last = .Some(value = seq)) } };
+    match wrapping_sum(a = before, b = 1).sum == seq {
+        .Yes { .Audit(entries = counted, gaps, corrupt, first_gap, last = .Some(value = seq)) }
+        .No {
+            gap: Option(u64) = match first_gap {
+                .Some(value = earlier) { .Some(value = earlier) }
+                .None { .Some(value = seq) }
+            };
+            .Audit(entries = counted, gaps = wrapping_sum(a = gaps, b = 1).sum, corrupt, first_gap = gap, last = .Some(value = seq))
+        }
+    }
+};
+
+// The audit of a run of entries kept on the heap, in the order they were
+// read back.
+public audit = function (vector: Pointer(ArrayList(T = Entry)), held: ghost ArrayList(T = Entry) = _, read: Access(vector, held) = _) -> (report: Audit, read) {
+    (count) = vec.size(vector);
+    start: Audit = .Audit(entries = 0, gaps = 0, corrupt = 0, first_gap = .None, last = .None);
+    result: Audit = loop (i: u64 = 0, now: Audit = start) {
+        .Yes = i < count else { .No { now } };
+        (got = entry) = vec.get(vector, index = i);
+        self(i = i + 1, now = step(audit = now, entry))
+    };
+    (report = result)
+};
+
+// The audit of `count` entries stored one after the other from the start of
+// an array of words.
+public audit_stored = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    len: u64,
+    len_ok: natural(len) == n,
+) -> (report: Audit, read) {
+    start: Audit = .Audit(entries = 0, gaps = 0, corrupt = 0, first_gap = .None, last = .None);
+    result: Audit = loop (pos: u64 = 0, now: Audit = start) {
+        .Yes = pos < len else { .No { now } };
+        .No = len - pos < entry_words else { .Yes { now } };
+        (loaded) = load(buf, len, pos);
+        next = pos + entry_words;
+        match loaded {
+            .Ok(value = entry) { self(pos = next, now = step(audit = now, entry)) }
+            .Error {
+                .Audit(entries, gaps, corrupt, first_gap, last) = now;
+                bad: Audit = .Audit(entries = wrapping_sum(a = entries, b = 1).sum, gaps, corrupt = wrapping_sum(a = corrupt, b = 1).sum, first_gap, last);
+                self(pos = next, now = bad)
+            }
+        }
+    };
+    (report = result)
+};

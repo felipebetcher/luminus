@@ -1,0 +1,193 @@
+// num/lemmas.lus
+// Facts about products and quotients that a hole does not decide on its own:
+// a product of two numbers that are not literals is an atom to it. Prices,
+// quantities and ratios are all bounded products and quotients, so these are
+// the steps their proofs take. Every lemma is erased: nothing here runs.
+
+// ---- Products ---------------------------------------------------------------
+
+// A product by more grows with it, in the second factor.
+public mul_le_right = function (a: Natural = _, b: Natural = _, c: Natural, le: a <= b) -> c * a <= c * b {
+    left = natural_product_keeps_less_or_equal(_, _, c, le);
+    turn_a = natural_product_is_commutative(a, c);
+    turn_b = natural_product_is_commutative(b, c);
+    _
+};
+
+// Strictly, in the second factor, by a factor above zero.
+public mul_lt_right = function (a: Natural, b: Natural, c: Natural, lt: a < b, pos: 0 < c) -> c * a < c * b {
+    left = natural_product_by_positive_keeps_less(a, b, c, lt, pos);
+    turn_a = natural_product_is_commutative(a, c);
+    turn_b = natural_product_is_commutative(b, c);
+    _
+};
+
+// (ab)c = (ac)b: a factor moves past another.
+public mul_right_comm = function (a: Natural, b: Natural, c: Natural) -> a * b * c == a * c * b {
+    one = natural_product_is_associative(a, b, c);
+    two = congruence(function (k) { a * k }, natural_product_is_commutative(b, c));
+    three = natural_product_is_associative(a, c, b);
+    transitivity(one, transitivity(two, symmetry(three)))
+};
+
+// Two bounded factors have a bounded product. With literal bounds the bound
+// is a literal too: Le(mul(nat(p), nat(q)), mul(1000000, 1000)) is the fact
+// that the product is at most 1000000000.
+public mul_le_both = function (a: Natural = _, b: Natural = _, big_a: Natural = _, big_b: Natural = _, a_ok: a <= big_a, b_ok: b <= big_b)
+    -> a * b <= big_a * big_b {
+    first = natural_product_keeps_less_or_equal(_, _, b, a_ok);
+    second = mul_le_right(big_a, b_ok);
+    _
+};
+
+// The same where the bounds multiply to less than a limit: the product of two
+// u64 values whose bounds multiply below pow2(64) fits a u64.
+public mul_below = function (
+    a: Natural = _,
+    b: Natural = _,
+    big_a: Natural = _,
+    big_b: Natural = _,
+    limit: Natural,
+    a_ok: a <= big_a,
+    b_ok: b <= big_b,
+    small: big_a * big_b < limit,
+) -> a * b < limit {
+    both = mul_le_both(a_ok, b_ok);
+    _
+};
+
+// A product by a factor of at most one is at most the other factor.
+public mul_le_self = function (a: Natural = _, k: Natural = _, unit: k <= 1) -> a * k <= a {
+    below = mul_le_right(a, unit);
+    _
+};
+
+// A factor above zero does not shrink a product.
+public le_mul_self = function (a: Natural = _, k: Natural, pos: 0 < k) -> a <= a * k {
+    above = mul_le_right(a, pos, a = 1, b = k);
+    _
+};
+
+// ---- Sums -------------------------------------------------------------------
+
+// Two bounded values have a bounded sum.
+public add_le_both = function (a: Natural = _, b: Natural = _, big_a: Natural = _, big_b: Natural = _, a_ok: a <= big_a, b_ok: b <= big_b)
+    -> a + b <= big_a + big_b {
+    _
+};
+
+// Two values of one unsigned type, each at most a limit whose double fits the
+// type, have a sum that fits: what `+` owes.
+public add_fits = function (
+    width: Width = _,
+    a: FixedInteger(.Unsigned, width),
+    b: FixedInteger(.Unsigned, width),
+    limit: Natural = _,
+    a_ok: natural(a) <= limit,
+    b_ok: natural(b) <= limit,
+    room: limit + limit < power_of_two(bits(width)),
+) -> natural(a) + natural(b) < power_of_two(bits(width)) {
+    _
+};
+
+// ---- Quotients and remainders ----------------------------------------------
+
+// The remainder is below the divisor.
+public rem_below = function (a: Natural, b: Natural, pos: 0 < b) -> natural_total_remainder(a, b) < b {
+    known = quotient_and_remainder_rebuild_dividend(a, b, pos);
+    known.below
+};
+
+// The quotient times the divisor is at most the dividend.
+public div_mul_le = function (a: Natural = _, b: Natural, pos: 0 < b) -> natural_total_quotient(a, b) * b <= a {
+    known = quotient_and_remainder_rebuild_dividend(a, b, pos);
+    _
+};
+
+// One more than the quotient, times the divisor, is past the dividend.
+public div_succ_above = function (a: Natural, b: Natural, pos: 0 < b) -> a < .Successor(natural_total_quotient(a, b)) * b {
+    known = quotient_and_remainder_rebuild_dividend(a, b, pos);
+    _
+};
+
+// A quotient is at most its dividend.
+public div_le_self = function (a: Natural = _, b: Natural, pos: 0 < b) -> natural_total_quotient(a, b) <= a {
+    product = div_mul_le(b, pos, a = a);
+    grows = le_mul_self(b, pos, a = natural_total_quotient(a, b));
+    _
+};
+
+// A dividend at most q times the divisor has a quotient at most q.
+public div_le_of_le_mul = function (x: Natural = _, q: Natural = _, d: Natural, pos: 0 < d, le: x <= q * d) -> natural_total_quotient(x, d) <= q {
+    product = div_mul_le(d, pos, a = x);
+    both: natural_total_quotient(x, d) * d <= q * d = _;
+    natural_positive_factor_cancels_from_less_or_equal(_, _, d, both, pos)
+};
+
+// Of two products by one factor, the strict order is that of the others.
+public mul_lt_cancel_left = function (a: Natural, b: Natural, c: Natural, lt: a * c < b * c) -> a < b {
+    match truncated_difference(b, a) {
+        .Zero {
+            le: b <= a = _;
+            back = natural_product_keeps_less_or_equal(_, _, c, le);
+            absurd()
+        }
+        .Successor(k) { _ }
+    }
+};
+
+// A dividend at least q times the divisor has a quotient at least q.
+public le_div_of_mul_le = function (x: Natural = _, q: Natural = _, d: Natural, pos: 0 < d, le: q * d <= x) -> q <= natural_total_quotient(x, d) {
+    above = div_succ_above(x, d, pos);
+    strict: q * d < .Successor(natural_total_quotient(x, d)) * d = _;
+    cancelled: q < .Successor(natural_total_quotient(x, d)) = mul_lt_cancel_left(q, .Successor(natural_total_quotient(x, d)), d, strict);
+    _
+};
+
+// A dividend below q times the divisor has a quotient below q.
+public div_lt_of_lt_mul = function (x: Natural, q: Natural, d: Natural, pos: 0 < d, lt: x < q * d) -> natural_total_quotient(x, d) < q {
+    product = div_mul_le(d, pos, a = x);
+    both: natural_total_quotient(x, d) * d < q * d = _;
+    mul_lt_cancel_left(natural_total_quotient(x, d), q, d, both)
+};
+
+// A quotient grows with its dividend.
+public div_le_div = function (a: Natural = _, b: Natural = _, d: Natural, pos: 0 < d, le: a <= b) -> natural_total_quotient(a, d) <= natural_total_quotient(b, d) {
+    product = div_mul_le(d, pos, a = a);
+    below: natural_total_quotient(a, d) * d <= b = _;
+    le_div_of_mul_le(d, pos, below)
+};
+
+// A product divided by one of its factors is the other.
+public mul_div_cancel = function (a: Natural = _, d: Natural, pos: 0 < d) -> natural_total_quotient(a * d, d) == a {
+    exact = quotient_and_remainder_are_unique(d, pos, _, a = a * d, q = a);
+    exact.quotient
+};
+
+// a * k / d is at most a when k is at most d: a ratio of at most one does not
+// grow what it scales.
+public scaled_le_self = function (a: Natural = _, k: Natural = _, d: Natural = _, pos: 0 < d, ratio: k <= d) -> natural_total_quotient(a * k, d) <= a {
+    product: a * k <= a * d = mul_le_right(a, ratio);
+    turn = natural_product_is_commutative(a, d);
+    within: a * k <= a * d = product;
+    div_le_of_le_mul(d, pos, _)
+};
+
+// The rounded-up quotient (a + d - 1) / d is the least q with a <= q * d.
+public ceil_above = function (a: Natural = _, d: Natural, pos: 0 < d) -> a <= natural_total_quotient(a + truncated_difference(d, 1), d) * d {
+    known = quotient_and_remainder_rebuild_dividend(a + truncated_difference(d, 1), d, pos);
+    _
+};
+
+// It is at most one more than the quotient rounded down.
+public ceil_le_succ = function (a: Natural, d: Natural, pos: 0 < d) -> natural_total_quotient(a + truncated_difference(d, 1), d) <= .Successor(natural_total_quotient(a, d)) {
+    known = quotient_and_remainder_rebuild_dividend(a, d, pos);
+    bound: a + truncated_difference(d, 1) < .Successor(.Successor(natural_total_quotient(a, d))) * d = _;
+    strict = div_lt_of_lt_mul(a + truncated_difference(d, 1), .Successor(.Successor(natural_total_quotient(a, d))), d, pos, bound);
+    _
+};
+
+// And it is at least the quotient rounded down.
+public floor_le_ceil = function (a: Natural, d: Natural, pos: 0 < d) -> natural_total_quotient(a, d) <= natural_total_quotient(a + truncated_difference(d, 1), d) {
+    div_le_div(d, pos, _)
+};

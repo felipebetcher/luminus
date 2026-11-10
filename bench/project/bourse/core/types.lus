@@ -1,0 +1,217 @@
+// bourse/core/types.lus
+// The types every part of the exchange speaks: a side, an order, a fill, a
+// level of a book, a quote. An order carries its bounds as fields, so a
+// function that holds one never checks its price or its quantity again.
+
+(max_price, max_qty, notional_le, notional_fits) = bourse.core.limits;
+(Fault) = bourse.core.fault;
+
+public Side = free type { public Buy, public Sell };
+
+// What an order does with what it cannot fill at once: a limit order rests,
+// an immediate-or-cancel order drops the rest, a post-only order is refused
+// where it would trade at once.
+public Kind = free type { public Limit, public ImmediateOrCancel, public PostOnly };
+
+public Status = free type { public Open, public Partial, public Done, public Cancelled };
+
+// A yes or a no that runs: `Bool` of the prelude is erased.
+public Flag = free type { public On, public Off };
+
+public Order = type {
+    public Order(
+        id: u64,
+        account: u32,
+        side: Side,
+        kind: Kind,
+        price: u64,
+        qty: u64,
+        filled: u64,
+        stamp: u64,
+        price_ok: natural(price) <= natural(max_price) = _,
+        qty_ok: natural(qty) <= natural(max_qty) = _,
+        filled_ok: natural(filled) <= natural(qty) = _,
+    ),
+};
+
+// One trade between a resting order, the maker, and an incoming one, the
+// taker, at the maker's price.
+public Fill = type {
+    public Fill(
+        maker: u64,
+        taker: u64,
+        maker_account: u32,
+        taker_account: u32,
+        side: Side,
+        price: u64,
+        qty: u64,
+        stamp: u64,
+        price_ok: natural(price) <= natural(max_price) = _,
+        qty_ok: natural(qty) <= natural(max_qty) = _,
+    ),
+};
+
+// What rests at one price on one side: the total quantity and how many orders
+// make it up.
+public Level = type {
+    public Level(price: u64, qty: u64, orders: u32, price_ok: natural(price) <= natural(max_price)),
+};
+
+// The best price on each side. A side with nothing resting has no price, and
+// its quantity is zero.
+public Quote = type {
+    public Quote(bid: Option(u64), ask: Option(u64), bid_qty: u64, ask_qty: u64),
+};
+
+// ---- Orders ----------------------------------------------------------------
+
+public new_order = function (
+    id: u64,
+    account: u32,
+    side: Side,
+    kind: Kind,
+    price: u64,
+    qty: u64,
+    stamp: u64,
+) -> Result(Order, Fault) {
+    .No = max_price < price else { .Yes { .Error(reason = .BadPrice) } };
+    .No = max_qty < qty else { .Yes { .Error(reason = .BadQty) } };
+    .No = qty == 0 else { .Yes { .Error(reason = .BadQty) } };
+    .Ok(value = .Order(id, account, side, kind, price, qty, filled = 0, stamp))
+};
+
+// What is left to fill, with the equation and the bound callers reason with.
+public remaining = function (order: Order) -> (
+    left: u64,
+    same: natural(left) == truncated_difference(natural(order.qty), natural(order.filled)),
+    below: natural(left) <= natural(max_qty),
+) {
+    (left = order.qty - order.filled)
+};
+
+public status = function (order: Order) -> Status {
+    match order.filled == order.qty {
+        .Yes { .Done }
+        .No {
+            match order.filled == 0 {
+                .Yes { .Open }
+                .No { .Partial }
+            }
+        }
+    }
+};
+
+// Fills `amount` more of the order. The amount is at most what is left, so
+// the filled quantity stays at most the quantity.
+public apply_fill = function (
+    order: Order,
+    amount: u64,
+    fits: natural(amount) <= truncated_difference(natural(order.qty), natural(order.filled)),
+) -> (after: Order, same_qty: after.qty == order.qty) {
+    .Order(id, account, side, kind, price, qty, filled, stamp) = order;
+    (after = .Order(id, account, side, kind, price, qty, filled = filled + amount, stamp))
+};
+
+public opposite = function (side: Side) -> Side {
+    match side {
+        .Buy { .Sell }
+        .Sell { .Buy }
+    }
+};
+
+// Whether an incoming order at `limit` trades against a resting price on the
+// other side: a buy at or above the ask, a sell at or below the bid.
+public crosses = function (side: Side, limit: u64, resting: u64) -> Flag {
+    match side {
+        .Buy {
+            match limit < resting {
+                .Yes { .Off }
+                .No { .On }
+            }
+        }
+        .Sell {
+            match resting < limit {
+                .Yes { .Off }
+                .No { .On }
+            }
+        }
+    }
+};
+
+// Whether `a` comes before `b` in the priority of a side: a higher bid, a
+// lower ask, and at one price the older stamp.
+public ahead = function (side: Side, a: Order, b: Order) -> Flag {
+    match a.price == b.price {
+        .Yes {
+            match a.stamp < b.stamp {
+                .Yes { .On }
+                .No { .Off }
+            }
+        }
+        .No {
+            match crosses(side = opposite(side), limit = b.price, resting = a.price) {
+                .On { .On }
+                .Off { .Off }
+            }
+        }
+    }
+};
+
+// The notional of what is filled: price times filled quantity, below 10^18.
+public filled_notional = function (order: Order) -> (value: u64, below: natural(value) <= 1000000000000000000) {
+    price_ok: natural(order.price) <= 1000000000 = _;
+    filled_ok: natural(order.filled) <= 1000000000 = _;
+    bound = notional_le(order.price, order.filled, price_ok, filled_ok);
+    (value = order.price * order.filled)
+};
+
+// ---- Fills -----------------------------------------------------------------
+
+public fill_of = function (maker: Order, taker: Order, qty: u64, qty_ok: natural(qty) <= natural(max_qty), stamp: u64) -> Fill {
+    .Fill(
+        maker = maker.id,
+        taker = taker.id,
+        maker_account = maker.account,
+        taker_account = taker.account,
+        side = taker.side,
+        price = maker.price,
+        qty,
+        stamp,
+    )
+};
+
+public fill_notional = function (fill: Fill) -> (value: u64, below: natural(value) <= 1000000000000000000) {
+    price_ok: natural(fill.price) <= 1000000000 = _;
+    qty_ok: natural(fill.qty) <= 1000000000 = _;
+    bound = notional_le(fill.price, fill.qty, price_ok, qty_ok);
+    (value = fill.price * fill.qty)
+};
+
+// ---- Levels and quotes -----------------------------------------------------
+
+public empty_quote: Quote = .Quote(bid = .None, ask = .None, bid_qty = 0, ask_qty = 0);
+
+// The distance between the best ask and the best bid, where both exist and
+// the book is not crossed.
+public spread = function (quote: Quote) -> Option(u64) {
+    .Some(value = bid) = quote.bid else { .None { .None } };
+    .Some(value = ask) = quote.ask else { .None { .None } };
+    .No = ask < bid else { .Yes { .None } };
+    .Some(value = ask - bid)
+};
+
+// The middle of the quote, rounded down. Half the sum would overflow for two
+// large prices, so it is the bid plus half the spread.
+public midpoint = function (quote: Quote) -> Option(u64) {
+    .Some(value = bid) = quote.bid else { .None { .None } };
+    .Some(value = ask) = quote.ask else { .None { .None } };
+    .No = ask < bid else { .Yes { .None } };
+    .Some(value = bid + { ask - bid } / 2)
+};
+
+public side_index = function (side: Side) -> (index: u64, below: natural(index) < 2) {
+    match side {
+        .Buy { (index = 0) }
+        .Sell { (index = 1) }
+    }
+};

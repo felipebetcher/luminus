@@ -1,0 +1,282 @@
+// bourse/domain/ledger.lus
+// Account balances. A balance is the cash an account holds and the part of it
+// reserved for its open orders; what is reserved is never more than what is
+// held, so an order that rests can always be paid for when it fills. The
+// table of balances is a Vec on the heap, one entry per account number, and
+// every change is made to a balance in place, through its address.
+
+(Flag, Order, remaining) = bourse.core.types;
+money = bourse.util.money;
+(Fault) = bourse.core.fault;
+(max_total) = bourse.core.limits;
+ids = bourse.core.ids;
+(Account) = bourse.core.ids;
+(Pointer, Access, Heap) = std.memory;
+vec = std.array_list;
+(ArrayList) = std.array_list;
+(Cash) = bourse.util.money;
+bounds = tessera.num.bounds;
+
+// ---- A balance -------------------------------------------------------------
+
+public Balance = type {
+    public Balance(
+        cash: u64,
+        reserved: u64,
+        held_ok: natural(reserved) <= natural(cash),
+        cash_ok: natural(cash) <= 4611686018427387904,
+    ),
+};
+
+public empty: Balance = .Balance(cash = 0, reserved = 0);
+
+// What the account may still commit: cash not reserved.
+public available = function (balance: Balance) -> (unreserved: u64, same: natural(unreserved) + natural(balance.reserved) == natural(balance.cash)) {
+    (unreserved = balance.cash - balance.reserved)
+};
+
+public cash_of = function (balance: Balance) -> Cash {
+    .Cash(amount = balance.cash)
+};
+
+// Adds to the cash. A credit that would pass the ceiling of cash is refused
+// whole: a deposit is never booked in part.
+public credit = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: ghost Balance, access: Access(at, after)) {
+    cash = at.cash;
+    room = max_total - cash;
+    .No = room < amount else { .Yes { (done = .Error(reason = .Overflow)) } };
+    mutable at.cash = cash + amount;
+    (done = .Ok(value = cash + amount))
+};
+
+// Takes from the cash that is not reserved.
+public debit = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: ghost Balance, access: Access(at, after)) {
+    cash = at.cash;
+    reserved = at.reserved;
+    unreserved = cash - reserved;
+    .No = unreserved < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    mutable at.cash = cash - amount;
+    (done = .Ok(value = cash - amount))
+};
+
+// Sets aside `amount` of the free cash for an order that rests.
+public reserve = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: ghost Balance, access: Access(at, after)) {
+    cash = at.cash;
+    reserved = at.reserved;
+    unreserved = cash - reserved;
+    .No = unreserved < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    mutable at.reserved = reserved + amount;
+    (done = .Ok(value = unreserved - amount))
+};
+
+// Gives back what an order reserved, where it was cancelled or filled for
+// less. Releasing more than is reserved releases all of it: the order book
+// and the ledger may disagree by a rounding unit, and the ledger then trusts
+// the smaller.
+public release = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held), amount: u64)
+    -> (released: u64, after: ghost Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    (low) = bounds.least(a = reserved, b = amount);
+    mutable at.reserved = reserved - low;
+    (released = low)
+};
+
+// Pays out of what an order reserved: the fill of a resting buy. The cash
+// and the reservation fall together, so what is free does not change.
+public settle_reserved = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: ghost Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    .No = reserved < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    cash = at.cash;
+    mutable at.reserved = reserved - amount;
+    mutable at.cash = cash - amount;
+    (done = .Ok(value = cash - amount))
+};
+
+// Empties a balance that has nothing reserved, as an account is closed: the
+// cash comes out to be paid back to the member. One with open orders is not
+// closed until they are cancelled.
+public drain = function (at: Pointer(Balance), held: ghost Balance = _, access: Access(at, held) = _)
+    -> (paid: Result(u64, Fault), after: ghost Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    .Yes = reserved == 0 else { .No { (paid = .Error(reason = .RiskLimit)) } };
+    cash = at.cash;
+    mutable at.cash = 0;
+    (paid = .Ok(value = cash))
+};
+
+// ---- The table -------------------------------------------------------------
+// One balance per account, at the index of the account number. A number past
+// the end of the table is an account that was never opened.
+
+// Opens `count` accounts with nothing in them.
+public open = function (
+    state: Heap,
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    access: Access(table, held),
+    count: u64,
+) -> (opened: u64, state, after: ghost ArrayList(T = Balance), access: Access(table, after)) {
+    .Yes = vec.reserve(vector = table, extra = count).room else { .No { (opened = 0) } };
+    // `room` is what `reserve` gave, spent one push at a time.
+    loop (
+        i: u64 = 0,
+        now: ghost ArrayList(T = Balance),
+        access: Access(table, now),
+        room: length(now.items) + truncated_difference(natural(count), natural(i)) <= vec.capacity(now),
+    ) {
+        .Yes = i < count else { .No { (opened = count) } };
+        vec.length_field_counts_items(now);
+        grown = appending_one_adds_one_to_length(now.items, empty);
+        vec.push(vector = table, item = empty);
+        self(i = i + 1)
+    }
+};
+
+// The index of an account in the table, where it is there.
+public index_of = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    read: Access(table, held) = _,
+    account: Account,
+) -> (found: Option((index: u64, inside: natural(index) < length(held.items))), read) {
+    (index) = ids.slot(account);
+    (count) = vec.size(vector = table);
+    .Yes = index < count else { .No { (found = .None) } };
+    (found = .Some(value = (index)))
+};
+
+public balance_of = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    read: Access(table, held) = _,
+    account: Account,
+) -> (balance: Result(Balance, Fault), read) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (balance = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    (balance = .Ok(value = got))
+};
+
+// How a change is made to one entry.
+public Change = free type { public Credit, public Debit, public Reserve, public Settle, public Drain };
+
+// Makes `change` of `amount` to the balance of `account`. The entry is read
+// into a cell, changed there in place, and written back only where the change
+// was made: a refused change leaves the table as it was.
+public apply = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    access: Access(table, held),
+    account: Account,
+    change: Change,
+    amount: u64,
+) -> (done: Result(u64, Fault), after: ghost ArrayList(T = Balance), access: Access(table, after)) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (done = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    cell: Balance = got;
+    (done = outcome) = match change {
+        .Credit { credit(at = cell.pointer, amount) }
+        .Debit { debit(at = cell.pointer, amount) }
+        .Reserve { reserve(at = cell.pointer, amount) }
+        .Settle { settle_reserved(at = cell.pointer, amount) }
+        .Drain { (paid = drained) = drain(at = cell.pointer); (done = drained) }
+    };
+    .Ok(value = left) = outcome else { .Error(reason) { (done = .Error(reason)) } };
+    vec.set(vector = table, index, value = cell);
+    (done = .Ok(value = left))
+};
+
+public release_for = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    access: Access(table, held),
+    account: Account,
+    amount: u64,
+) -> (released: Result(u64, Fault), after: ghost ArrayList(T = Balance), access: Access(table, after)) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (released = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    cell: Balance = got;
+    (released = back) = release(at = cell.pointer, amount);
+    vec.set(vector = table, index, value = cell);
+    (released = .Ok(value = back))
+};
+
+// Moves `amount` of free cash from one account to another. The debit comes
+// first: where the credit is then refused, the debit is undone, so a
+// transfer is made whole or not at all.
+public transfer = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    access: Access(table, held),
+    from: Account,
+    to: Account,
+    amount: u64,
+) -> (done: Result(u64, Fault), after: ghost ArrayList(T = Balance), access: Access(table, after)) {
+    (done = taken) = apply(table, account = from, change = .Debit, amount);
+    .Ok = taken else { .Error(reason) { (done = .Error(reason)) } };
+    (done = given) = apply(table, account = to, change = .Credit, amount);
+    .Error(reason) = given else { .Ok(value = left) { (done = .Ok(value = left)) } };
+    (done = undone) = apply(table, account = from, change = .Credit, amount);
+    (done = .Error(reason))
+};
+
+// The cash held over the whole table, and the part of it reserved: what the
+// venue owes its members, checked against the bank at the end of the day.
+public totals = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    read: Access(table, held) = _,
+) -> (cash: u64, reserved: u64, read) {
+    (count) = vec.size(vector = table);
+    loop (i: u64 = 0, cash: u64 = 0, reserved: u64 = 0) {
+        .Yes = i < count else { .No { (cash, reserved) } };
+        (got) = vec.get(vector = table, index = i);
+        self(
+            i = i + 1,
+            cash = bounds.saturating_add(a = cash, b = got.cash).sum,
+            reserved = bounds.saturating_add(a = reserved, b = got.reserved).sum,
+        )
+    }
+};
+
+// Whether every account could pay `amount` out of its free cash: a check run
+// before a fee is charged to all members at once.
+public all_cover = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    read: Access(table, held),
+    amount: u64,
+) -> (ok: Flag, read) {
+    (count) = vec.size(vector = table);
+    verdict: Flag = loop (i: u64 = 0) {
+        .Yes = i < count else { .No { .On } };
+        (got) = vec.get(vector = table, index = i);
+        (unreserved) = available(balance = got);
+        .No = unreserved < amount else { .Yes { .Off } };
+        self(i = i + 1)
+    };
+    (ok = verdict)
+};
+
+// Reserves what a resting order may cost: the value of what is left of a
+// buy. A sell rests on lots, which the ledger does not hold, and reserves
+// nothing here.
+public reserve_order = function (
+    table: Pointer(ArrayList(T = Balance)),
+    held: ghost ArrayList(T = Balance) = _,
+    access: Access(table, held) = _,
+    account: Account,
+    order: Order,
+) -> (done: Result(u64, Fault), after: ghost ArrayList(T = Balance), access: Access(table, after)) {
+    .Buy = order.side else { .Sell { (done = .Ok(value = 0)) } };
+    (left) = remaining(order);
+    price_ok: natural(order.price) <= 1000000000 = _;
+    (value) = money.notional(price = order.price, qty = left);
+    apply(table, account, change = .Reserve, amount = value)
+};

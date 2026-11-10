@@ -1,0 +1,193 @@
+// coll/ring.lus
+// A ring buffer of u64 over a fixed array: a queue of recent values, such as
+// the last trade prices of an instrument.
+//
+// The array is the caller's and the ring is two numbers beside it, the slot
+// of the oldest value and the count. Wrapping an index around the end is a
+// compare and a subtraction, never a `%`, and every slot computed is proved
+// inside the array.
+
+(Pointer, Access) = std.memory;
+
+// The state of a ring over an array of `cap` slots: `head` is the slot of
+// the oldest value and `len` the count of values.
+public Ring = type (n: Natural) {
+    public Ring(
+        head: u64,
+        len: u64,
+        cap: u64,
+        cap_ok: cap == n = _,
+        head_ok: natural(head) < natural(cap) = _,
+        len_ok: natural(len) <= natural(cap) = _,
+    ),
+};
+
+// Whether a push kept every value or dropped the oldest.
+public Pushed = free type { public Kept, public Dropped };
+
+// ---- State -----------------------------------------------------------------
+
+// An empty ring over an array of `cap` slots, at least one.
+public empty = function (n: Natural = _, cap: u64, cap_ok: natural(cap) == n, some: 0 < n) -> Ring(n) {
+    .Ring(head = 0, len = 0, cap)
+};
+
+public size = function (n: Natural = _, ring: Ring(n)) -> (count: u64, bounded: natural(count) <= n) {
+    (count = ring.len)
+};
+
+public is_full = function (n: Natural = _, ring: Ring(n)) -> Decision(natural(ring.len) == n) {
+    .Ring(len, cap) = ring;
+    match len == cap {
+        .Yes { .Yes }
+        .No { .No(refutation = function (same) { _ }) }
+    }
+};
+
+// The slot `offset` places after the head. Past the end it wraps once:
+// `offset` is below the capacity, so once is enough.
+public slot = function (n: Natural = _, ring: Ring(n), offset: u64, below: offset < n = _)
+    -> (index: u64, inside: natural(index) < n) {
+    .Ring(head, cap) = ring;
+    room = cap - head;
+    match offset < room {
+        .Yes { (index = head + offset) }
+        .No { (index = offset - room) }
+    }
+};
+
+// The ring with its oldest value gone, given that it has one.
+public drop_front = function (n: Natural = _, ring: Ring(n), some: 0 < natural(ring.len) = _) -> Ring(n) {
+    .Ring(head, len, cap) = ring;
+    next = head + 1;
+    match next == cap {
+        .Yes { .Ring(head = 0, len = len - 1, cap) }
+        .No { .Ring(head = next, len = len - 1, cap) }
+    }
+};
+
+// ---- Reading ---------------------------------------------------------------
+
+// The value `i` places after the oldest.
+public get = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    ring: Ring(n),
+    i: u64,
+) -> (got: Option(u64), read) {
+    .Yes = i < ring.len else { .No { (got = .None) } };
+    (index) = slot(ring, offset = i);
+    (got = .Some(value = buf[index]))
+};
+
+// The oldest value.
+public front = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    ring: Ring(n),
+) -> (got: Option(u64), read) {
+    get(buf, ring, i = 0)
+};
+
+// The newest value.
+public back = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    ring: Ring(n),
+) -> (got: Option(u64), read) {
+    len = ring.len;
+    .Yes = 0 < len else { .No { (got = .None) } };
+    get(buf, ring, i = len - 1)
+};
+
+// The sum of the values, or nothing where it passes 2^64 - 1: the numerator
+// of a moving average.
+public total = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    ring: Ring(n),
+) -> (sum: Option(u64), read) {
+    len = ring.len;
+    folded: Option(u64) = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < len else { .No { .Some(value = acc) } };
+        (index) = slot(ring, offset = i);
+        .Ok(value = next) = checked_sum(a = acc, b = buf[index]) else { .Error { .None } };
+        self(i = i + 1, acc = next.sum)
+    };
+    (sum = folded)
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// Adds `value` after the newest. A full ring is left as it was, and `.None`
+// says so.
+public push = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    access: Access(buf, items),
+    ring: Ring(n),
+    value: u64,
+) -> (grown: Option(Ring(n)), after: ghost Array(u64, n), full: Filled(after) = _, access: Access(buf, after) = _) {
+    .Ring(head, len, cap) = ring;
+    .Yes = len < cap else { .No { (grown = .None, after = items) } };
+    (index) = slot(ring, offset = len);
+    mutable buf[index] = value;
+    (grown = .Some(value = .Ring(head, len = len + 1, cap)))
+};
+
+// Adds `value` after the newest, dropping the oldest when the ring is full:
+// a window of the last `cap` values.
+public push_window = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    access: Access(buf, items),
+    ring: Ring(n),
+    value: u64,
+) -> (moved: Ring(n), pushed: Pushed, after: ghost Array(u64, n) = _, full: Filled(after) = _, access: Access(buf, after) = _) {
+    .Ring(head, len, cap) = ring;
+    match len < cap {
+        .Yes {
+            (index) = slot(ring, offset = len);
+            mutable buf[index] = value;
+            (moved = .Ring(head, len = len + 1, cap), pushed = .Kept)
+        }
+        .No {
+            // The slot of the oldest takes the new value, and the head moves
+            // past it.
+            mutable buf[head] = value;
+            ahead = drop_front(ring);
+            (moved = .Ring(head = ahead.head, len, cap), pushed = .Dropped)
+        }
+    }
+};
+
+// Takes the oldest value out.
+public pop = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    ring: Ring(n),
+) -> (taken: Option((value: u64, rest: Ring(n))), read) {
+    .Ring(head, len) = ring;
+    .Yes = 0 < len else { .No { (taken = .None) } };
+    value = buf[head];
+    (taken = .Some(value = (value, rest = drop_front(ring))))
+};

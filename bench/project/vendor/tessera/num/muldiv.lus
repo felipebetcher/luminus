@@ -1,0 +1,236 @@
+// num/muldiv.lus
+// a * b / d for unsigned 64-bit values, rounded down or up, where the product
+// fits; and scaling by basis points (1/10000) and by percent, which never
+// overflows: the amount is split at 10000 so that no intermediate product
+// is larger than the result. Each result says how it relates to its inputs.
+
+lemmas = tessera.num.lemmas;
+(least) = tessera.num.bounds;
+
+// The largest value whose product by 10000 fits a u64.
+public max_per_bps: u64 = 1844674407370955;
+
+// a * b / d, rounded down. The product is given to fit; lemmas.mul_below
+// gives that from bounds of the two factors.
+public mul_div_down = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: 0 < natural(d) = _,
+    fits: a * b < power_of_two(64) = _,
+) -> (
+    q: u64,
+    same: q == natural_total_quotient(a * b, d) = _,
+    under: q * d <= a * b = _,
+    within: function (ratio: natural(b) <= natural(d)) -> natural(q) <= natural(a),
+) {
+    product = a * b;
+    quotient = product / d;
+    whole: natural(product) == natural(a) * natural(b) = _;
+    moved = congruence(function (k) { natural_total_quotient(k, natural(d)) }, whole);
+    exact: natural(quotient) == natural_total_quotient(natural(a) * natural(b), natural(d)) = _;
+    scaled = congruence(function (k) { k * natural(d) }, exact);
+    under = lemmas.div_mul_le(natural(d), some, a = natural(a) * natural(b));
+    (
+        q = quotient,
+        within = function (ratio) {
+            lemmas.scaled_le_self(some, ratio, a = natural(a))
+        },
+    )
+};
+
+// a * b / d, rounded up: the least q with a * b <= q * d.
+public mul_div_up = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: 0 < natural(d),
+    fits: natural(a) * natural(b) < power_of_two(64),
+) -> (
+    q: u64,
+    over: natural(a) * natural(b) <= natural(q) * natural(d),
+    tight: natural(q) * natural(d) < natural(a) * natural(b) + natural(d),
+) {
+    product = a * b;
+    low = product / d;
+    left = product % d;
+    known = quotient_and_remainder_rebuild_dividend(product, d, some);
+    whole: natural(product) == natural(a) * natural(b) = _;
+    floor: natural(low) == natural_total_quotient(natural(product), natural(d)) = _;
+    scaled = congruence(function (k) { k * natural(d) }, floor);
+    match left == 0 {
+        .Yes { (q = low) }
+        .No {
+            grows = lemmas.le_mul_self(natural(d), some, a = natural(low));
+            room: natural(low) + 1 < power_of_two(64) = _;
+            (sum = high, same = bumped) = low + 1;
+            bumped_nat: natural(high) == natural(low) + 1 = bumped;
+            step = natural_product_distributes_over_left_sum(natural(low), 1, natural(d));
+            moved = congruence(function (k) { k * natural(d) }, bumped_nat);
+            tight: natural(high) * natural(d) < natural(a) * natural(b) + natural(d) = _;
+            (q = high)
+        }
+    }
+};
+
+// a * b / d, rounded to the nearest, halves up: q * d is within d / 2 of a * b
+// either way, stated doubled so that no fraction is needed.
+public mul_div_nearest = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: 0 < natural(d),
+    fits: natural(a) * natural(b) < power_of_two(64),
+) -> (
+    q: u64,
+    not_above: 2 * { natural(q) * natural(d) } <= 2 * { natural(a) * natural(b) } + natural(d),
+    not_below: 2 * { natural(a) * natural(b) } <= 2 * { natural(q) * natural(d) } + natural(d),
+) {
+    product = a * b;
+    low = product / d;
+    left = product % d;
+    known = quotient_and_remainder_rebuild_dividend(product, d, some);
+    whole: natural(product) == natural(a) * natural(b) = _;
+    floor: natural(low) == natural_total_quotient(natural(product), natural(d)) = _;
+    scaled = congruence(function (k) { k * natural(d) }, floor);
+    // The remainder against what is left of the divisor: 2 * left could pass
+    // the range, d - left cannot.
+    match left < d - left {
+        .Yes { (q = low) }
+        .No {
+            grows = lemmas.le_mul_self(natural(d), some, a = natural(low));
+            room: natural(low) + 1 < power_of_two(64) = _;
+            (sum = high, same = bumped) = low + 1;
+            bumped_nat: natural(high) == natural(low) + 1 = bumped;
+            step = natural_product_distributes_over_left_sum(natural(low), 1, natural(d));
+            moved = congruence(function (k) { k * natural(d) }, bumped_nat);
+            not_above: 2 * { natural(high) * natural(d) } <= 2 * { natural(a) * natural(b) } + natural(d) = _;
+            (q = high)
+        }
+    }
+};
+
+// a * b / d, or nothing where d is zero or the product does not fit.
+public mul_div_checked = function (a: u64, b: u64, d: u64)
+    -> Option((q: u64, same: natural(q) == natural_total_quotient(natural(a) * natural(b), natural(d)))) {
+    .No = d == 0 else { .Yes { .None } };
+    match checked_product(a, b) {
+        .Ok(value = done) {
+            (q) = mul_div_down(a, b, d);
+            .Some(value = (q))
+        }
+        .Error { .None }
+    }
+};
+
+// ---- Basis points and percent ---------------------------------------------
+// amount * bps / 10000 for any u64 amount. The amount is hi * 10000 + lo, so
+// the share is hi * bps + lo * bps / 10000 exactly, and neither product can
+// pass the amount: no bound on the amount is needed.
+
+// What both roundings share: the two halves of the split and their products.
+Split = type (amount: u64, bps: u64) {
+    Split(
+        hi: u64,
+        lo: u64,
+        upper: u64,
+        lower: u64,
+        upper_same: upper == hi * bps = _,
+        lower_same: lower == lo * bps = _,
+        lower_small: natural(lower) < 100000000 = _,
+        upper_le: upper <= hi * 10000 = _,
+        lower_le: lower <= lo * 10000 = _,
+        whole: amount * bps == upper * 10000 + lower = _,
+        parts: amount == hi * 10000 + lo = _,
+    ),
+};
+
+split = function (amount: u64, bps: u64, unit: natural(bps) <= 10000 = _) -> Split(amount, bps) {
+    hi = amount / 10000;
+    lo = amount % 10000;
+    hi_ok: natural(hi) <= 1844674407370955 = _;
+    lo_ok: natural(lo) <= 9999 = _;
+    upper_fits = lemmas.mul_below(power_of_two(64), hi_ok, unit, _);
+    lower_fits = lemmas.mul_below(100000000, lo_ok, unit, _);
+    upper = hi * bps;
+    lower = lo * bps;
+    upper_same: natural(upper) == natural(hi) * natural(bps) = _;
+    lower_same: natural(lower) == natural(lo) * natural(bps) = _;
+    upper_le = lemmas.mul_le_right(natural(hi), unit);
+    lower_le = lemmas.mul_le_right(natural(lo), unit);
+    parts: natural(amount) == natural(hi) * 10000 + natural(lo) = _;
+    spread = congruence(function (k) { k * natural(bps) }, parts);
+    halves = natural_product_distributes_over_left_sum(hi * 10000, lo, bps);
+    turn = lemmas.mul_right_comm(natural(hi), 10000, natural(bps));
+    upper_scaled = congruence(function (k: Natural) -> Natural { k * 10000 }, upper_same);
+    lower_eq = lower_same;
+    .Split(hi, lo, upper, lower)
+};
+
+// amount * bps / 10000, rounded down: a fee or a share that never passes the
+// amount.
+public scale_bps_down = function (amount: u64, bps: u64, unit: natural(bps) <= 10000 = _) -> (
+    share: u64,
+    same: natural(share) == natural_total_quotient(natural(amount) * natural(bps), 10000),
+    below: natural(share) <= natural(amount),
+) {
+    .Split(hi, lo, upper, lower) = split(amount, bps);
+    tail = lower / 10000;
+    small: natural(tail) <= natural(lo) = _;
+    within: natural(upper) + natural(tail) <= natural(amount) = _;
+    exact: natural(upper) + natural(tail) == natural_total_quotient(natural(amount) * natural(bps), 10000) = _;
+    (share = upper + tail)
+};
+
+// amount * bps / 10000, rounded up: what a fee charges where any fraction of
+// a unit counts as a whole one. It still never passes the amount.
+public scale_bps_up = function (amount: u64, bps: u64, unit: natural(bps) <= 10000 = _) -> (
+    share: u64,
+    same: natural(share) == natural_total_quotient(natural(amount) * natural(bps) + 9999, 10000),
+    below: natural(share) <= natural(amount),
+) {
+    .Split(hi, lo, upper, lower) = split(amount, bps);
+    tail = { lower + 9999 } / 10000;
+    small: natural(tail) <= natural(lo) = _;
+    within: natural(upper) + natural(tail) <= natural(amount) = _;
+    exact: natural(upper) + natural(tail) == natural_total_quotient(natural(amount) * natural(bps) + 9999, 10000) = _;
+    (share = upper + tail)
+};
+
+// amount * pct / 100, rounded down.
+public scale_percent_down = function (amount: u64, pct: u64, unit: natural(pct) <= 100) -> (
+    share: u64,
+    same: natural(share) == natural_total_quotient(natural(amount) * natural(pct), 100),
+    below: natural(share) <= natural(amount),
+) {
+    bps = pct * 100;
+    (share, same = scaled) = scale_bps_down(amount, bps);
+    bps_same: natural(bps) == natural(pct) * 100 = _;
+    inside = congruence(function (k) { natural(amount) * k }, bps_same);
+    regroup = natural_product_is_associative(natural(amount), natural(pct), 100);
+    (share)
+};
+
+// part / whole in basis points, rounded down, where part is at most whole.
+public bps_of = function (part: u64, whole: u64, some: 0 < natural(whole), within: natural(part) <= natural(whole)) -> (
+    bps: u64,
+    unit: natural(bps) <= 10000,
+) {
+    .Yes = part < max_per_bps else {
+        // A large part: scale the whole down first. The ratio is off by at most
+        // one basis point either way.
+        .No {
+            step = whole / 10000;
+            .No = step == 0 else { .Yes { (bps = 10000) } };
+            (low = q) = least(a = part / step, b = 10000);
+            (bps = q)
+        }
+    };
+    part_ok: natural(part) <= 1844674407370955 = _;
+    ten: 10000 <= 10000 = _;
+    small = lemmas.mul_below(power_of_two(64), part_ok, ten, _, b = 10000, big_b = 10000);
+    (q) = mul_div_down(a = part, b = 10000, d = whole);
+    bound: natural(part) * 10000 <= 10000 * natural(whole) = _;
+    ratio = lemmas.div_le_of_le_mul(natural(whole), some, bound);
+    (bps = q)
+};

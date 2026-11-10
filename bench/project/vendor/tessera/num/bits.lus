@@ -1,0 +1,288 @@
+// num/bits.lus
+// Powers of two and single bits of u64 values: the power at an exponent, the
+// floor of log2 through `clz`, power-of-two tests, alignment up and down to
+// a power of two, and testing, setting and clearing one bit. Every shift is
+// by a count proved below 64.
+
+lemmas = tessera.num.lemmas;
+
+// ---- Lemmas on powers of two -----------------------------------------------
+
+public pow2_pos = function (k: Natural) -> 0 < power_of_two(k) {
+    match k {
+        .Zero { _ }
+        .Successor(k1) {
+            rest = self(k1);
+            _
+        }
+    }
+};
+
+// A larger exponent gives a larger power.
+public pow2_le = function (a: Natural = _, b: Natural = _, le: a <= b) -> power_of_two(a) <= power_of_two(b) {
+    match a {
+        .Zero {
+            positive = pow2_pos(b);
+            _
+        }
+        .Successor(a1) {
+            match b {
+                .Zero { absurd() }
+                .Successor(b1) {
+                    below = self(le, a = a1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// Where the highest one of `n` stands: n is at least the power of two at
+// its width less its leading zeros, less one,
+public leading_zeros_low = function (w: Natural, n: Natural = _, some: 0 < n, fits: n < power_of_two(w)) -> power_of_two(truncated_difference(truncated_difference(w, leading_zeros(w, n)), 1)) <= n {
+    match n {
+        .Zero { absurd() }
+        .Successor(m) {
+            match w {
+                .Zero { absurd() }
+                .Successor(w1) {
+                    pos = pow2_pos(w1);
+                    known = quotient_and_remainder_rebuild_dividend(n, power_of_two(w1), pos);
+                    match natural_total_quotient(n, power_of_two(w1)) {
+                        .Zero {
+                            quotient: natural_total_quotient(n, power_of_two(w1)) == Natural.Zero = _;
+                            step: leading_zeros(.Successor(w1), n) == .Successor(leading_zeros(w1, n)) = congruence(function (d: Natural) -> Natural {
+                                    match d {
+                                        .Zero { Natural.Successor(leading_zeros(w1, n)) }
+                                        .Successor(_) { Natural.Zero }
+                                    }
+                                }, quotient);
+                            none = congruence(function (d) { d * power_of_two(w1) }, quotient);
+                            inside: n < power_of_two(w1) = _;
+                            rest = self(w1, some, inside);
+                            exp: truncated_difference(truncated_difference(w1, leading_zeros(w1, n)), 1) == truncated_difference(truncated_difference(.Successor(w1), leading_zeros(.Successor(w1), n)), 1) = _;
+                            power = congruence(function (e) { power_of_two(e) }, exp);
+                            cast(Family = function (p) { p <= n }, value = rest, equal = power)
+                        }
+                        .Successor(k) {
+                            quotient: natural_total_quotient(n, power_of_two(w1)) == .Successor(k) = _;
+                            step: leading_zeros(.Successor(w1), n) == Natural.Zero = congruence(function (d: Natural) -> Natural {
+                                    match d {
+                                        .Zero { Natural.Successor(leading_zeros(w1, n)) }
+                                        .Successor(_) { Natural.Zero }
+                                    }
+                                }, quotient);
+                            some_ones = congruence(function (d) { d * power_of_two(w1) }, quotient);
+                            exp: truncated_difference(truncated_difference(.Successor(w1), leading_zeros(.Successor(w1), n)), 1) == w1 = _;
+                            power = congruence(function (e) { power_of_two(e) }, exp);
+                            _
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// and below the power at its width less its leading zeros.
+public leading_zeros_high = function (w: Natural, n: Natural, some: 0 < n, fits: n < power_of_two(w)) -> n < power_of_two(truncated_difference(w, leading_zeros(w, n))) {
+    match n {
+        .Zero { absurd() }
+        .Successor(m) {
+            match w {
+                .Zero { absurd() }
+                .Successor(w1) {
+                    pos = pow2_pos(w1);
+                    known = quotient_and_remainder_rebuild_dividend(n, power_of_two(w1), pos);
+                    match natural_total_quotient(n, power_of_two(w1)) {
+                        .Zero {
+                            quotient: natural_total_quotient(n, power_of_two(w1)) == Natural.Zero = _;
+                            step: leading_zeros(.Successor(w1), n) == .Successor(leading_zeros(w1, n)) = congruence(function (d: Natural) -> Natural {
+                                    match d {
+                                        .Zero { Natural.Successor(leading_zeros(w1, n)) }
+                                        .Successor(_) { Natural.Zero }
+                                    }
+                                }, quotient);
+                            none = congruence(function (d) { d * power_of_two(w1) }, quotient);
+                            inside: n < power_of_two(w1) = _;
+                            rest = self(w1, n, some, inside);
+                            exp: truncated_difference(w1, leading_zeros(w1, n)) == truncated_difference(.Successor(w1), leading_zeros(.Successor(w1), n)) = _;
+                            power = congruence(function (e) { power_of_two(e) }, exp);
+                            cast(Family = function (p) { n < p }, value = rest, equal = power)
+                        }
+                        .Successor(k) {
+                            quotient: natural_total_quotient(n, power_of_two(w1)) == .Successor(k) = _;
+                            step: leading_zeros(.Successor(w1), n) == Natural.Zero = congruence(function (d: Natural) -> Natural {
+                                    match d {
+                                        .Zero { Natural.Successor(leading_zeros(w1, n)) }
+                                        .Successor(_) { Natural.Zero }
+                                    }
+                                }, quotient);
+                            some_ones = congruence(function (d) { d * power_of_two(w1) }, quotient);
+                            exp: truncated_difference(.Successor(w1), leading_zeros(.Successor(w1), n)) == .Successor(w1) = _;
+                            power = congruence(function (e) { power_of_two(e) }, exp);
+                            _
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- Powers ------------------------------------------------------------------
+
+// 2^k as a u64.
+public power = function (k: u64, k_ok: natural(k) < 64 = _) -> (value: u64, same: value == power_of_two(k)) {
+    top: natural(k) <= 63 = _;
+    small = pow2_le(top);
+    one: u64 = 1;
+    (result = shifted) = shift_left(a = one, b = k);
+    (value = shifted)
+};
+
+// The ones below bit k: 2^k - 1.
+public low_mask = function (k: u64, k_ok: natural(k) < 64) -> (value: u64, same: natural(value) == truncated_difference(power_of_two(natural(k)), 1)) {
+    (value = p) = power(k);
+    positive = pow2_pos(natural(k));
+    (value = p - 1)
+};
+
+// The floor of log2 of a value above zero: the index of its highest one.
+public floor_log2 = function (x: u64, some: 0 < natural(x) = _) -> (
+    log: u64,
+    small: natural(log) < 64 = _,
+    low: power_of_two(natural(log)) <= natural(x),
+    high: natural(x) < power_of_two(natural(log) + 1),
+) {
+    (count, same = counted) = count_leading_zeros(a = x);
+    zeros: integer(count) == .NonNegative(leading_zeros(64, natural(x))) = counted;
+    below = leading_zeros_are_below_width(63, natural(x), _);
+    log = 63 - count;
+    fits: natural(x) < power_of_two(64) = _;
+    at_least = leading_zeros_low(64, some, fits);
+    under = leading_zeros_high(64, natural(x), some, fits);
+    low_exp: truncated_difference(truncated_difference(64, leading_zeros(64, natural(x))), 1) == natural(log) = _;
+    high_exp: truncated_difference(64, leading_zeros(64, natural(x))) == natural(log) + 1 = _;
+    (
+        log,
+        low = cast(Family = function (e) { power_of_two(e) <= natural(x) }, value = at_least, equal = low_exp),
+        high = cast(Family = function (e) { natural(x) < power_of_two(e) }, value = under, equal = high_exp),
+    )
+};
+
+// The exponent of x where x is a power of two.
+public exact_log2 = function (x: u64) -> Option((exp: u64, small: natural(exp) < 64, same: natural(x) == power_of_two(natural(exp)))) {
+    .No = x == 0 else { .Yes { .None } };
+    (log) = floor_log2(x);
+    (value = p) = power(k = log);
+    match p == x {
+        .Yes { .Some(value = (exp = log)) }
+        .No { .None }
+    }
+};
+
+// The least power of two at or above x, or nothing past 2^63.
+public next_power = function (x: u64) -> Option((
+    exp: u64,
+    value: u64,
+    same: value == power_of_two(exp) = _,
+    above: natural(x) <= natural(value) = _,
+)) {
+    .No = x < 2 else { .Yes { .Some(value = (exp = 0, value = 1)) } };
+    below = x - 1;
+    (log, high = under) = floor_log2(x = below);
+    .Yes = log < 63 else { .No { .None } };
+    exp = log + 1;
+    (value = p) = power(k = exp);
+    exp_same: natural(log) + 1 == natural(exp) = _;
+    lifted = congruence(function (e) { power_of_two(e) }, exp_same);
+    .Some(value = (exp, value = p))
+};
+
+// ---- Alignment ---------------------------------------------------------------
+// To a power of two given by its exponent: a page, a cache line, a lot of
+// 2^k units.
+
+// x rounded down to a multiple of 2^k.
+public align_down = function (x: u64, k: u64, k_ok: natural(k) < 64 = _) -> (
+    value: u64,
+    on_grid: natural(value) == natural_total_quotient(natural(x), power_of_two(natural(k))) * power_of_two(natural(k)),
+    below: natural(value) <= natural(x),
+    close: natural(x) < natural(value) + power_of_two(natural(k)),
+) {
+    positive = pow2_pos(natural(k));
+    (result = count) = shift_right(a = x, b = k);
+    count_same: natural(count) == natural_total_quotient(natural(x), power_of_two(natural(k))) = _;
+    scaled = congruence(function (c) { c * power_of_two(natural(k)) }, count_same);
+    under = lemmas.div_mul_le(power_of_two(natural(k)), positive, a = natural(x));
+    past = lemmas.div_succ_above(natural(x), power_of_two(natural(k)), positive);
+    (result = snapped) = shift_left(a = count, b = k);
+    (value = snapped)
+};
+
+// x rounded up to a multiple of 2^k, or nothing where that passes the range.
+public align_up = function (x: u64, k: u64, k_ok: natural(k) < 64) -> Option((
+    value: u64,
+    above: natural(x) <= natural(value),
+    close: natural(value) < natural(x) + power_of_two(natural(k)),
+)) {
+    (value = down, close = near) = align_down(x, k);
+    match down == x {
+        .Yes { .Some(value = (value = x)) }
+        .No {
+            (value = p) = power(k);
+            .Ok(value = (sum = up)) = checked_sum(a = down, b = p) else { .Error { .None } };
+            .Some(value = (value = up))
+        }
+    }
+};
+
+// Whether x is a multiple of 2^k.
+public is_aligned = function (x: u64, k: u64, k_ok: natural(k) < 64) -> Decision(natural_total_remainder(natural(x), power_of_two(natural(k))) == 0) {
+    (value = p, same = is_power) = power(k);
+    positive = pow2_pos(natural(k));
+    left = x % p;
+    left_same: natural(left) == natural_total_remainder(natural(x), natural(p)) = _;
+    moved = congruence(function (d) { natural_total_remainder(natural(x), d) }, is_power);
+    match left == 0 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// ---- Single bits -------------------------------------------------------------
+
+// Bit k of x: the remainder by two of x / 2^k.
+public test_bit = function (x: u64, k: u64, k_ok: natural(k) < 64) -> Decision(natural_total_remainder(natural_total_quotient(natural(x), power_of_two(natural(k))), 2) == 1) {
+    (result = shifted) = shift_right(a = x, b = k);
+    bit = shifted % 2;
+    match bit == 1 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// x with bit k set.
+public set_bit = function (x: u64, k: u64, k_ok: natural(k) < 64) -> (
+    value: u64,
+    same: natural(value) == bitwise(.Or, 64, natural(x), power_of_two(natural(k))),
+) {
+    (value = p, same = is_power) = power(k);
+    (result, same = joined) = or(a = x, b = p);
+    moved = congruence(function (d) { bitwise(.Or, 64, natural(x), d) }, is_power);
+    (value = result, same = transitivity(joined, moved))
+};
+
+// x with bit k clear.
+public clear_bit = function (x: u64, k: u64, k_ok: natural(k) < 64) -> (
+    value: u64,
+    same: natural(value) == bitwise(.And, 64, natural(x), truncated_difference(18446744073709551615, power_of_two(natural(k)))),
+) {
+    (value = p, same = is_power) = power(k);
+    (result = holes, same = flipped) = not(a = p);
+    (result, same = kept) = and(a = x, b = holes);
+    hole_value: natural(holes) == truncated_difference(18446744073709551615, power_of_two(natural(k))) = _;
+    moved = congruence(function (d) { bitwise(.And, 64, natural(x), d) }, hole_value);
+    (value = result, same = transitivity(kept, moved))
+};

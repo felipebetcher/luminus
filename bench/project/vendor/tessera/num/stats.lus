@@ -1,0 +1,162 @@
+// num/stats.lus
+// Running statistics over u64 samples: count, sum, least and greatest. The
+// record keeps the facts that make the mean meaningful: the least is not
+// above the greatest, and the sum lies between count * least and
+// count * greatest, so the mean is always inside the range of the samples.
+
+(Pointer, Access) = std.memory;
+(least, most) = tessera.num.bounds;
+lemmas = tessera.num.lemmas;
+
+public Stats = type {
+    public Stats(
+        count: u64,
+        sum: u64,
+        low: u64,
+        high: u64,
+        ordered: natural(low) <= natural(high) = _,
+        under: sum <= count * high = _,
+        over: count * low <= sum = _,
+    ),
+};
+
+// No samples yet. `low` and `high` mean nothing until the first one.
+public empty: Stats = .Stats(count = 0, sum = 0, low = 0, high = 0);
+
+// One sample.
+public single = function (x: u64) -> Stats {
+    .Stats(count = 1, sum = x, low = x, high = x)
+};
+
+// The statistics with one more sample, or nothing where the sum or the count
+// would pass the range of a u64.
+public record = function (stats: Stats, x: u64) -> Option(Stats) {
+    .Stats(count, sum, low, high) = stats;
+    .No = count == 0 else { .Yes { .Some(value = single(x)) } };
+    .Ok(value = (sum = total)) = checked_sum(a = sum, b = x) else { .Error { .None } };
+    .Ok(value = (sum = next)) = checked_sum(a = count, b = 1) else { .Error { .None } };
+    (low = lo, below_a = lo_le) = least(a = low, b = x);
+    (high = hi, above_a = hi_ge) = most(a = high, b = x);
+    // count * high <= count * hi, and next * hi is count * hi + hi.
+    grown = lemmas.mul_le_right(natural(count), hi_ge);
+    shrunk = lemmas.mul_le_right(natural(count), lo_le);
+    next_same: natural(next) == natural(count) + 1 = _;
+    top = congruence(function (k) { k * natural(hi) }, next_same);
+    top_split = natural_product_distributes_over_left_sum(natural(count), 1, natural(hi));
+    bottom = congruence(function (k) { k * natural(lo) }, next_same);
+    bottom_split = natural_product_distributes_over_left_sum(natural(count), 1, natural(lo));
+    lo_x: natural(lo) <= natural(x) = _;
+    spread_low: natural(next) * natural(lo) == natural(count) * natural(lo) + natural(lo) = _;
+    kept_low: natural(count) * natural(lo) <= natural(sum) = _;
+    spread_high: natural(next) * natural(hi) == natural(count) * natural(hi) + natural(hi) = _;
+    kept_high: natural(sum) <= natural(count) * natural(hi) = _;
+    .Some(value = .Stats(count = next, sum = total, low = lo, high = hi))
+};
+
+// The statistics of two sets of samples together, or nothing where the sum or
+// the count would pass the range.
+public merge = function (a: Stats, b: Stats) -> Option(Stats) {
+    .No = a.count == 0 else { .Yes { .Some(value = b) } };
+    .No = b.count == 0 else { .Yes { .Some(value = a) } };
+    .Stats(count = ca, sum = sa, low = la, high = ha) = a;
+    .Stats(count = cb, sum = sb, low = lb, high = hb) = b;
+    .Ok(value = (sum = total)) = checked_sum(a = sa, b = sb) else { .Error { .None } };
+    .Ok(value = (sum = count)) = checked_sum(a = ca, b = cb) else { .Error { .None } };
+    (low = lo, below_a = lo_a, below_b = lo_b) = least(a = la, b = lb);
+    (high = hi, above_a = hi_a, above_b = hi_b) = most(a = ha, b = hb);
+    up_a = lemmas.mul_le_right(natural(ca), hi_a);
+    up_b = lemmas.mul_le_right(natural(cb), hi_b);
+    down_a = lemmas.mul_le_right(natural(ca), lo_a);
+    down_b = lemmas.mul_le_right(natural(cb), lo_b);
+    count_same: natural(count) == natural(ca) + natural(cb) = _;
+    top = congruence(function (k) { k * natural(hi) }, count_same);
+    top_split = natural_product_distributes_over_left_sum(natural(ca), natural(cb), natural(hi));
+    bottom = congruence(function (k) { k * natural(lo) }, count_same);
+    bottom_split = natural_product_distributes_over_left_sum(natural(ca), natural(cb), natural(lo));
+    low_a: natural(ca) * natural(lo) <= natural(sa) = _;
+    low_b: natural(cb) * natural(lo) <= natural(sb) = _;
+    high_a: natural(sa) <= natural(ca) * natural(hi) = _;
+    high_b: natural(sb) <= natural(cb) * natural(hi) = _;
+    spread_low: natural(count) * natural(lo) == natural(ca) * natural(lo) + natural(cb) * natural(lo) = _;
+    spread_high: natural(count) * natural(hi) == natural(ca) * natural(hi) + natural(cb) * natural(hi) = _;
+    .Some(value = .Stats(count, sum = total, low = lo, high = hi))
+};
+
+// The mean, rounded down. It is inside the range of the samples.
+public mean = function (stats: Stats, some: 0 < natural(stats.count)) -> (
+    value: u64,
+    above: natural(stats.low) <= natural(value),
+    below: natural(value) <= natural(stats.high),
+) {
+    .Stats(count, sum, low, high) = stats;
+    value = sum / count;
+    value_same: natural(value) == natural_total_quotient(natural(sum), natural(count)) = _;
+    turn_high = natural_product_is_commutative(natural(count), natural(high));
+    turn_low = natural_product_is_commutative(natural(count), natural(low));
+    up = lemmas.div_le_of_le_mul(natural(count), some, _, x = natural(sum), q = natural(high));
+    down = lemmas.le_div_of_mul_le(natural(count), some, _, x = natural(sum), q = natural(low));
+    (value)
+};
+
+// The mean, rounded up. It is still inside the range: a remainder is only
+// left where the sum is below count * high.
+public mean_up = function (stats: Stats, some: 0 < natural(stats.count)) -> (
+    value: u64,
+    above: natural(stats.low) <= natural(value),
+    below: natural(value) <= natural(stats.high),
+) {
+    .Stats(count, sum, low, high) = stats;
+    floor = sum / count;
+    left = sum % count;
+    known = quotient_and_remainder_rebuild_dividend(sum, count, some);
+    floor_same: natural(floor) == natural_total_quotient(natural(sum), natural(count)) = _;
+    scaled = congruence(function (k) { k * natural(count) }, floor_same);
+    turn_high = natural_product_is_commutative(natural(count), natural(high));
+    turn_low = natural_product_is_commutative(natural(count), natural(low));
+    down = lemmas.le_div_of_mul_le(natural(count), some, _, x = natural(sum), q = natural(low));
+    match left == 0 {
+        .Yes {
+            up = lemmas.div_le_of_le_mul(natural(count), some, _, x = natural(sum), q = natural(high));
+            (value = floor)
+        }
+        .No {
+            strict: natural(floor) * natural(count) < natural(high) * natural(count) = _;
+            short = lemmas.mul_lt_cancel_left(natural(floor), natural(high), natural(count), strict);
+            (value = floor + 1)
+        }
+    }
+};
+
+// The middle of the range, rounded down: a cheap centre where the mean is
+// pulled by a few far samples.
+public midrange = function (stats: Stats) -> (
+    value: u64,
+    above: natural(stats.low) <= natural(value),
+    below: natural(value) <= natural(stats.high),
+) {
+    (value = stats.low + { stats.high - stats.low } / 2)
+};
+
+// The width of the range of the samples.
+public spread = function (stats: Stats) -> (width: u64, same: natural(width) + natural(stats.low) == natural(stats.high)) {
+    (width = stats.high - stats.low)
+};
+
+// The statistics of the first `count` samples of an array, or nothing where
+// their sum passes the range.
+public of_samples = function (
+    n: Natural = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    count: u64,
+    count_ok: natural(count) == n,
+) -> (stats: Option(Stats), read) {
+    result: Option(Stats) = loop (i: u64 = 0, now: Stats = empty) {
+        .Yes = i < count else { .No { .Some(value = now) } };
+        .Some(value = after) = record(stats = now, x = buf[i]) else { .None { .None } };
+        self(i = i + 1, now = after)
+    };
+    (stats = result)
+};

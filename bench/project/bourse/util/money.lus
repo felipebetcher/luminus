@@ -1,0 +1,241 @@
+// bourse/util/money.lus
+// Cash amounts. An amount of cash is a count of ten-thousandths of the quote
+// currency, the units of a decimal of `tessera.num.fixed`, kept at or below 2^62 so that two of them always add in a
+// word. A notional is a price in ticks times a quantity in lots, below 10^18,
+// so one notional is always a valid amount; a running total of many is not,
+// and is checked as it grows.
+
+(max_total, max_price, max_qty, notional_le) = bourse.core.limits;
+(Fill, Flag, fill_notional) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Pointer, Access) = std.memory;
+vec = std.array_list;
+(ArrayList) = std.array_list;
+bounds = tessera.num.bounds;
+lemmas = tessera.num.lemmas;
+fixed = tessera.num.fixed;
+(Fixed) = tessera.num.fixed;
+
+// ---- The amount ------------------------------------------------------------
+
+public Cash = type {
+    public Cash(amount: u64, below: natural(amount) <= 4611686018427387904 = _),
+};
+
+public zero: Cash = .Cash(amount = 0);
+
+// An amount from outside: a wire field, a deposit, a configured limit.
+public cash_of = function (amount: u64) -> Option(Cash) {
+    .No = max_total < amount else { .Yes { .None } };
+    .Some(value = .Cash(amount))
+};
+
+// The largest amount, where a saturating sum stops.
+public ceiling: Cash = .Cash(amount = max_total);
+
+// A notional is never above 10^18, which is below the ceiling of cash.
+public from_notional = function (value: u64, value_ok: natural(value) <= 1000000000000000000 = _) -> Cash {
+    .Cash(amount = value)
+};
+
+public is_zero = function (cash: Cash) -> Flag {
+    match cash.amount == 0 {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// ---- Sums and differences --------------------------------------------------
+// Two amounts at most 2^62 add with no check: the sum is below 2^63. Whether
+// the sum is still an amount is the one test that runs.
+
+public plus = function (a: Cash, b: Cash) -> Result(Cash, Fault) {
+    sum = a.amount + b.amount;
+    .No = max_total < sum else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = .Cash(amount = sum))
+};
+
+// The sum, held at the ceiling where it would pass it. Used for totals that
+// are reported and never paid out, such as the volume of a session.
+public plus_capped = function (a: Cash, b: Cash) -> (
+    sum: Cash,
+    same: function (fits: natural(a.amount) + natural(b.amount) <= 4611686018427387904)
+        -> natural(sum.amount) == natural(a.amount) + natural(b.amount),
+) {
+    total = a.amount + b.amount;
+    (minimum = held, same = picked) = minimum(a = total, b = max_total);
+    (sum = .Cash(amount = held), same = function (fits) { _ })
+};
+
+// a - b where b is at most a; the equation says how much is left.
+public minus = function (a: Cash, b: Cash) -> Result((left: Cash, same: natural(left.amount) == truncated_difference(natural(a.amount), natural(b.amount))), Fault) {
+    .No = a.amount < b.amount else { .Yes { .Error(reason = .NoFunds) } };
+    .Ok(value = (left = .Cash(amount = a.amount - b.amount)))
+};
+
+// a - b, or nothing left where b is the larger.
+public minus_floor = function (a: Cash, b: Cash) -> Cash {
+    (diff) = bounds.saturating_sub(a = a.amount, b = b.amount);
+    .Cash(amount = diff)
+};
+
+public smaller = function (a: Cash, b: Cash)
+    -> (low: Cash, below_a: natural(low.amount) <= natural(a.amount), below_b: natural(low.amount) <= natural(b.amount)) {
+    (low = got) = bounds.least(a = a.amount, b = b.amount);
+    (low = .Cash(amount = got))
+};
+
+// Whether `a` covers `b`.
+public covers = function (a: Cash, b: Cash) -> Decision(natural(b.amount) <= natural(a.amount)) {
+    match a.amount < b.amount {
+        .Yes { .No }
+        .No { .Yes }
+    }
+};
+
+// ---- Notionals ------------------------------------------------------------
+
+// Price times quantity for any two values under the bounds of an order.
+public notional = function (
+    price: u64,
+    qty: u64,
+    price_ok: natural(price) <= 1000000000 = _,
+    qty_ok: natural(qty) <= 1000000000 = _,
+) -> (value: u64, same: natural(value) == natural(price) * natural(qty), below: natural(value) <= 1000000000000000000) {
+    bound = notional_le(price, qty, price_ok, qty_ok);
+    (value = price * qty)
+};
+
+// The notional of a price and a quantity that come from outside, checked.
+public notional_checked = function (price: u64, qty: u64) -> Result(Cash, Fault) {
+    .No = max_price < price else { .Yes { .Error(reason = .BadPrice) } };
+    .No = max_qty < qty else { .Yes { .Error(reason = .BadQty) } };
+    (value) = notional(price, qty);
+    .Ok(value = from_notional(value))
+};
+
+// A notional of a part of a quantity is at most the notional of the whole.
+public part_notional = function (
+    price: u64,
+    part: u64,
+    whole: u64,
+    price_ok: natural(price) <= 1000000000,
+    whole_ok: natural(whole) <= 1000000000,
+    part_ok: natural(part) <= natural(whole),
+) -> (value: u64, below: natural(value) <= natural(price) * natural(whole)) {
+    small: natural(part) <= 1000000000 = _;
+    (value = got) = notional(price, qty = part);
+    grows = lemmas.mul_le_right(natural(price), part_ok);
+    (value = got)
+};
+
+// ---- Totals ---------------------------------------------------------------
+// A total of notionals, with how many went into it. Every term is at most
+// 10^18, so a total of `terms` terms is at most `terms` times that: the bound
+// a report checks a total against.
+
+public Total = type {
+    public Total(
+        sum: u64,
+        terms: u64,
+        sum_ok: natural(sum) <= 4611686018427387904 = _,
+        terms_ok: natural(terms) <= natural(sum) = _,
+        per_term: natural(sum) <= natural(terms) * 1000000000000000000 = _,
+    ),
+};
+
+public empty_total: Total = .Total(sum = 0, terms = 0);
+
+// Adds one notional. A notional of zero is not counted: a term is at least
+// one, so the number of terms is never above the sum and never overflows.
+public add_term = function (total: Total, value: u64, value_ok: natural(value) <= 1000000000000000000 = _) -> Result(Total, Fault) {
+    .Total(sum, terms) = total;
+    .No = value == 0 else { .Yes { .Ok(value = total) } };
+    grown = sum + value;
+    .No = max_total < grown else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = .Total(sum = grown, terms = terms + 1))
+};
+
+public total_cash = function (total: Total) -> Cash {
+    .Cash(amount = total.sum)
+};
+
+// The traded value of a list of fills: the sum of their notionals.
+public fills_value = function (
+    fills: Pointer(ArrayList(T = Fill)),
+    held: ghost ArrayList(T = Fill) = _,
+    read: Access(fills, held) = _,
+) -> (total: Result(Total, Fault), read) {
+    (count) = vec.size(vector = fills);
+    got: Result(Total, Fault) = loop (i: u64 = 0, acc: Total = empty_total) {
+        .Yes = i < count else { .No { .Ok(value = acc) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        (value) = fill_notional(fill);
+        .Ok(value = next) = add_term(total = acc, value) else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, acc = next)
+    };
+    (total = got)
+};
+
+// ---- Splitting ------------------------------------------------------------
+
+// An amount cut into `parts` equal shares, and what is left below one share
+// more: a fee rebate shared between the members of a group, for one.
+public split = function (cash: Cash, parts: u64, some: 0 < natural(parts)) -> (
+    each: Cash,
+    left: u64,
+    same: natural(each.amount) * natural(parts) + natural(left) == natural(cash.amount) = _,
+    short: natural(left) < natural(parts) = _,
+) {
+    share = cash.amount / parts;
+    rest = cash.amount % parts;
+    known = quotient_and_remainder_rebuild_dividend(natural(cash.amount), natural(parts), some);
+    small = lemmas.div_le_self(natural(parts), some, a = natural(cash.amount));
+    quotient: natural(share) == natural_total_quotient(natural(cash.amount), natural(parts)) = _;
+    scaled = congruence(function (k) { k * natural(parts) }, quotient);
+    (each = .Cash(amount = share), left = rest)
+};
+
+// ---- Decimals --------------------------------------------------------------
+// A statement shows cash as a decimal of the currency: the count of units is
+// the count of ten-thousandths, so a decimal is the same number read another
+// way. A decimal holds up to 10^18 units, an amount up to 2^62: the larger
+// amounts have no decimal.
+
+public to_decimal = function (cash: Cash) -> Option(Fixed) {
+    fixed.from_units(units = cash.amount)
+};
+
+// Every decimal is an amount: 10^18 is below the ceiling.
+public from_decimal = function (value: Fixed) -> (cash: Cash, same: natural(cash.amount) == natural(value.units)) {
+    (cash = .Cash(amount = value.units))
+};
+
+// The whole currency units of an amount and the ten-thousandths left over,
+// as a statement prints them.
+public whole_and_fraction = function (cash: Cash) -> (
+    whole: u64,
+    fraction: u64,
+    small: natural(fraction) < 10000 = _,
+    same: natural(whole) * 10000 + natural(fraction) == natural(cash.amount) = _,
+) {
+    known = quotient_and_remainder_rebuild_dividend(natural(cash.amount), 10000, _);
+    (whole = cash.amount / 10000, fraction = cash.amount % 10000)
+};
+
+// The value of a decimal quantity at a decimal price, as a client that does
+// not trade in ticks and lots states an order. The product is rounded down,
+// in the client's favour on a buy.
+public decimal_value = function (price: Fixed, qty: Fixed) -> Result(Cash, Fault) {
+    .Some(value = (value = product)) = fixed.times(x = price, y = qty) else { .None { .Error(reason = .Overflow) } };
+    (cash) = from_decimal(value = product);
+    .Ok(value = cash)
+};
+
+// A whole number of currency units as an amount: a deposit made at the
+// counter.
+public of_whole = function (units: u64) -> Option(Cash) {
+    .Some(value = decimal) = fixed.from_whole_checked(n = units) else { .None { .None } };
+    (cash) = from_decimal(value = decimal);
+    .Some(value = cash)
+};

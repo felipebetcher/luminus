@@ -1,0 +1,133 @@
+// num/bounds.lus
+// Ordering helpers for unsigned integers: the lesser, the greater and a clamp
+// at every width, with the facts a caller needs about where the result lies;
+// saturating and checked arithmetic on u64, each result with its equation;
+// and narrowing to u32 when the value fits.
+
+// The lesser of two values. It is one of the two and below both.
+public least = function (width: constant Width = _, a: FixedInteger(.Unsigned, width), b: FixedInteger(.Unsigned, width)) -> (
+    low: FixedInteger(.Unsigned, width),
+    same: low == natural_minimum(a, b),
+    below_a: natural(low) <= natural(a),
+    below_b: natural(low) <= natural(b),
+) {
+    (minimum = result) = minimum(a, b);
+    (low = result)
+};
+
+// The greater of two values. It is one of the two and above both.
+public most = function (width: constant Width = _, a: FixedInteger(.Unsigned, width), b: FixedInteger(.Unsigned, width)) -> (
+    high: FixedInteger(.Unsigned, width),
+    same: high == natural_maximum(a, b),
+    above_a: natural(a) <= natural(high),
+    above_b: natural(b) <= natural(high),
+) {
+    (maximum = result) = maximum(a, b);
+    (high = result)
+};
+
+// `x` brought inside [low, high]. It is `x` itself whenever `x` was inside.
+public clamp = function (
+    width: constant Width = _,
+    x: FixedInteger(.Unsigned, width),
+    low: FixedInteger(.Unsigned, width),
+    high: FixedInteger(.Unsigned, width),
+    ordered: natural(low) <= natural(high),
+) -> (
+    value: FixedInteger(.Unsigned, width),
+    above: natural(low) <= natural(value) = _,
+    below: natural(value) <= natural(high) = _,
+    kept: function (inside_low: natural(low) <= natural(x), inside_high: natural(x) <= natural(high)) -> natural(value) == natural(x),
+) {
+    (maximum = raised) = maximum(a = x, b = low);
+    (minimum = cut) = minimum(a = raised, b = high);
+    (value = cut, kept = function (inside_low, inside_high) { _ })
+};
+
+// The distance between two values, whichever is larger.
+public gap = function (width: constant Width = _, a: FixedInteger(.Unsigned, width), b: FixedInteger(.Unsigned, width)) -> (
+    span: FixedInteger(.Unsigned, width),
+    same: span + natural_minimum(a, b) == natural_maximum(a, b),
+) {
+    match a < b {
+        .Yes { (span = b - a) }
+        .No { (span = a - b) }
+    }
+};
+
+// ---- Saturating arithmetic on u64 -----------------------------------------
+// The largest u64, where a saturating result stops.
+public top_u64: u64 = 18446744073709551615;
+
+// a + b, or the largest u64 where the sum does not fit.
+public saturating_add = function (a: u64, b: u64) -> (
+    sum: u64,
+    same: sum == natural_minimum(a + b, 18446744073709551615),
+) {
+    room = top_u64 - b;
+    match room < a {
+        .Yes { (sum = top_u64) }
+        .No { (sum = a + b) }
+    }
+};
+
+// a - b, or zero where b is the larger.
+public saturating_sub = function (a: u64, b: u64) -> (diff: u64, same: natural(diff) == truncated_difference(natural(a), natural(b))) {
+    match a < b {
+        .Yes { (diff = 0) }
+        .No { (diff = a - b) }
+    }
+};
+
+// a * b, or the largest u64 where the product does not fit. The product is
+// the whole one wherever the high word of it is zero.
+public saturating_mul = function (a: u64, b: u64) -> (
+    product: u64,
+    exact: function (fits: natural(a) * natural(b) < power_of_two(64)) -> natural(product) == natural(a) * natural(b),
+    capped: product <= a * b = _,
+) {
+    (low, high, same = whole) = wide_product(a, b);
+    match high == 0 {
+        .Yes { (product = low, exact = function (fits) { _ }) }
+        .No { (product = top_u64, exact = function (fits) { absurd() }) }
+    }
+};
+
+// ---- Checked arithmetic on u64 --------------------------------------------
+// Each gives the value with its equation, or nothing where it does not fit.
+
+public checked_add = function (a: u64, b: u64) -> Option((value: u64, same: natural(value) == natural(a) + natural(b))) {
+    match checked_sum(a, b) {
+        .Ok(value = done) { .Some(value = (value = done.sum)) }
+        .Error { .None }
+    }
+};
+
+public checked_sub = function (a: u64, b: u64) -> Option((value: u64, same: natural(value) == truncated_difference(natural(a), natural(b)))) {
+    match a < b {
+        .Yes { .None }
+        .No { .Some(value = (value = a - b)) }
+    }
+};
+
+public checked_mul = function (a: u64, b: u64) -> Option((value: u64, same: natural(value) == natural(a) * natural(b))) {
+    match checked_product(a, b) {
+        .Ok(value = done) { .Some(value = (value = done.product)) }
+        .Error { .None }
+    }
+};
+
+// ---- Widths ---------------------------------------------------------------
+
+// A u64 as a u32, when it fits.
+public narrow_u32 = function (x: u64) -> Option((value: u32, same: natural(value) == natural(x))) {
+    .Yes = x < 4294967296 else { .No { .None } };
+    (to = small) = convert(x, sign = .Unsigned, width = .Bits32);
+    .Some(value = (value = small))
+};
+
+// A u32 as a u64: every u32 fits.
+public widen_u32 = function (x: u32) -> (value: u64, same: natural(value) == natural(x)) {
+    (to = wide) = convert(x, sign = .Unsigned, width = .Bits64);
+    (value = wide)
+};

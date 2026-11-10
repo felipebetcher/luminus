@@ -1,0 +1,274 @@
+// bourse/service/feed.lus
+// Market data for one symbol. After each batch the feed takes the fills the
+// engine made since it last looked, prints each on the tape and into its
+// minute candle, and sends it as a frame of bytes sealed by its CRC; then it
+// sends the quote of the book where it moved. Every packet carries the
+// feed's own sequence number, which seeds its checksum, so a receiver that
+// misses one knows.
+
+(Pointer, Access, Heap) = std.memory;
+vec = std.array_list;
+(ArrayList) = std.array_list;
+(Fill, Quote, empty_quote) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(nanos_per_minute) = bourse.core.clock;
+codec = bourse.util.codec;
+(Packet) = bourse.util.codec;
+digest = bourse.util.digest;
+quotes = bourse.domain.quote;
+tape = bourse.domain.tape;
+(Tape) = bourse.domain.tape;
+candle = bourse.domain.candle;
+(Candle, Placed) = bourse.domain.candle;
+(Engine, fill_count, fill_at) = bourse.service.engine;
+(saturating_add) = tessera.num.bounds;
+
+// ---- The state -------------------------------------------------------------
+
+// What the feed has sent, and what it could not place.
+public Traffic = type {
+    public Traffic(trades: u64, quotes: u64, bytes: u64, late: u64, dropped: u64),
+};
+
+public nothing_sent: Traffic = .Traffic(trades = 0, quotes = 0, bytes = 0, late = 0, dropped = 0);
+
+// The tape's window is an array of the caller's, `n` slots; the feed keeps
+// the ring over it, the candles, the last quote it sent and how far into the
+// engine's fills it has read.
+public Feed = type (n: Natural) {
+    public Feed(
+        prints: Tape(n),
+        candles: ArrayList(T = Candle),
+        last: Quote,
+        read_to: u64,
+        seq: u64,
+        sent: Traffic,
+    ),
+};
+
+// A packet as it goes out: its sequence number and its checksum.
+public Sent = type {
+    public Sent(seq: u64, packet: Packet, crc: u32),
+};
+
+// A feed over a window of `cap` slots, between 1 and 16.
+public open_feed = function (heap: Heap = _, n: Natural = _, cap: u64, cap_ok: natural(cap) == n) -> (heap, made: Result(Feed(n), Fault)) {
+    .Yes = 0 < cap else { .No { (made = .Error(reason = .Malformed)) } };
+    .No = tape.max_window < cap else { .Yes { (made = .Error(reason = .Malformed)) } };
+    .Some(value = candles) = vec.new(T = Candle, capacity = 16).made else { .None { (made = .Error(reason = .BookFull)) } };
+    prints = tape.open_tape(cap);
+    (made = .Ok(value = .Feed(prints, candles, last = empty_quote, read_to = 0, seq = 1, sent = nothing_sent)))
+};
+
+public close_feed = function (heap: Heap = _, n: Natural = _, feed: Feed(n)) -> (heap) {
+    .Feed(candles) = feed;
+    candle.close_series(series = candles);
+};
+
+// ---- Packets ---------------------------------------------------------------
+
+// A quote in the five words of a packet: the sequence in the head, then the
+// two prices and the two quantities. An empty side is a price of zero, which
+// no order has.
+public quote_packet = function (seq: u64, quote: Quote) -> Packet {
+    bid: u64 = match quote.bid {
+        .Some(value = price) { price }
+        .None { 0 }
+    };
+    ask: u64 = match quote.ask {
+        .Some(value = price) { price }
+        .None { 0 }
+    };
+    .Packet(head = seq, a = bid, b = ask, c = quote.bid_qty, d = quote.ask_qty)
+};
+
+// A packet stamped with the next number and sealed.
+public seal = function (seq: u64, packet: Packet) -> Sent {
+    .Sent(seq, packet, crc = digest.of_packet(seed = seq, packet))
+};
+
+// The quote as a receiver rebuilds it, where the packet still checks.
+public quote_of_sent = function (sent: Sent) -> Result(Quote, Fault) {
+    .Sent(seq, packet, crc) = sent;
+    .Yes = digest.of_packet(seed = seq, packet) == crc else { .No { .Error(reason = .Checksum) } };
+    .Packet(a, b, c, d) = packet;
+    bid: Option(u64) = match a == 0 {
+        .Yes { .None }
+        .No { .Some(value = a) }
+    };
+    ask: Option(u64) = match b == 0 {
+        .Yes { .None }
+        .No { .Some(value = b) }
+    };
+    .Ok(value = .Quote(bid, ask, bid_qty = c, ask_qty = d))
+};
+
+// ---- Trades ----------------------------------------------------------------
+
+// A fill as a frame of the drop copy: the codec's bytes, with the price as a
+// delta from the last price on the tape, and the four bytes of the trailer.
+// Gives the length of the frame, or nothing where it did not fit.
+public frame_fill = function (
+    m: Natural = _,
+    frame: Pointer(Array(u8, m)),
+    bytes: ghost Array(u8, m) = _,
+    whole: Filled(bytes),
+    access: Access(frame, bytes),
+    len: u64,
+    len_ok: natural(len) == m,
+    fill: Fill,
+    reference: u64,
+) -> (length: Option(u64), after: ghost Array(u8, m), full: Filled(after), access: Access(frame, after)) {
+    (end, done, after = written) = codec.write_fill(buf = frame, len, pos = 0, fill, reference);
+    .Yes = done else { .No { (length = .None, after = written) } };
+    .Yes = end < len else { .No { (length = .None, after = written) } };
+    .No = len - end < digest.trailer_bytes else { .Yes { (length = .None, after = written) } };
+    (after = sealed) = digest.seal(buf = frame, len, body = end);
+    (length = .Some(value = end + digest.trailer_bytes), after = sealed)
+};
+
+// The counts after one trade sent in `bytes` bytes and placed as `placed`.
+count_trade = function (sent: Traffic, bytes: u64, placed: Placed) -> Traffic {
+    .Traffic(trades, quotes, bytes = total, late, dropped) = sent;
+    more = saturating_add(a = trades, b = 1).sum;
+    longer = saturating_add(a = total, b = bytes).sum;
+    match placed {
+        .Late { .Traffic(trades = more, quotes, bytes = longer, late = saturating_add(a = late, b = 1).sum, dropped) }
+        .NoRoom { .Traffic(trades = more, quotes, bytes = longer, late, dropped = saturating_add(a = dropped, b = 1).sum) }
+        _ { .Traffic(trades = more, quotes, bytes = longer, late, dropped) }
+    }
+};
+
+// One fill printed, put in its candle and framed.
+public publish_trade = function (
+    heap: Heap = _,
+    n: Natural = _,
+    feed: Pointer(Feed(n)),
+    held: ghost Feed(n) = _,
+    access: Access(feed, held) = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    window: Access(buf, items) = _,
+    m: Natural = _,
+    frame: Pointer(Array(u8, m)),
+    bytes: ghost Array(u8, m) = _,
+    whole: Filled(bytes),
+    frame_access: Access(frame, bytes) = _,
+    len: u64,
+    len_ok: natural(len) == m,
+    fill: Fill,
+) -> (
+    heap,
+    after: ghost Feed(n),
+    access: Access(feed, after),
+    printed: ghost Array(u64, n),
+    kept: Filled(printed),
+    window: Access(buf, printed),
+    framed: ghost Array(u8, m),
+    sealed: Filled(framed),
+    frame_access: Access(frame, framed),
+) {
+    reference: u64 = match tape.last_price(tape = feed.prints) {
+        .Some(value = price) { price }
+        .None { fill.price }
+    };
+    (length, after = written) = frame_fill(frame, len, fill, reference);
+    (tape = moved, after = recorded) = tape.record(buf, tape = feed.prints, fill);
+    mutable feed.prints = moved;
+    (placed) = candle.record(vector = feed.candles.pointer, width = nanos_per_minute, fill);
+    size: u64 = match length {
+        .Some(value = count) { count }
+        .None { 0 }
+    };
+    mutable feed.sent = count_trade(sent = feed.sent, bytes = size, placed);
+    (printed = recorded, framed = written)
+};
+
+// ---- Quotes ----------------------------------------------------------------
+
+// The quote of the book, sent where it moved since the last one sent.
+public publish_quote = function (n: Natural = _, feed: Pointer(Feed(n)), held: ghost Feed(n) = _, access: Access(feed, held) = _, engine: Pointer(Engine), engine_held: ghost Engine = _, read: Access(engine, engine_held) = _)
+    -> (sent: Option(Sent), after: ghost Feed(n), access: Access(feed, after), read) {
+    (quote = now) = quotes.quote_of(book = engine.book.pointer);
+    moved = quotes.change(old = feed.last, new = now);
+    .On = quotes.worth_sending(moved) else { .Off { (sent = .None, after = held) } };
+    seq = feed.seq;
+    out = seal(seq, packet = quote_packet(seq, quote = now));
+    mutable feed.last = now;
+    mutable feed.seq = wrapping_sum(a = seq, b = 1).sum;
+    .Traffic(trades, quotes = count, bytes, late, dropped) = feed.sent;
+    mutable feed.sent = .Traffic(trades, quotes = saturating_add(a = count, b = 1).sum, bytes, late, dropped);
+    (sent = .Some(value = out))
+};
+
+// What one round of the feed sent.
+public Round = type {
+    public Round(trades: u64, quote: Option(Sent)),
+};
+
+// Every fill the engine made since the last round, then the quote.
+public publish = function (
+    heap: Heap = _,
+    n: Natural = _,
+    feed: Pointer(Feed(n)),
+    held: ghost Feed(n) = _,
+    access: Access(feed, held) = _,
+    engine: Pointer(Engine),
+    engine_held: ghost Engine = _,
+    read: Access(engine, engine_held) = _,
+    buf: Pointer(Array(u64, n)),
+    items: ghost Array(u64, n) = _,
+    filled: Filled(items),
+    window: Access(buf, items) = _,
+    m: Natural = _,
+    frame: Pointer(Array(u8, m)),
+    bytes: ghost Array(u8, m) = _,
+    whole: Filled(bytes),
+    frame_access: Access(frame, bytes) = _,
+    len: u64,
+    len_ok: natural(len) == m,
+) -> (
+    heap,
+    round: Round,
+    after: ghost Feed(n),
+    access: Access(feed, after),
+    read,
+    printed: ghost Array(u64, n),
+    kept: Filled(printed),
+    window: Access(buf, printed),
+    framed: ghost Array(u8, m),
+    sealed: Filled(framed),
+    frame_access: Access(frame, framed),
+) {
+    (count) = fill_count(engine);
+    loop (
+        i: u64 = feed.read_to,
+        trades: u64 = 0,
+        now: ghost Feed(n) = held,
+        access: Access(feed, now),
+        cells: ghost Array(u64, n) = items,
+        full: Filled(cells) = filled,
+        window: Access(buf, cells),
+        out: ghost Array(u8, m) = bytes,
+        done: Filled(out) = whole,
+        frame_access: Access(frame, out),
+    ) {
+        .Yes = i < count else {
+            .No {
+                mutable feed.read_to = i;
+                (sent = quote) = publish_quote(feed, engine);
+                (round = .Round(trades, quote), printed = cells, framed = out)
+            }
+        };
+        (got) = fill_at(engine, index = i);
+        .Some(value = fill) = got else {
+            .None {
+                mutable feed.read_to = i;
+                (round = .Round(trades, quote = .None), printed = cells, framed = out)
+            }
+        };
+        (printed = next_cells, framed = next_out) = publish_trade(feed, buf, frame, len, fill);
+        self(i = i + 1, trades = saturating_add(a = trades, b = 1).sum)
+    }
+};

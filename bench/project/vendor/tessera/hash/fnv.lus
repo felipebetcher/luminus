@@ -1,0 +1,139 @@
+// hash/fnv.lus
+// FNV-1a, 64 bits: each byte is xored into the state, then the state is
+// multiplied by the FNV prime modulo 2^64. Fast and simple, for hash tables
+// keyed by ids and short strings; not for anything an adversary chooses.
+
+(Pointer, Access) = std.memory;
+bits = tessera.num.bits;
+lemmas = tessera.num.lemmas;
+
+// The state before any byte.
+public offset_basis: u64 = 14695981039346656037;
+
+// 2^40 + 2^8 + 0xb3.
+public prime: u64 = 1099511628211;
+
+// One byte into the state.
+public step = function (state: u64, byte: u8) -> u64 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .Bits64);
+    (result = mixed) = xor(a = state, b = wide);
+    wrapping_product(a = mixed, b = prime).product
+};
+
+// The eight bytes of a word into the state, the lowest byte first, as the
+// word lies in memory on a little-endian machine.
+public step_word = function (state: u64, word: u64) -> u64 {
+    loop (i: u64 = 0, now: u64 = state) {
+        .Yes = i < 8 else { .No { now } };
+        shift = i * 8;
+        low = and(a = shift_right(a = word, b = shift).result, b = 255).result;
+        (result = mixed) = xor(a = now, b = low);
+        self(i = i + 1, now = wrapping_product(a = mixed, b = prime).product)
+    }
+};
+
+// The hash of one word.
+public hash_word = function (word: u64) -> u64 {
+    step_word(state = offset_basis, word)
+};
+
+// The first `count` bytes of an array into the state. Several calls one after
+// the other hash the bytes of all of them, as one call over them would.
+public update = function (
+    state: u64,
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    count: u64,
+    count_ok: count == n = _,
+) -> (digest: u64, read) {
+    d: u64 = loop (i: u64 = 0, now: u64 = state) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = step(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// The hash of the first `count` bytes of an array.
+public hash_bytes = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    count: u64,
+    count_ok: natural(count) == n,
+) -> (digest: u64, read) {
+    update(state = offset_basis, buf, count)
+};
+
+// The hash of the bytes from `from` up to `to` of an array: a field of a
+// message that is not copied out first.
+public hash_range = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    count: u64,
+    count_ok: natural(count) == n,
+    from: u64,
+    to: u64,
+    ordered: natural(from) <= natural(to),
+    inside: natural(to) <= natural(count),
+) -> (digest: u64, read) {
+    d: u64 = loop (i: u64 = from, now: u64 = offset_basis) {
+        .Yes = i < to else { .No { now } };
+        self(i = i + 1, now = step(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// ---- 32 bits -----------------------------------------------------------------
+// FNV-1a with a 32-bit state, for tables indexed by a u32.
+
+public offset_basis_32: u32 = 2166136261;
+
+// 2^24 + 2^8 + 0x93.
+public prime_32: u32 = 16777619;
+
+public step_32 = function (state: u32, byte: u8) -> u32 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .Bits32);
+    wrapping_product(a = xor(a = state, b = wide).result, b = prime_32).product
+};
+
+public hash_bytes_32 = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    count: u64,
+    count_ok: natural(count) == n,
+) -> (digest: u32, read) {
+    d: u32 = loop (i: u64 = 0, now: u32 = offset_basis_32) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = step_32(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// ---- Fewer bits ----------------------------------------------------------------
+
+// A 64-bit hash folded to its low `k` bits, k < 64, by xoring the high
+// part onto the low one, as the FNV authors advise over a plain mask: every
+// bit of the hash still counts.
+public fold = function (hash: u64, k: u64, below: natural(k) < 64) -> (
+    value: u64,
+    fits: natural(value) < power_of_two(natural(k)),
+) {
+    (value = size, same = size_same) = bits.power(k);
+    positive = bits.pow2_pos(natural(k));
+    (result = high) = shift_right(a = hash, b = k);
+    (result = folded) = xor(a = high, b = hash);
+    mixed = folded % size;
+    bound = lemmas.rem_below(natural(folded), natural(size), _);
+    (value = mixed)
+};

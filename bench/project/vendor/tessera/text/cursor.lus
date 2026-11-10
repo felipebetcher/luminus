@@ -1,0 +1,239 @@
+// text/cursor.lus
+// A cursor over a line of bytes, and the spans it marks.
+//
+// The bytes are an `Array(u8, n)` read through any part of its access, so a
+// line may be read by several parsers at once. A cursor is a position with
+// the fact that it is at most the length, and every function that moves it
+// keeps that fact: a read at the position needs one compare and no check.
+
+(Pointer, Access) = std.memory;
+ascii = tessera.text.ascii;
+
+// ---- Types -----------------------------------------------------------------
+
+// A position in a line of n bytes. `len` is n as a number that runs.
+public Cursor = type (n: Natural) {
+    public Cursor(pos: u64, len: u64, len_ok: len == n = _, within: natural(pos) <= natural(len) = _),
+};
+
+// The bytes from `start` up to `end`, not included, of a line of n bytes.
+public Span = type (n: Natural) {
+    public Span(start: u64, end: u64, ordered: natural(start) <= natural(end) = _, inside: end <= n = _),
+};
+
+// ---- Making and asking -----------------------------------------------------
+
+// A cursor at the first byte of a line of `len` bytes.
+public start = function (n: Natural = _, len: u64, len_ok: natural(len) == n) -> Cursor(n) {
+    .Cursor(pos = 0, len)
+};
+
+// A cursor at a position of the caller's, checked against the length.
+public seek = function (n: Natural = _, at: Cursor(n), pos: u64) -> Option(Cursor(n)) {
+    len = at.len;
+    .No = len < pos else { .Yes { .None } };
+    .Some(value = .Cursor(pos, len))
+};
+
+// How many bytes are left after the position.
+public remaining = function (n: Natural = _, at: Cursor(n)) -> (left: u64, same: natural(left) == truncated_difference(n, natural(at.pos))) {
+    .Cursor(pos, len) = at;
+    (left = len - pos)
+};
+
+// Whether the cursor stands at the end of the line. The fact on `.No` is
+// what a read at the position owes.
+public at_end = function (n: Natural = _, at: Cursor(n)) -> Decision(natural(at.pos) == n) {
+    .Cursor(pos, len) = at;
+    match pos == len {
+        .Yes { .Yes }
+        .No { .No(refutation = function (same) { _ }) }
+    }
+};
+
+// The span between two cursors on one line, the first not past the second.
+public between = function (n: Natural = _, from: Cursor(n), to: Cursor(n), ordered: natural(from.pos) <= natural(to.pos) = _)
+    -> (span: Span(n), starts: natural(span.start) == natural(from.pos), ends: natural(span.end) == natural(to.pos)) {
+    .Cursor(pos = low) = from;
+    .Cursor(pos = high) = to;
+    (span = .Span(start = low, end = high))
+};
+
+// The length of a span.
+public width = function (n: Natural = _, span: Span(n)) -> (count: u64, same: natural(count) == truncated_difference(natural(span.end), natural(span.start))) {
+    .Span(start, end) = span;
+    (count = end - start)
+};
+
+// ---- Reading ---------------------------------------------------------------
+
+// The byte at the cursor, or nothing at the end.
+public peek = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    at: Cursor(n),
+) -> (got: Option(u8), read) {
+    .Cursor(pos, len) = at;
+    .Yes = pos < len else { .No { (got = .None) } };
+    (got = .Some(value = buf[pos]))
+};
+
+// The cursor one byte on, given that it is not at the end.
+public advance = function (n: Natural = _, at: Cursor(n), more: natural(at.pos) < n) -> Cursor(n) {
+    .Cursor(pos, len) = at;
+    .Cursor(pos = pos + 1, len)
+};
+
+// The byte at the cursor and the cursor after it.
+public next = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    at: Cursor(n),
+) -> (got: Option((byte: u8, rest: Cursor(n))), read) {
+    .Cursor(pos, len) = at;
+    .Yes = pos < len else { .No { (got = .None) } };
+    byte = buf[pos];
+    (got = .Some(value = (byte, rest = .Cursor(pos = pos + 1, len))))
+};
+
+// Takes `expected` when it is the byte at the cursor: a separator, a quote.
+public accept = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    expected: u8,
+) -> (taken: Option(Cursor(n)), read) {
+    .Cursor(pos, len) = at;
+    .Yes = pos < len else { .No { (taken = .None) } };
+    match buf[pos] == expected {
+        .Yes { (taken = .Some(value = .Cursor(pos = pos + 1, len))) }
+        .No { (taken = .None) }
+    }
+};
+
+// ---- Runs ------------------------------------------------------------------
+// Each function below moves the cursor over a run of bytes of one class and
+// says that it did not move it back, which a caller that marks spans needs.
+
+// The cursor past any spaces.
+public skip_spaces = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    at: Cursor(n),
+) -> (after: Cursor(n), read, moved: natural(at.pos) <= natural(after.pos)) {
+    .Cursor(pos = first, len) = at;
+    stop: (pos: u64, ahead: natural(first) <= natural(pos), inside: natural(pos) <= natural(len)) = loop (
+        pos: u64 = first,
+        ahead: natural(first) <= natural(pos),
+        inside: natural(pos) <= natural(len),
+    ) {
+        .Yes = pos < len else { .No { (pos) } };
+        match ascii.is_space(b = buf[pos]) {
+            .Yes { self(pos = pos + 1) }
+            .No { (pos) }
+        }
+    };
+    (after = .Cursor(pos = stop.pos, len))
+};
+
+// The run of decimal digits at the cursor, perhaps empty, and the cursor
+// after it.
+public take_digits = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items),
+    read: Access(buf, items, part = _) = _,
+    at: Cursor(n),
+) -> (run: Span(n), rest: Cursor(n), read = _, same: natural(run.end) == natural(rest.pos) = _) {
+    .Cursor(pos = first, len) = at;
+    stop: (pos: u64, ahead: natural(first) <= natural(pos), inside: natural(pos) <= natural(len)) = loop (
+        pos: u64 = first,
+        ahead: natural(first) <= natural(pos),
+        inside: natural(pos) <= natural(len),
+    ) {
+        .Yes = pos < len else { .No { (pos) } };
+        match ascii.is_digit(b = buf[pos]) {
+            .Yes { self(pos = pos + 1) }
+            .No { (pos) }
+        }
+    };
+    end = stop.pos;
+    (run = .Span(start = first, end), rest = .Cursor(pos = end, len))
+};
+
+// The cursor at the first `wanted` byte at or after it, or at the end.
+public find = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    at: Cursor(n),
+    wanted: u8,
+) -> (found: Cursor(n), read, moved: natural(at.pos) <= natural(found.pos)) {
+    .Cursor(pos = first, len) = at;
+    stop: (pos: u64, ahead: natural(first) <= natural(pos), inside: natural(pos) <= natural(len)) = loop (
+        pos: u64 = first,
+        ahead: natural(first) <= natural(pos),
+        inside: natural(pos) <= natural(len),
+    ) {
+        .Yes = pos < len else { .No { (pos) } };
+        match buf[pos] == wanted {
+            .Yes { (pos) }
+            .No { self(pos = pos + 1) }
+        }
+    };
+    (found = .Cursor(pos = stop.pos, len))
+};
+
+// The span with the spaces at either end left out, as a field of a line
+// padded for reading is trimmed.
+public trim = function (
+    n: Natural = _,
+    buf: Pointer(Array(u8, n)),
+    items: ghost Array(u8, n) = _,
+    filled: Filled(items) = _,
+    read: Access(buf, items, part = _) = _,
+    span: Span(n),
+) -> (trimmed: Span(n), read) {
+    .Span(start, end) = span;
+    front: (pos: u64, ahead: natural(start) <= natural(pos), inside: natural(pos) <= natural(end)) = loop (
+        pos: u64 = start,
+        ahead: natural(start) <= natural(pos),
+        inside: natural(pos) <= natural(end),
+    ) {
+        .Yes = pos < end else { .No { (pos) } };
+        match ascii.is_space(b = buf[pos]) {
+            .Yes { self(pos = pos + 1) }
+            .No { (pos) }
+        }
+    };
+    low = front.pos;
+    // From the end back, never past `low`: `last` is one past the byte
+    // tested.
+    back: (last: u64, above: natural(low) <= natural(last), inside: natural(last) <= natural(end)) = loop (
+        last: u64 = end,
+        above: natural(low) <= natural(last),
+        inside: natural(last) <= natural(end),
+    ) {
+        .Yes = low < last else { .No { (last) } };
+        match ascii.is_space(b = buf[last - 1]) {
+            .Yes { self(last = last - 1) }
+            .No { (last) }
+        }
+    };
+    (trimmed = .Span(start = low, end = back.last))
+};

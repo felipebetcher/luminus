@@ -1,0 +1,220 @@
+// num/fixed.lus
+// Fixed-point decimals with four places: a count of 1/10000 units, bounded
+// so that any two of them add without overflow. Prices and quantities that
+// carry a fraction are these; products and quotients go through muldiv and
+// say how they were rounded.
+
+muldiv = tessera.num.muldiv;
+lemmas = tessera.num.lemmas;
+(least, saturating_sub) = tessera.num.bounds;
+
+// Units in one whole.
+public one_units: u64 = 10000;
+
+// The largest count of units, 10^18: 10^14 wholes. Twice it fits a u64.
+public max_units: u64 = 1000000000000000000;
+
+// The largest whole number a Fixed holds.
+public max_whole: u64 = 100000000000000;
+
+public Fixed = type {
+    public Fixed(units: u64, bounded: natural(units) <= 1000000000000000000 = _),
+};
+
+public zero: Fixed = .Fixed(units = 0);
+public one: Fixed = .Fixed(units = 10000);
+
+// The order of two decimals.
+public Order = free type { public Less, public Equal, public Greater };
+
+// ---- Making ---------------------------------------------------------------
+
+// A whole number as a decimal.
+public from_whole = function (n: u64, n_ok: natural(n) <= 100000000000000 = _) -> (
+    value: Fixed,
+    same: natural(value.units) == natural(n) * 10000,
+) {
+    (value = .Fixed(units = n * 10000))
+};
+
+// The same, or nothing where `n` is past max_whole.
+public from_whole_checked = function (n: u64) -> Option(Fixed) {
+    .No = max_whole < n else { .Yes { .None } };
+    (value) = from_whole(n);
+    .Some(value)
+};
+
+// A count of units read from the wire, when it is in range.
+public from_units = function (units: u64) -> Option(Fixed) {
+    .No = max_units < units else { .Yes { .None } };
+    .Some(value = .Fixed(units))
+};
+
+// The whole part and the fraction, in units below one.
+public parts = function (x: Fixed) -> (
+    whole: u64,
+    fraction: u64,
+    small: natural(fraction) < 10000 = _,
+    same: x.units == whole * 10000 + fraction = _,
+) {
+    (whole = x.units / 10000, fraction = x.units % 10000)
+};
+
+// ---- Sums -----------------------------------------------------------------
+
+// x + y, or nothing past the range. The sum itself always fits a u64.
+public plus = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: natural(value.units) == natural(x.units) + natural(y.units))) {
+    total = x.units + y.units;
+    .No = max_units < total else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = total)))
+};
+
+// x - y where y is not the larger.
+public minus = function (x: Fixed, y: Fixed, le: natural(y.units) <= natural(x.units)) -> (
+    value: Fixed,
+    same: natural(value.units) == truncated_difference(natural(x.units), natural(y.units)),
+) {
+    (value = .Fixed(units = x.units - y.units))
+};
+
+// x - y, or zero where y is the larger.
+public minus_floor = function (x: Fixed, y: Fixed) -> (value: Fixed, below: natural(value.units) <= natural(x.units)) {
+    (diff) = saturating_sub(a = x.units, b = y.units);
+    (value = .Fixed(units = diff))
+};
+
+// ---- Products and quotients -----------------------------------------------
+
+// x * y, rounded down, or nothing where it does not fit.
+public times = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: natural(value.units) == natural_total_quotient(natural(x.units) * natural(y.units), 10000))) {
+    .Some(value = (q)) = muldiv.mul_div_checked(a = x.units, b = y.units, d = 10000) else { .None { .None } };
+    .No = max_units < q else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = q)))
+};
+
+// x * y where each is at most 100000 wholes: the product fits a u64 and the
+// result is in range, so nothing can fail. A notional of a bounded price and
+// a bounded quantity is one.
+public times_bounded = function (
+    x: Fixed,
+    y: Fixed,
+    x_ok: natural(x.units) <= 1000000000,
+    y_ok: natural(y.units) <= 1000000000,
+) -> (
+    value: Fixed,
+    same: natural(value.units) == natural_total_quotient(natural(x.units) * natural(y.units), 10000),
+) {
+    fits = lemmas.mul_below(power_of_two(64), x_ok, y_ok, _);
+    both = lemmas.mul_le_both(x_ok, y_ok);
+    (q) = muldiv.mul_div_down(a = x.units, b = y.units, d = 10000);
+    (value = .Fixed(units = q))
+};
+
+// x / y, rounded down, or nothing where y is zero or the quotient is past the
+// range.
+public divide = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: natural(value.units) == natural_total_quotient(natural(x.units) * 10000, natural(y.units)))) {
+    .Some(value = (q)) = muldiv.mul_div_checked(a = x.units, b = 10000, d = y.units) else { .None { .None } };
+    .No = max_units < q else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = q)))
+};
+
+// A decimal times a whole count, as the notional of a quantity at a price.
+public by_count = function (x: Fixed, count: u64) -> Option((value: Fixed, same: natural(value.units) == natural(x.units) * natural(count))) {
+    match checked_product(a = x.units, b = count) {
+        .Ok(value = done) {
+            .No = max_units < done.product else { .Yes { .None } };
+            .Some(value = (value = .Fixed(units = done.product)))
+        }
+        .Error { .None }
+    }
+};
+
+// A share of x in basis points, rounded down: a fee or a discount. It is
+// never more than x, so it stays in range.
+public share_bps = function (x: Fixed, bps: u64, unit: natural(bps) <= 10000) -> (
+    value: Fixed,
+    same: natural(value.units) == natural_total_quotient(natural(x.units) * natural(bps), 10000),
+    below: natural(value.units) <= natural(x.units),
+) {
+    (share) = muldiv.scale_bps_down(amount = x.units, bps);
+    (value = .Fixed(units = share))
+};
+
+// The same rounded up, as a fee is charged.
+public share_bps_up = function (x: Fixed, bps: u64, unit: natural(bps) <= 10000) -> (
+    value: Fixed,
+    below: natural(value.units) <= natural(x.units),
+) {
+    (share) = muldiv.scale_bps_up(amount = x.units, bps);
+    (value = .Fixed(units = share))
+};
+
+// ---- Steps ----------------------------------------------------------------
+// A tick size or a lot size: a step above zero, and a value on its grid.
+
+// x rounded down to a multiple of `step`.
+public floor_to = function (x: Fixed, step: Fixed, some: 0 < natural(step.units) = _) -> (
+    value: Fixed,
+    steps: u64,
+    on_grid: value.units == steps * step.units = _,
+    below: natural(value.units) <= natural(x.units) = _,
+    close: x.units < value.units + step.units = _,
+) {
+    count = x.units / step.units;
+    known = quotient_and_remainder_rebuild_dividend(x.units, step.units, some);
+    count_same: natural(count) == natural_total_quotient(natural(x.units), natural(step.units)) = _;
+    scaled = congruence(function (k) { k * natural(step.units) }, count_same);
+    fits: natural(count) * natural(step.units) <= natural(x.units) = _;
+    snapped = count * step.units;
+    (value = .Fixed(units = snapped), steps = count)
+};
+
+// x rounded up to a multiple of `step`, or nothing past the range.
+public ceil_to = function (x: Fixed, step: Fixed, some: 0 < natural(step.units)) -> Option((
+    value: Fixed,
+    above: natural(x.units) <= natural(value.units),
+    close: natural(value.units) < natural(x.units) + natural(step.units),
+)) {
+    (value = down, close = near) = floor_to(x, step);
+    match down.units == x.units {
+        .Yes { .Some(value = (value = x)) }
+        .No {
+            up = down.units + step.units;
+            .No = max_units < up else { .Yes { .None } };
+            .Some(value = (value = .Fixed(units = up)))
+        }
+    }
+};
+
+// Whether x is on the grid of `step`: a price that is a whole number of ticks.
+public on_step = function (x: Fixed, step: Fixed, some: 0 < natural(step.units)) -> Decision(natural_total_remainder(natural(x.units), natural(step.units)) == 0) {
+    left = x.units % step.units;
+    match left == 0 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// ---- Order ----------------------------------------------------------------
+
+public compare = function (x: Fixed, y: Fixed) -> Order {
+    match x.units < y.units {
+        .Yes { .Less }
+        .No {
+            match x.units == y.units {
+                .Yes { .Equal }
+                .No { .Greater }
+            }
+        }
+    }
+};
+
+public below = function (x: Fixed, y: Fixed) -> Decision(natural(x.units) < natural(y.units)) {
+    x.units < y.units
+};
+
+// The lesser of two decimals.
+public lower = function (x: Fixed, y: Fixed) -> (value: Fixed, below_x: natural(value.units) <= natural(x.units), below_y: natural(value.units) <= natural(y.units)) {
+    (low) = least(a = x.units, b = y.units);
+    (value = .Fixed(units = low))
+};
