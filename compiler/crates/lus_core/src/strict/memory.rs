@@ -588,6 +588,11 @@ impl<'r> Run<'_, '_, 'r> {
     /// The cell an address names, and the steps from it to the place, from
     /// the cell outward. An address the run did not make is stuck at the
     /// function that asked.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::place_of_value` reads the same
+    /// calls again, `lang.md` 2.15.
     fn place_of(&mut self, id: GlobalId, at: &Value<'r>) -> Result<(u32, Vec<Step<'r>>), Stop> {
         let builtins = *self.cx.signature().builtins();
         let mut steps = Vec::new();

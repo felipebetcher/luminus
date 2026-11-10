@@ -1404,6 +1404,12 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// it, and a field of one. `None` where it names no place of this
     /// memory.
     ///
+    /// # Cost
+    ///
+    /// Linear in the nesting of the address, at most 64 levels: at each, a
+    /// weak head step, and at a cell or a range the length of the array and
+    /// one or two closed numbers.
+    ///
     /// # Mirrors
     ///
     /// `lus_core::strict::memory::Run::place_of`, which reads the same
