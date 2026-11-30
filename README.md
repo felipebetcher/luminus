@@ -77,7 +77,7 @@ and nothing here is stable.
 | `docs/compiler.md` | what the compiler is: crates, pipeline, command line, errors, limits, tests |
 | `std/` | the standard library, in `.lus` |
 | `examples/` | whole programs |
-| `bench/` | programs in Luminus, each beside the same program in C, and `run.sh`, which builds and measures them |
+| `bench/` | programs in Luminus, each beside the same program in C, and `run.sh`, which builds and measures them; `bench/RESULTS.md` has the last measures against C |
 | `compiler/` | the compiler `lus`, a Cargo workspace: its crates in `compiler/crates/`, its test programs in `compiler/tests/` |
 | `model/` | the model in Rocq over Iris that proves what `std/` assumes of memory and of concurrency; `model/README.md` has the versions and the build |
 
