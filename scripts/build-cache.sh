@@ -15,7 +15,7 @@
 # empty file. So the assets are found by the REST listing and fetched by id.
 set -u
 target=/opt/luminus/target
-owner_repo=${1:-enjoylifefully/luminus}
+owner_repo=${1:-felipebetcher/luminus}
 api="repos/$owner_repo/releases/tags/build-cache"
 asset_id() {
     gh api "$api" --jq ".assets[] | select(.name == \"$1\") | .id" 2>/tmp/gh.err | head -1

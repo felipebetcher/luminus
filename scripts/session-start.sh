@@ -21,7 +21,7 @@ fi
 # up to date here, since the environment's snapshot may hold an older one or
 # none; it stands as `compiler/target`.
 owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
-bash scripts/build-cache.sh "${owner_repo:-enjoylifefully/luminus}" || true
+bash scripts/build-cache.sh "${owner_repo:-felipebetcher/luminus}" || true
 if [ -d /opt/luminus/target ] && [ ! -e compiler/target ]; then
     ln -s /opt/luminus/target compiler/target
 fi

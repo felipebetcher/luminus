@@ -79,7 +79,7 @@ mkdir -p /opt/luminus/target
 export CARGO_TARGET_DIR=/opt/luminus/target
 cd "$repo/compiler"
 owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
-if ! bash "$repo/scripts/build-cache.sh" "${owner_repo:-enjoylifefully/luminus}"; then
+if ! bash "$repo/scripts/build-cache.sh" "${owner_repo:-felipebetcher/luminus}"; then
     echo "setup: building instead"
     cargo fetch
     timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
