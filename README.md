@@ -8,6 +8,9 @@ are erased before codegen. The target writer is a language model.
 This is the first implementation. [luminus2](https://github.com/felipebetcher/luminus2)
 is a rewrite of the compiler from nothing.
 
+**Against C:** [17 programs measured against `clang -O2`](bench/RESULTS.md),
+6% fewer instructions on the geometric mean.
+
 ## A look
 
 A binary search, from `examples/binary_search.lus`. Its type says what C's
